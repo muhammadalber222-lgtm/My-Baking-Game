@@ -1,0 +1,4901 @@
+import { FROSTINGS, INGREDIENTS, TOPPINGS, TOPPING_ORDER } from './recipes';
+import { BAKERY_THEMES, BakeryThemeDef } from './themes';
+import {
+  BakeryThemeId,
+  CustomerOrder,
+  CustomerProfile,
+  DragItem,
+  FrostingDot,
+  FrostingId,
+  GamePhase,
+  IngredientId,
+  Particle,
+  PlacedTopping,
+  RecipeDef,
+  ScoreBreakdown,
+  ToppingId,
+  WaitingCustomer,
+} from './types';
+
+export const VIRTUAL_W = 1280;
+export const VIRTUAL_H = 720;
+
+export interface RenderState {
+  time: number;
+  phase: GamePhase;
+  themeId: BakeryThemeId;
+  waitingCustomers: WaitingCustomer[];
+  order: CustomerOrder | null;
+  recipe: RecipeDef;
+  mixerLevel: number;
+  ovenLevel: number;
+  // Prep & mix
+  ingredients: DragItem[];
+  ingredientsAdded: IngredientId[];
+  whisk: DragItem;
+  whiskActive: boolean;
+  smoothness: number; // 0..100
+  batterAngle: number;
+  eggCrackEffect: { active: boolean; progress: number; x: number; y: number };
+  pourStreamEffect: { active: boolean; color: string; x: number; y: number; timer: number };
+  // Pour
+  pourBowl: DragItem;
+  pourProgress: number; // 0..100
+  isPouringBatter: boolean;
+  // Bake
+  ovenPan: DragItem;
+  panInOven: boolean;
+  ovenDoorClosed: boolean;
+  ovenDoorAnim: number; // 0 = open, 1 = closed
+  ovenTemp: 0 | 160 | 180 | 200;
+  bakeProgress: number; // 0..1.35
+  bakingActive: boolean;
+  bakeFinished: boolean;
+  bakeTimerSec: number;
+  // Decorate
+  turntableAngle: number;
+  activeTool: 'pipe' | 'topping';
+  selectedFrosting: FrostingId;
+  selectedTopping: ToppingId | null;
+  frostingDots: FrostingDot[];
+  placedToppings: PlacedTopping[];
+  draggingTopping: { id: ToppingId; x: number; y: number } | null;
+  pointerX: number;
+  pointerY: number;
+  pointerDown: boolean;
+  // Serve
+  score: ScoreBreakdown | null;
+  // Particles
+  particles: Particle[];
+}
+
+// Color utilities
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function lerpColor(hexA: string, hexB: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  const r = Math.round(r1 + (r2 - r1) * clamped);
+  const g = Math.round(g1 + (g2 - g1) * clamped);
+  const b = Math.round(b1 + (b2 - b1) * clamped);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+export function getBakedCrustColor(recipe: RecipeDef, bakeProgress: number): string {
+  if (bakeProgress <= 0.38) {
+    return lerpColor(recipe.batterColorMixed, recipe.bakedColorLight, bakeProgress / 0.38);
+  }
+  if (bakeProgress <= 0.72) {
+    return lerpColor(recipe.bakedColorLight, recipe.bakedColorPerfect, (bakeProgress - 0.38) / 0.34);
+  }
+  if (bakeProgress <= 1.0) {
+    return lerpColor(recipe.bakedColorPerfect, recipe.bakedColorDark, (bakeProgress - 0.72) / 0.28);
+  }
+  return lerpColor(recipe.bakedColorDark, '#1B1412', Math.min(1, (bakeProgress - 1.0) / 0.3));
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+// Layout geometry constants shared with engine
+export const BOWL_CENTER = { x: 640, y: 455, rx: 145, ry: 82 };
+export const POUR_MOLD_CENTER = { x: 740, y: 505, rx: 155, ry: 88 };
+export const OVEN_RECT = { x: 420, y: 155, w: 460, h: 410 };
+export const OVEN_CHAMBER = { x: 465, y: 275, w: 370, h: 225 };
+export const OVEN_HANDLE = { x: 550, y: 288, w: 200, h: 28 };
+export const OVEN_DIAL = { x: 540, y: 210, r: 34 };
+export const TURNTABLE_CENTER = { x: 550, y: 405, cakeRadius: 150, standRadius: 195 };
+
+export function getToppingTrayPos(index: number): { x: number; y: number } {
+  // 8 topping ramekins arranged cleanly in a 2-column × 4-row organizer rack on the right
+  const col = index % 2;
+  const row = Math.floor(index / 2);
+  return {
+    x: 978 + col * 144,
+    y: 204 + row * 106,
+  };
+}
+
+export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  ctx.save();
+  const theme = BAKERY_THEMES[state.themeId] ?? BAKERY_THEMES.sakura_cafe;
+  const isKitchenPhase =
+    state.phase === 'PREP_MIX' ||
+    state.phase === 'POUR' ||
+    state.phase === 'BAKE' ||
+    state.phase === 'DECORATE';
+
+  if (isKitchenPhase) {
+    // Clean, realistic 2D artisan bakery kitchen with pass-through window to the café lounge
+    drawCleanKitchenBackdrop(ctx, state.time, state.phase, theme, state.waitingCustomers);
+  } else {
+    // Front café counter + rotating themed scenery + cozy waiting seats lounge
+    drawBakeryBackdrop(ctx, state.time, state.phase, theme, state.waitingCustomers);
+  }
+
+  switch (state.phase) {
+    case 'HUB':
+      drawHubDisplayCounter(ctx, state.time);
+      break;
+    case 'ORDER':
+      drawOrderCounterScene(ctx, state);
+      break;
+    case 'PREP_MIX':
+      drawPrepMixScene(ctx, state);
+      break;
+    case 'POUR':
+      drawPourScene(ctx, state);
+      break;
+    case 'BAKE':
+      drawBakeScene(ctx, state);
+      break;
+    case 'DECORATE':
+      drawDecorateScene(ctx, state);
+      break;
+    case 'SERVE':
+      drawServeScene(ctx, state);
+      break;
+  }
+
+  // Render crisp particles on top
+  drawParticles(ctx, state.particles);
+  ctx.restore();
+}
+
+function drawBakeryBackdrop(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  phase: GamePhase,
+  theme: BakeryThemeDef,
+  waitingCustomers: WaitingCustomer[]
+): void {
+  // 1. Themed Patisserie Wall
+  const wallGrad = ctx.createLinearGradient(0, 0, 0, 440);
+  wallGrad.addColorStop(0, theme.wallTop);
+  wallGrad.addColorStop(1, theme.wallBottom);
+  ctx.fillStyle = wallGrad;
+  ctx.fillRect(0, 0, VIRTUAL_W, 460);
+
+  // Subtle vertical patisserie wallpaper stripes
+  ctx.fillStyle = theme.stripeColor;
+  for (let x = 0; x < VIRTUAL_W; x += 56) {
+    ctx.fillRect(x, 0, 26, 440);
+  }
+
+  // 2. Arched Bakery Window with Theme-Specific Scenery
+  const winX = phase === 'BAKE' ? 90 : 120;
+  const winY = 64;
+  const winW = 240;
+  const winH = 235;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(winX, winY + winH);
+  ctx.lineTo(winX, winY + 95);
+  ctx.arc(winX + winW / 2, winY + 95, winW / 2, Math.PI, 0);
+  ctx.lineTo(winX + winW, winY + winH);
+  ctx.closePath();
+  const skyGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+  skyGrad.addColorStop(0, theme.skyTop);
+  skyGrad.addColorStop(0.62, theme.skyMid);
+  skyGrad.addColorStop(1, theme.skyBottom);
+  ctx.fillStyle = skyGrad;
+  ctx.fill();
+  ctx.clip();
+
+  if (theme.id === 'midnight_starry') {
+    // Glowing crescent moon & twinkling stars
+    ctx.fillStyle = '#FFF5D0';
+    ctx.beginPath();
+    ctx.arc(winX + 172, winY + 72, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.skyTop;
+    ctx.beginPath();
+    ctx.arc(winX + 181, winY + 66, 19, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let s = 0; s < 16; s++) {
+      const sx = winX + 22 + ((s * 43) % 196);
+      const sy = winY + 26 + ((s * 29) % 120);
+      const twinkle = 0.45 + Math.sin(time * 2.6 + s * 1.3) * 0.45;
+      ctx.fillStyle = `rgba(255, 246, 200, ${twinkle})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s % 3 === 0 ? 2.4 : 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Night city silhouette with tiny warm glowing windows
+    ctx.fillStyle = '#181E3B';
+    ctx.fillRect(winX, winY + 165, 92, 75);
+    ctx.fillRect(winX + 115, winY + 148, 128, 92);
+    ctx.fillStyle = '#FCD34D';
+    for (let w = 0; w < 5; w++) {
+      ctx.fillRect(winX + 16 + (w % 2) * 32, winY + 182 + Math.floor(w / 2) * 18, 12, 10);
+      ctx.fillRect(winX + 136 + (w % 3) * 30, winY + 168 + Math.floor(w / 3) * 20, 11, 10);
+    }
+  } else if (theme.id === 'alpine_winter') {
+    // Snowy alpine peaks & pine trees
+    ctx.fillStyle = '#7AA0C4';
+    ctx.beginPath();
+    ctx.moveTo(winX - 10, winY + 235);
+    ctx.lineTo(winX + 68, winY + 118);
+    ctx.lineTo(winX + 148, winY + 235);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#5E88B0';
+    ctx.beginPath();
+    ctx.moveTo(winX + 90, winY + 235);
+    ctx.lineTo(winX + 178, winY + 106);
+    ctx.lineTo(winX + 260, winY + 235);
+    ctx.closePath();
+    ctx.fill();
+    // Snow caps
+    ctx.fillStyle = '#F5FAFF';
+    ctx.beginPath();
+    ctx.moveTo(winX + 68, winY + 118);
+    ctx.lineTo(winX + 46, winY + 150);
+    ctx.lineTo(winX + 68, winY + 142);
+    ctx.lineTo(winX + 90, winY + 150);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(winX + 178, winY + 106);
+    ctx.lineTo(winX + 152, winY + 144);
+    ctx.lineTo(winX + 178, winY + 135);
+    ctx.lineTo(winX + 204, winY + 144);
+    ctx.closePath();
+    ctx.fill();
+    // Falling snow inside window glass
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    for (let fl = 0; fl < 18; fl++) {
+      const fx = winX + ((fl * 37 + Math.sin(time + fl) * 14) % winW);
+      const fy = winY + ((fl * 29 + time * 26) % winH);
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2 + (fl % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Drifting clouds (Sakura, Parisian Sunset, Mint Garden)
+    ctx.fillStyle = theme.id === 'parisian_sunset' ? 'rgba(255, 232, 198, 0.72)' : 'rgba(255, 255, 255, 0.76)';
+    const cloudOffset = (time * 8) % 340;
+    ctx.beginPath();
+    ctx.arc(winX - 40 + cloudOffset, winY + 82, 26, 0, Math.PI * 2);
+    ctx.arc(winX - 15 + cloudOffset, winY + 75, 32, 0, Math.PI * 2);
+    ctx.arc(winX + 18 + cloudOffset, winY + 85, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (theme.id === 'parisian_sunset') {
+      // Glowing setting sun & distant spire silhouette
+      ctx.fillStyle = 'rgba(255, 236, 170, 0.88)';
+      ctx.beginPath();
+      ctx.arc(winX + 162, winY + 148, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#A86248';
+      ctx.fillRect(winX, winY + 178, 92, 60);
+      ctx.fillStyle = '#92523C';
+      ctx.fillRect(winX + 122, winY + 164, 126, 76);
+      // Tiny Eiffel-style lattice spire in distance
+      ctx.beginPath();
+      ctx.moveTo(winX + 94, winY + 190);
+      ctx.lineTo(winX + 106, winY + 114);
+      ctx.lineTo(winX + 118, winY + 190);
+      ctx.closePath();
+      ctx.fill();
+    } else if (theme.id === 'sakura_cafe') {
+      // Soft pink Tokyo rooftops + blossoming cherry branch peeking across window
+      ctx.fillStyle = '#D999A8';
+      ctx.fillRect(winX, winY + 180, 95, 60);
+      ctx.fillStyle = '#C98395';
+      ctx.fillRect(winX + 125, winY + 168, 125, 72);
+      // Cherry blossom branch
+      ctx.strokeStyle = '#6E453B';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(winX - 6, winY + 62);
+      ctx.quadraticCurveTo(winX + 68, winY + 74, winX + 132, winY + 46);
+      ctx.stroke();
+      const blooms = [
+        [24, 58], [52, 70], [78, 62], [104, 54], [126, 46], [62, 48], [92, 72],
+      ];
+      blooms.forEach(([bx, by], idx) => {
+        ctx.fillStyle = idx % 2 === 0 ? '#FFB7CE' : '#FF8FB3';
+        ctx.beginPath();
+        ctx.arc(winX + bx, winY + by, 13 + (idx % 3) * 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else {
+      // Mint Garden: sunlit rolling botanical bushes & hanging ivy vines
+      ctx.fillStyle = '#73B891';
+      ctx.beginPath();
+      ctx.arc(winX + 55, winY + 215, 62, Math.PI, 0);
+      ctx.arc(winX + 150, winY + 210, 74, Math.PI, 0);
+      ctx.arc(winX + 225, winY + 218, 52, Math.PI, 0);
+      ctx.fill();
+      // Hanging top vines
+      ctx.fillStyle = '#4B9B72';
+      for (let v = 0; v < 5; v++) {
+        const vx = winX + 32 + v * 46;
+        const len = 32 + (v % 3) * 18;
+        ctx.beginPath();
+        ctx.ellipse(vx, winY + len, 10, 18, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Window mullions
+  ctx.strokeStyle = theme.windowMullion;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(winX + winW / 2, winY);
+  ctx.lineTo(winX + winW / 2, winY + winH);
+  ctx.moveTo(winX, winY + 130);
+  ctx.lineTo(winX + winW, winY + 130);
+  ctx.stroke();
+  ctx.restore();
+
+  // Window outer trim
+  ctx.strokeStyle = theme.windowTrim;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(winX, winY + winH);
+  ctx.lineTo(winX, winY + 95);
+  ctx.arc(winX + winW / 2, winY + 95, winW / 2, Math.PI, 0);
+  ctx.lineTo(winX + winW, winY + winH);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Soft diagonal window light shaft
+  ctx.save();
+  const beamGrad = ctx.createLinearGradient(winX + 40, winY + 60, winX + 460, 560);
+  beamGrad.addColorStop(0, theme.beamColor);
+  beamGrad.addColorStop(1, 'rgba(255, 246, 214, 0)');
+  ctx.fillStyle = beamGrad;
+  ctx.beginPath();
+  ctx.moveTo(winX + 20, winY + 60);
+  ctx.lineTo(winX + winW, winY + 40);
+  ctx.lineTo(winX + winW + 260, 560);
+  ctx.lineTo(winX + 120, 560);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Wooden Wall Shelf on Right Side with Pastry Cloche & Canisters
+  const shelfX = 875;
+  const shelfY = 178;
+  ctx.fillStyle = theme.shelfWood;
+  roundRectPath(ctx, shelfX, shelfY, 330, 18, 6);
+  ctx.fill();
+  ctx.fillStyle = theme.shelfBracket;
+  ctx.fillRect(shelfX + 34, shelfY + 18, 16, 26);
+  ctx.fillRect(shelfX + 275, shelfY + 18, 16, 26);
+
+  // Glass cloche with mini cupcake
+  ctx.fillStyle = '#D9B68C';
+  ctx.fillRect(shelfX + 38, shelfY - 6, 76, 6);
+  ctx.fillStyle = '#E8A567';
+  ctx.fillRect(shelfX + 58, shelfY - 26, 36, 20);
+  ctx.fillStyle = '#F48FB1';
+  ctx.beginPath();
+  ctx.arc(shelfX + 76, shelfY - 28, 19, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(shelfX + 76, shelfY - 6, 35, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Ceramic canisters
+  const canisters = [
+    { x: shelfX + 145, w: 46, h: 64, color: '#E8D8C3', lid: theme.awningA },
+    { x: shelfX + 204, w: 42, h: 52, color: '#D6E4DA', lid: theme.shelfWood },
+    { x: shelfX + 258, w: 44, h: 72, color: '#F3D6D2', lid: theme.awningA },
+  ];
+  canisters.forEach((c) => {
+    ctx.fillStyle = c.color;
+    roundRectPath(ctx, c.x, shelfY - c.h, c.w, c.h, 8);
+    ctx.fill();
+    ctx.fillStyle = c.lid;
+    roundRectPath(ctx, c.x - 3, shelfY - c.h - 8, c.w + 6, 12, 5);
+    ctx.fill();
+  });
+
+  // 4. Striped Café Awning Scallops Across Top Edge
+  const scallopCount = 16;
+  const scallopW = VIRTUAL_W / scallopCount;
+  for (let i = 0; i < scallopCount; i++) {
+    ctx.fillStyle = i % 2 === 0 ? theme.awningA : theme.awningB;
+    ctx.beginPath();
+    ctx.rect(i * scallopW, 0, scallopW, 30);
+    ctx.arc(i * scallopW + scallopW / 2, 30, scallopW / 2, 0, Math.PI);
+    ctx.fill();
+  }
+  const awningShadow = ctx.createLinearGradient(0, 40, 0, 74);
+  awningShadow.addColorStop(0, 'rgba(43, 29, 22, 0.14)');
+  awningShadow.addColorStop(1, 'rgba(43, 29, 22, 0)');
+  ctx.fillStyle = awningShadow;
+  ctx.fillRect(0, 36, VIRTUAL_W, 36);
+
+  // Cozy Café Fairy String Lights for Midnight & Alpine Winter themes
+  if (theme.id === 'midnight_starry' || theme.id === 'alpine_winter') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(65, 50, 40, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 56);
+    for (let sx = 0; sx <= VIRTUAL_W; sx += 160) {
+      ctx.quadraticCurveTo(sx + 80, 96, sx + 160, 56);
+    }
+    ctx.stroke();
+
+    for (let b = 0; b < 16; b++) {
+      const bx = 40 + b * 80;
+      const segT = ((bx % 160) / 160) * 2 - 1;
+      const by = 56 + (1 - segT * segT) * 22;
+      const pulse = 0.72 + Math.sin(time * 2.4 + b * 0.9) * 0.25;
+      const glow = ctx.createRadialGradient(bx, by, 2, bx, by, 22);
+      glow.addColorStop(0, `rgba(255, 224, 130, ${0.85 * pulse})`);
+      glow.addColorStop(1, 'rgba(255, 200, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(bx, by, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFF3C4';
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 5. Tile Backsplash Strip Above Countertop
+  const tileY = 340;
+  const tileH = 100;
+  ctx.fillStyle = theme.tileBg;
+  ctx.fillRect(0, tileY, VIRTUAL_W, tileH);
+  ctx.strokeStyle = theme.tileLine;
+  ctx.lineWidth = 1.5;
+  for (let row = 0; row < 4; row++) {
+    const y = tileY + row * 25;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(VIRTUAL_W, y);
+    ctx.stroke();
+    const offset = (row % 2) * 32;
+    for (let x = -32 + offset; x < VIRTUAL_W; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + 25);
+      ctx.stroke();
+    }
+  }
+
+  // 6. COZY CUSTOMER WAITING SEATS LOUNGE (customers sit & wait for their turn!)
+  drawCustomerWaitingLounge(ctx, time, phase, theme, waitingCustomers);
+
+  // 7. Theme-Specific Floating Ambient Motes (Sakura petals, sunlit dust, fireflies, leaves, snowflakes)
+  drawThemeAmbientParticles(ctx, time, theme);
+
+  // 8. Warm Wooden Bakery Countertop (lower 39% of screen)
+  const counterTopY = 435;
+  const counterGrad = ctx.createLinearGradient(0, counterTopY, 0, VIRTUAL_H);
+  counterGrad.addColorStop(0, theme.counterTop);
+  counterGrad.addColorStop(0.12, theme.counterMid);
+  counterGrad.addColorStop(0.85, theme.counterDark);
+  counterGrad.addColorStop(1, theme.counterEdge);
+  ctx.fillStyle = counterGrad;
+  ctx.fillRect(0, counterTopY, VIRTUAL_W, VIRTUAL_H - counterTopY);
+
+  // Countertop beveled edge highlight
+  ctx.fillStyle = theme.counterHighlight;
+  ctx.fillRect(0, counterTopY, VIRTUAL_W, 8);
+  ctx.fillStyle = 'rgba(43, 29, 22, 0.2)';
+  ctx.fillRect(0, counterTopY + 8, VIRTUAL_W, 4);
+
+  // Wood plank subtle grain lines
+  ctx.strokeStyle = 'rgba(42, 22, 10, 0.15)';
+  ctx.lineWidth = 2;
+  for (let y = counterTopY + 42; y < VIRTUAL_H; y += 52) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(VIRTUAL_W, y);
+    ctx.stroke();
+  }
+}
+
+function drawCleanKitchenBackdrop(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  phase: GamePhase,
+  theme: BakeryThemeDef,
+  waitingCustomers: WaitingCustomer[]
+): void {
+  // 1. Clean Bright Commercial Bakery Kitchen Wall (glossy theme-tinted subway tiles)
+  const wallBg = theme.isNight ? '#282E42' : lerpColor('#FAF8F5', theme.wallTop, 0.28);
+  ctx.fillStyle = wallBg;
+  ctx.fillRect(0, 0, VIRTUAL_W, 435);
+
+  // Clean horizontal subway tile grid with subtle glossy bevels
+  const tileW = 72;
+  const tileH = 34;
+  ctx.strokeStyle = theme.isNight ? 'rgba(255,255,255,0.08)' : 'rgba(130, 114, 98, 0.16)';
+  ctx.lineWidth = 1.4;
+  for (let row = 0; row < 13; row++) {
+    const ty = row * tileH;
+    ctx.beginPath();
+    ctx.moveTo(0, ty);
+    ctx.lineTo(VIRTUAL_W, ty);
+    ctx.stroke();
+    const offset = (row % 2) * (tileW / 2);
+    for (let tx = -tileW + offset; tx < VIRTUAL_W; tx += tileW) {
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx, ty + tileH);
+      ctx.stroke();
+      // Subtle glossy ceramic specular line on each tile
+      if ((row + Math.floor(tx / tileW)) % 3 === 0) {
+        ctx.fillStyle = theme.isNight ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.42)';
+        ctx.fillRect(tx + 4, ty + 4, tileW - 10, 6);
+      }
+    }
+  }
+
+  // 2. Recessed Café Pass-Through Window (shows rotating themed café & waiting customers behind the kitchen!)
+  const passX = phase === 'BAKE' ? 56 : 330;
+  const passY = 74;
+  const passW = phase === 'BAKE' ? 320 : 620;
+  const passH = 228;
+
+  ctx.save();
+  roundRectPath(ctx, passX, passY, passW, passH, 14);
+  ctx.clip();
+
+  // Café interior sky/wall visible through pass-through
+  const cafeGrad = ctx.createLinearGradient(passX, passY, passX, passY + passH);
+  cafeGrad.addColorStop(0, theme.skyTop);
+  cafeGrad.addColorStop(0.55, theme.wallTop);
+  cafeGrad.addColorStop(1, theme.wallBottom);
+  ctx.fillStyle = cafeGrad;
+  ctx.fillRect(passX, passY, passW, passH);
+
+  // Subtle café striped awning peeking at top of pass-through
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i % 2 === 0 ? theme.awningA : theme.awningB;
+    ctx.fillRect(passX + i * (passW / 12), passY, passW / 12 + 1, 18);
+  }
+
+  // Seated waiting customers visibly relaxing in the café lounge through the pass-through window
+  const visibleSeats = phase === 'BAKE' ? 2 : 3;
+  for (let i = 0; i < visibleSeats; i++) {
+    const occupant = waitingCustomers[i];
+    const sx = passX + ((i + 0.5) * passW) / visibleSeats;
+    const sy = passY + passH - 36;
+
+    // Chair backrest
+    ctx.fillStyle = theme.seatWood;
+    roundRectPath(ctx, sx - 32, sy - 44, 64, 52, 12);
+    ctx.fill();
+    ctx.fillStyle = theme.seatCushion;
+    roundRectPath(ctx, sx - 26, sy - 38, 52, 42, 9);
+    ctx.fill();
+
+    if (occupant) {
+      ctx.save();
+      ctx.translate(sx, sy + 2);
+      ctx.scale(0.38, 0.38);
+      drawCustomer(ctx, occupant.customer, 0, 0, time + occupant.seed * 6, 'neutral');
+      ctx.restore();
+    }
+
+    // Mini café table edge
+    ctx.fillStyle = theme.tableTop;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 22, 42, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = theme.seatWood;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Soft depth vignette inside pass-through
+  const passShadow = ctx.createLinearGradient(passX, passY, passX, passY + 34);
+  passShadow.addColorStop(0, 'rgba(30, 18, 12, 0.25)');
+  passShadow.addColorStop(1, 'rgba(30, 18, 12, 0)');
+  ctx.fillStyle = passShadow;
+  ctx.fillRect(passX, passY, passW, 34);
+  ctx.restore();
+
+  // Pass-through warm oak & brushed steel frame + serving ledge
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 5;
+  roundRectPath(ctx, passX, passY, passW, passH, 14);
+  ctx.stroke();
+  ctx.fillStyle = '#CBD5E1';
+  roundRectPath(ctx, passX - 12, passY + passH - 6, passW + 24, 16, 6);
+  ctx.fill();
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillRect(passX - 10, passY + passH + 8, passW + 20, 4);
+
+  // 3. Left Kitchen Open Pantry Shelf (clean stainless & oak with neatly lined glass jars)
+  if (phase !== 'BAKE') {
+    const lx = 46;
+    const ly = 165;
+    ctx.fillStyle = '#D4B48C';
+    roundRectPath(ctx, lx, ly, 232, 14, 5);
+    ctx.fill();
+    ctx.fillStyle = '#8C6239';
+    ctx.fillRect(lx + 24, ly + 14, 10, 20);
+    ctx.fillRect(lx + 196, ly + 14, 10, 20);
+
+    // Neat spice/baking jars
+    const jars = [
+      { x: lx + 20, h: 46, fill: '#FAF4E8', cap: '#B87A4B' },
+      { x: lx + 68, h: 52, fill: '#F5E1B8', cap: '#C9684B' },
+      { x: lx + 116, h: 44, fill: '#6B3E28', cap: '#D4A14E' },
+      { x: lx + 164, h: 50, fill: '#E8F3E8', cap: '#5A8F6B' },
+    ];
+    jars.forEach((j) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      roundRectPath(ctx, j.x, ly - j.h, 36, j.h, 7);
+      ctx.fill();
+      ctx.fillStyle = j.fill;
+      roundRectPath(ctx, j.x + 4, ly - j.h + 12, 28, j.h - 15, 4);
+      ctx.fill();
+      ctx.fillStyle = j.cap;
+      roundRectPath(ctx, j.x + 3, ly - j.h - 7, 30, 9, 3);
+      ctx.fill();
+    });
+  }
+
+  // 4. Right Kitchen Stainless Utensil Rail & Hanging Tools
+  const rx = 995;
+  const ry = 148;
+  ctx.fillStyle = '#94A3B8';
+  roundRectPath(ctx, rx, ry, 235, 8, 4);
+  ctx.fill();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(rx + 6, ry + 1, 223, 3);
+
+  // Hanging copper saucepan, wooden spatula, silicone scraper, measuring cup
+  const hooks = [rx + 36, rx + 96, rx + 154, rx + 204];
+  hooks.forEach((hx, idx) => {
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(hx, ry + 8);
+    ctx.lineTo(hx, ry + 20);
+    ctx.stroke();
+
+    if (idx === 0) {
+      // Copper saucepan
+      ctx.fillStyle = '#C97B53';
+      ctx.beginPath();
+      ctx.arc(hx, ry + 62, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#E6A07C';
+      ctx.beginPath();
+      ctx.arc(hx - 6, ry + 56, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6B4226';
+      roundRectPath(ctx, hx - 4, ry + 18, 8, 24, 3);
+      ctx.fill();
+    } else if (idx === 1) {
+      // Wooden rolling spoon / spatula
+      ctx.fillStyle = '#C6925C';
+      roundRectPath(ctx, hx - 3, ry + 20, 6, 38, 3);
+      ctx.fill();
+      roundRectPath(ctx, hx - 12, ry + 54, 24, 32, 6);
+      ctx.fill();
+    } else if (idx === 2) {
+      // Silicone pastry brush
+      ctx.fillStyle = '#D4B48C';
+      roundRectPath(ctx, hx - 4, ry + 20, 8, 36, 3);
+      ctx.fill();
+      ctx.fillStyle = theme.awningA;
+      roundRectPath(ctx, hx - 11, ry + 54, 22, 24, 4);
+      ctx.fill();
+    } else {
+      // Stainless measuring scoop
+      ctx.fillStyle = '#CBD5E1';
+      roundRectPath(ctx, hx - 3, ry + 20, 6, 32, 3);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(hx, ry + 62, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // 5. Warm Overhead Kitchen Pendant Lamps (casts cozy spotlight onto prep counter)
+  const lamps = [220, 640, 1060];
+  lamps.forEach((lx) => {
+    // Cord
+    ctx.strokeStyle = '#33241E';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(lx, 0);
+    ctx.lineTo(lx, 44);
+    ctx.stroke();
+
+    // Soft downward light cone
+    const cone = ctx.createRadialGradient(lx, 62, 10, lx, 220, 210);
+    cone.addColorStop(0, theme.isNight ? 'rgba(255, 224, 150, 0.24)' : 'rgba(255, 244, 214, 0.26)');
+    cone.addColorStop(1, 'rgba(255, 244, 214, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.arc(lx, 180, 210, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Matte ceramic/brass dome shade
+    ctx.fillStyle = theme.awningA;
+    ctx.beginPath();
+    ctx.arc(lx, 56, 34, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FCD34D';
+    ctx.beginPath();
+    ctx.ellipse(lx, 56, 26, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 6. Clean Commercial White-Marble Pastry Prep Countertop (lower 40%)
+  const counterTopY = 428;
+  const marbleGrad = ctx.createLinearGradient(0, counterTopY, 0, VIRTUAL_H);
+  marbleGrad.addColorStop(0, theme.isNight ? '#DDD8D0' : '#FAF7F2');
+  marbleGrad.addColorStop(0.18, theme.isNight ? '#CFC9BF' : '#F2ECE4');
+  marbleGrad.addColorStop(0.84, theme.isNight ? '#B8B0A4' : '#E3D9CB');
+  marbleGrad.addColorStop(1, theme.isNight ? '#9C9387' : '#D2C5B4');
+  ctx.fillStyle = marbleGrad;
+  ctx.fillRect(0, counterTopY, VIRTUAL_W, VIRTUAL_H - counterTopY);
+
+  // Delicate natural marble veining
+  ctx.save();
+  ctx.strokeStyle = 'rgba(130, 122, 114, 0.13)';
+  ctx.lineWidth = 2;
+  for (let v = 0; v < 5; v++) {
+    const vy = counterTopY + 38 + v * 54;
+    ctx.beginPath();
+    ctx.moveTo(0, vy);
+    ctx.bezierCurveTo(320, vy + (v % 2 === 0 ? 18 : -16), 860, vy + (v % 2 === 0 ? -14 : 20), VIRTUAL_W, vy + 8);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Stainless steel backsplash lip & crisp front bevel
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(0, counterTopY - 8, VIRTUAL_W, 8);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, counterTopY, VIRTUAL_W, 5);
+  ctx.fillStyle = 'rgba(43, 29, 22, 0.12)';
+  ctx.fillRect(0, counterTopY + 5, VIRTUAL_W, 4);
+}
+
+function drawThemeAmbientParticles(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  theme: BakeryThemeDef
+): void {
+  ctx.save();
+  for (let i = 0; i < 16; i++) {
+    if (theme.ambientKind === 'petals') {
+      const px = ((i * 89 + time * 24) % (VIRTUAL_W + 60)) - 30;
+      const py = 55 + ((i * 47 + time * 18 + Math.sin(time * 1.4 + i) * 20) % 360);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(time * 1.1 + i);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 172, 198, 0.72)' : 'rgba(255, 210, 224, 0.78)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5.5, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (theme.ambientKind === 'snow') {
+      const sx = ((i * 83 + Math.sin(time * 0.9 + i) * 22) % (VIRTUAL_W - 60)) + 30;
+      const sy = 50 + ((i * 59 + time * 22) % 370);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2 + (i % 3) * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (theme.ambientKind === 'stars') {
+      const gx = ((i * 93 + Math.sin(time * 0.6 + i) * 18) % (VIRTUAL_W - 80)) + 40;
+      const gy = 85 + ((i * 51 + Math.cos(time * 0.7 + i) * 16) % 280);
+      const alpha = 0.25 + (Math.sin(time * 2.2 + i) * 0.5 + 0.5) * 0.45;
+      ctx.fillStyle = `rgba(255, 225, 138, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 2.2 + (i % 2) * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (theme.ambientKind === 'leaves') {
+      const lx = ((i * 91 + time * 14) % (VIRTUAL_W - 80)) + 40;
+      const ly = 80 + ((i * 49 + Math.sin(time * 1.1 + i) * 24) % 290);
+      ctx.fillStyle = 'rgba(138, 212, 174, 0.46)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 4.5, 2.4, Math.sin(time + i) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const mx = ((i * 97 + time * 11) % (VIRTUAL_W - 100)) + 50;
+      const my = 95 + ((i * 53 + Math.sin(time * 0.9 + i) * 28) % 240);
+      const mr = 1.5 + (i % 3) * 0.9;
+      ctx.fillStyle = 'rgba(255, 250, 232, 0.55)';
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCustomerWaitingLounge(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  phase: GamePhase,
+  theme: BakeryThemeDef,
+  waitingCustomers: WaitingCustomer[]
+): void {
+  // Position 3 cozy bistro waiting seats cleanly across the café lounge behind the counter
+  // Coordinates adapt subtly per phase so seats never clash with hero props or active tools
+  const seatPositions =
+    phase === 'ORDER' || phase === 'SERVE'
+      ? [
+          { x: 565, y: 386, label: 'Next' },
+          { x: 705, y: 386, label: '#2' },
+          { x: 1125, y: 386, label: '#3' },
+        ]
+      : phase === 'BAKE'
+      ? [
+          { x: 190, y: 386, label: 'Next' },
+          { x: 1020, y: 386, label: '#2' },
+          { x: 1160, y: 386, label: '#3' },
+        ]
+      : [
+          { x: 565, y: 386, label: 'Next' },
+          { x: 735, y: 386, label: '#2' },
+          { x: 1120, y: 386, label: '#3' },
+        ];
+
+  // Subtle brass & timber café lounge divider rail behind seats
+  ctx.save();
+  ctx.fillStyle = theme.isNight ? 'rgba(18, 20, 34, 0.28)' : 'rgba(92, 58, 36, 0.08)';
+  ctx.fillRect(0, 345, VIRTUAL_W, 90);
+  ctx.restore();
+
+  seatPositions.forEach((seat, idx) => {
+    const occupant = waitingCustomers[idx];
+    const sx = seat.x;
+    const sy = seat.y;
+
+    ctx.save();
+    // 1. Cozy Wooden Café Chair Backrest & Cushion
+    ctx.fillStyle = theme.seatWood;
+    roundRectPath(ctx, sx - 44, sy - 64, 88, 72, 16);
+    ctx.fill();
+    // Cushioned upholstered seat back
+    ctx.fillStyle = theme.seatCushion;
+    roundRectPath(ctx, sx - 36, sy - 56, 72, 58, 12);
+    ctx.fill();
+    // Subtle tufted cushion highlight & buttons
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    roundRectPath(ctx, sx - 32, sy - 52, 64, 16, 8);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(43, 24, 18, 0.22)';
+    ctx.beginPath();
+    ctx.arc(sx - 16, sy - 34, 2.5, 0, Math.PI * 2);
+    ctx.arc(sx + 16, sy - 34, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Seated Waiting Customer (if seat occupied!)
+    if (occupant) {
+      ctx.save();
+      // Gently sit in the booth, bobbing softly while waiting
+      ctx.translate(sx, sy + 2);
+      ctx.scale(0.5, 0.5);
+      drawCustomer(ctx, occupant.customer, 0, 0, time + occupant.seed * 6, 'neutral');
+      ctx.restore();
+    }
+
+    // 3. Round Café Bistro Table in front of the seat (right above countertop edge)
+    ctx.fillStyle = theme.seatWood;
+    ctx.fillRect(sx - 8, sy + 22, 16, 28);
+    ctx.fillStyle = theme.tableTop;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 24, 52, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = theme.seatWood;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Cute teacup + tiny wooden table menu stand on each bistro table
+    // Teacup & saucer
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(sx - 18, sy + 21, 11, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.awningA;
+    roundRectPath(ctx, sx - 25, sy + 11, 14, 10, 4);
+    ctx.fill();
+    // Tiny rising tea steam
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    const stPhase = (time * 0.9 + idx * 0.5) % 1;
+    ctx.moveTo(sx - 18, sy + 9 - stPhase * 8);
+    ctx.quadraticCurveTo(sx - 15, sy + 4 - stPhase * 8, sx - 19, sy - stPhase * 8);
+    ctx.stroke();
+
+    // Mini café menu card / seat number tent
+    ctx.fillStyle = '#FFF8EC';
+    ctx.strokeStyle = theme.seatWood;
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, sx + 12, sy + 6, 22, 15, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#5C3B28';
+    ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(seat.label, sx + 23, sy + 16);
+
+    // 4. Cute Animated Waiting Thought Bubble above seated customer
+    if (occupant) {
+      const bubbleY = sy - 92 + Math.sin(time * 2.1 + idx * 1.4) * 3;
+      ctx.fillStyle = 'rgba(255, 251, 245, 0.94)';
+      ctx.strokeStyle = theme.windowTrim;
+      ctx.lineWidth = 1.8;
+      // Tiny thought trail dots
+      ctx.beginPath();
+      ctx.arc(sx + 18, bubbleY + 24, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sx + 24, bubbleY + 17, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      // Main rounded thought bubble
+      roundRectPath(ctx, sx + 10, bubbleY - 14, 46, 26, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Animated waiting dots ("• • •") or little cupcake craving icon on Seat 0
+      if (idx === 0) {
+        // Mini cupcake icon signifying "My turn next!"
+        ctx.fillStyle = '#D98E54';
+        ctx.fillRect(sx + 26, bubbleY - 1, 14, 8);
+        ctx.fillStyle = '#F48FB1';
+        ctx.beginPath();
+        ctx.arc(sx + 33, bubbleY - 2, 8.5, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = '#D92748';
+        ctx.beginPath();
+        ctx.arc(sx + 33, bubbleY - 10, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        for (let d = 0; d < 3; d++) {
+          const bounce = Math.sin(time * 4 - d * 0.7 + idx) > 0.35 ? -2.2 : 0;
+          ctx.fillStyle = theme.awningA;
+          ctx.beginPath();
+          ctx.arc(sx + 23 + d * 10, bubbleY - 1 + bounce, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    ctx.restore();
+  });
+}
+
+function drawHubDisplayCounter(ctx: CanvasRenderingContext2D, time: number): void {
+  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the right side of the hub
+  const cx = 935;
+  const cy = 500;
+
+  // Soft shadow on counter
+  ctx.fillStyle = 'rgba(54, 29, 14, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 88, 150, 32, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brass pedestal stand
+  ctx.fillStyle = '#C9964C';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 78, 72, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#B57F39';
+  ctx.fillRect(cx - 16, cy + 25, 32, 54);
+  ctx.fillStyle = '#E6BF7A';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 24, 136, 30, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFF9F0';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 18, 126, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Layered showcase cake with gentle bobbing warmth
+  const bob = Math.sin(time * 1.8) * 1.5;
+  // Sponge body
+  ctx.fillStyle = '#E8B468';
+  roundRectPath(ctx, cx - 95, cy - 84 + bob, 190, 96, 18);
+  ctx.fill();
+  // Cream filling stripe
+  ctx.fillStyle = '#FFF6E6';
+  ctx.fillRect(cx - 95, cy - 38 + bob, 190, 14);
+  ctx.fillStyle = '#F48FB1';
+  ctx.fillRect(cx - 95, cy - 26 + bob, 190, 8);
+
+  // Glossy strawberry frosting drip top
+  ctx.fillStyle = '#F48FB1';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 82 + bob, 98, 28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Frosting drips
+  const drips = [-78, -46, -12, 24, 58, 82];
+  drips.forEach((dx, i) => {
+    const len = 24 + ((i * 19) % 26);
+    ctx.beginPath();
+    ctx.roundRect(cx + dx - 9, cy - 80 + bob, 18, len, 9);
+    ctx.fill();
+  });
+
+  // Cream rosettes & fresh strawberries on top
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + time * 0.25;
+    const rx = cx + Math.cos(a) * 64;
+    const ry = cy - 86 + Math.sin(a) * 16 + bob;
+    ctx.fillStyle = '#FFF6E6';
+    ctx.beginPath();
+    ctx.arc(rx, ry, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(rx - 3, ry - 4, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  drawToppingGraphic(ctx, 'strawberry', cx - 22, cy - 98 + bob, 1.15, -0.2, time);
+  drawToppingGraphic(ctx, 'strawberry', cx + 22, cy - 96 + bob, 1.15, 0.2, time);
+  drawToppingGraphic(ctx, 'candle', cx, cy - 114 + bob, 1.15, 0, time);
+
+  // Mini cupcakes beside stand
+  const miniPositions = [
+    { x: 745, y: 555, frosting: '#7DD3B0' },
+    { x: 1125, y: 560, frosting: '#5D3525' },
+  ];
+  miniPositions.forEach((m) => {
+    ctx.fillStyle = 'rgba(54,29,14,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + 28, 38, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Fluted wrapper
+    ctx.fillStyle = '#E890A4';
+    ctx.beginPath();
+    ctx.moveTo(m.x - 28, m.y - 4);
+    ctx.lineTo(m.x + 28, m.y - 4);
+    ctx.lineTo(m.x + 21, m.y + 26);
+    ctx.lineTo(m.x - 21, m.y + 26);
+    ctx.closePath();
+    ctx.fill();
+    // Frosting swirl
+    ctx.fillStyle = m.frosting;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y - 8, 25, Math.PI, 0);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(m.x, m.y - 24, 15, Math.PI, 0);
+    ctx.fill();
+    drawToppingGraphic(ctx, 'cherry', m.x, m.y - 36, 0.75, 0, time);
+  });
+
+  // Rising warm aroma steam wisps
+  ctx.strokeStyle = 'rgba(255, 250, 240, 0.42)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const sx = cx - 45 + i * 45;
+    const phase = (time * 0.7 + i * 0.6) % 1;
+    const sy = cy - 145 - phase * 65;
+    ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + 30);
+    ctx.quadraticCurveTo(sx + Math.sin(time * 2 + i) * 14, sy + 12, sx, sy - 10);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCustomer(
+  ctx: CanvasRenderingContext2D,
+  customer: CustomerProfile,
+  cx: number,
+  baseY: number,
+  time: number,
+  mood: 'neutral' | 'happy' | 'ecstatic' | 'mid' | 'shocked'
+): void {
+  if (customer.partner) {
+    // Render young couple standing warmly side-by-side!
+    ctx.save();
+    ctx.translate(cx - 56, baseY + 12);
+    ctx.scale(0.84, 0.84);
+    drawSingleCustomer(ctx, customer, 0, 0, time, mood);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx + 56, baseY + 18);
+    ctx.scale(0.82, 0.82);
+    drawSingleCustomer(ctx, customer.partner, 0, 0, time + 0.7, mood);
+    ctx.restore();
+    return;
+  }
+  drawSingleCustomer(ctx, customer, cx, baseY, time, mood);
+}
+
+function drawSingleCustomer(
+  ctx: CanvasRenderingContext2D,
+  customer: Omit<CustomerProfile, 'partner'>,
+  cx: number,
+  baseY: number,
+  time: number,
+  mood: 'neutral' | 'happy' | 'ecstatic' | 'mid' | 'shocked'
+): void {
+  const isChild = customer.ageGroup === 'child';
+  const isSenior = customer.ageGroup === 'senior';
+  const faceShape = customer.faceShape ?? (customer.gender === 'male' ? 'angular' : 'oval');
+
+  const breathe = Math.sin(time * 1.9) * 1.8;
+  const headTilt =
+    mood === 'mid'
+      ? 0.045 + Math.sin(time * 1.4) * 0.012
+      : mood === 'ecstatic'
+      ? Math.sin(time * 3.1) * 0.025
+      : Math.sin(time * 1.2) * 0.014;
+  const y = baseY + breathe;
+
+  const isMale = customer.gender === 'male';
+  const skinBase = customer.skinColor;
+  const skinLight = lerpColor(skinBase, '#FFF7EE', 0.3);
+  const skinMidShadow = lerpColor(skinBase, '#8D4E34', 0.2);
+  const skinDeepShadow = lerpColor(skinBase, '#5C2E1B', 0.36);
+  const hairBase = customer.hairColor;
+  const hairDark = lerpColor(hairBase, '#0E0907', isSenior ? 0.22 : 0.36);
+  const hairSheen = lerpColor(hairBase, '#FFFFFF', isSenior ? 0.55 : 0.32);
+  const outfitLight = lerpColor(customer.outfitColor, '#FFFFFF', 0.14);
+  const outfitDark = lerpColor(customer.outfitColor, '#140C08', 0.34);
+  const eyeColor = customer.eyeColor || '#4A3022';
+  const lipBase = customer.lipColor || '#B86464';
+  const lipDark = lerpColor(lipBase, '#5A1F24', 0.32);
+  const lipLight = lerpColor(lipBase, '#FFE6E8', 0.34);
+
+  const shoulderW = isChild ? 86 : isMale ? 112 : 98;
+  const headW = isChild ? 41 : faceShape === 'round' ? 42 : isMale ? 43 : 40;
+
+  ctx.save();
+  if (isChild) {
+    // Authentic youthful height & proportions standing nicely behind the counter
+    ctx.translate(cx, baseY + 34);
+    ctx.scale(0.84, 0.84);
+    ctx.translate(-cx, -baseY);
+  }
+
+  // =========================================================================
+  // 1. REALISTIC HUMAN TORSO, SHOULDERS, ARMS & TAILORED CAFÉ APPAREL
+  // =========================================================================
+  // Subtle drop shadow behind upper body for 2.5D separation from café room
+  ctx.fillStyle = 'rgba(28, 16, 10, 0.12)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 5, y + 72, shoulderW + 4, 78, 0, Math.PI, 0);
+  ctx.fill();
+
+  // Anatomical sloped shoulders & upper arms (trapezius -> deltoid -> sleeve)
+  const coatGrad = ctx.createLinearGradient(cx - shoulderW, y + 12, cx + shoulderW, y + 124);
+  coatGrad.addColorStop(0, outfitLight);
+  coatGrad.addColorStop(0.45, customer.outfitColor);
+  coatGrad.addColorStop(1, outfitDark);
+  ctx.fillStyle = coatGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - shoulderW, y + 122);
+  ctx.bezierCurveTo(cx - shoulderW - 2, y + 52, cx - shoulderW * 0.72, y + 20, cx - 28, y + 10);
+  ctx.lineTo(cx + 28, y + 10);
+  ctx.bezierCurveTo(cx + shoulderW * 0.72, y + 20, cx + shoulderW + 2, y + 52, cx + shoulderW, y + 122);
+  ctx.closePath();
+  ctx.fill();
+
+  // Soft shoulder-seam & sleeve crease shading (makes fabric feel real & dimensional)
+  ctx.strokeStyle = 'rgba(20, 12, 8, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - shoulderW * 0.68, y + 36);
+  ctx.quadraticCurveTo(cx - shoulderW * 0.75, y + 76, cx - shoulderW * 0.72, y + 120);
+  ctx.moveTo(cx + shoulderW * 0.68, y + 36);
+  ctx.quadraticCurveTo(cx + shoulderW * 0.75, y + 76, cx + shoulderW * 0.72, y + 120);
+  ctx.stroke();
+
+  // Inner shirt / blouse / chef double-breasted front
+  const shirtGrad = ctx.createLinearGradient(cx, y + 8, cx, y + 116);
+  shirtGrad.addColorStop(0, lerpColor(customer.accentColor, '#FFFFFF', 0.16));
+  shirtGrad.addColorStop(1, lerpColor(customer.accentColor, '#6E5240', 0.14));
+  ctx.fillStyle = shirtGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, y + 10);
+  ctx.lineTo(cx + 26, y + 10);
+  ctx.lineTo(cx + 16, y + 122);
+  ctx.lineTo(cx - 16, y + 122);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tailored structured coat lapels with folded edges & cast shadow
+  ctx.fillStyle = lerpColor(customer.outfitColor, '#FFFFFF', 0.08);
+  ctx.strokeStyle = outfitDark;
+  ctx.lineWidth = 1.6;
+  // Left lapel
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, y + 10);
+  ctx.lineTo(cx - 48, y + 36);
+  ctx.lineTo(cx - 32, y + 54);
+  ctx.lineTo(cx - 38, y + 66);
+  ctx.lineTo(cx - 6, y + 108);
+  ctx.lineTo(cx - 22, y + 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Right lapel
+  ctx.beginPath();
+  ctx.moveTo(cx + 26, y + 10);
+  ctx.lineTo(cx + 48, y + 36);
+  ctx.lineTo(cx + 32, y + 54);
+  ctx.lineTo(cx + 38, y + 66);
+  ctx.lineTo(cx + 6, y + 108);
+  ctx.lineTo(cx + 22, y + 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Shirt buttons or Chef double-breasted brass buttons
+  if (customer.hairStyle === 'chef') {
+    [-16, 16].forEach((bx) => {
+      [56, 78, 100].forEach((by) => {
+        ctx.fillStyle = '#D9A75A';
+        ctx.beginPath();
+        ctx.arc(cx + bx, y + by, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFF2C8';
+        ctx.beginPath();
+        ctx.arc(cx + bx - 1, y + by - 1, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    });
+  } else {
+    [48, 70, 92].forEach((by) => {
+      ctx.fillStyle = 'rgba(255, 250, 242, 0.72)';
+      ctx.beginPath();
+      ctx.arc(cx, y + by, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // =========================================================================
+  // 2. ANATOMICAL NECK, COLLARBONE SHADOWS & OPTIONAL WOVEN SCARF
+  // =========================================================================
+  const neckW = isMale ? 16 : 13.5;
+  const neckGrad = ctx.createLinearGradient(cx - neckW, y - 18, cx + neckW, y + 22);
+  neckGrad.addColorStop(0, skinMidShadow);
+  neckGrad.addColorStop(0.42, skinBase);
+  neckGrad.addColorStop(0.8, skinLight);
+  neckGrad.addColorStop(1, skinMidShadow);
+  ctx.fillStyle = neckGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - neckW, y - 16);
+  ctx.lineTo(cx + neckW, y - 16);
+  ctx.lineTo(cx + neckW + 6, y + 16);
+  ctx.quadraticCurveTo(cx, y + 28, cx - neckW - 6, y + 16);
+  ctx.closePath();
+  ctx.fill();
+
+  // Soft collarbone & neck tendon contours
+  ctx.strokeStyle = skinMidShadow;
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.55;
+  ctx.beginPath();
+  ctx.moveTo(cx - 18, y + 17);
+  ctx.quadraticCurveTo(cx - 7, y + 22, cx - 2, y + 20);
+  ctx.moveTo(cx + 18, y + 17);
+  ctx.quadraticCurveTo(cx + 7, y + 22, cx + 2, y + 20);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Cast shadow of jaw onto upper neck (crucial for lifelike 3D facial depth!)
+  ctx.fillStyle = skinDeepShadow;
+  ctx.globalAlpha = 0.42;
+  ctx.beginPath();
+  ctx.ellipse(cx, y - 8, neckW + 1, 10, 0, 0, Math.PI);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Optional cozy draped café scarf
+  if (customer.accessory === 'scarf') {
+    const scarfMain = customer.accentColor;
+    const scarfShadow = lerpColor(scarfMain, '#2B1610', 0.3);
+    const scarfGrad = ctx.createLinearGradient(cx - 32, y + 4, cx + 32, y + 36);
+    scarfGrad.addColorStop(0, lerpColor(scarfMain, '#FFFFFF', 0.14));
+    scarfGrad.addColorStop(0.55, scarfMain);
+    scarfGrad.addColorStop(1, scarfShadow);
+    ctx.fillStyle = scarfGrad;
+    roundRectPath(ctx, cx - 32, y + 4, 64, 24, 12);
+    ctx.fill();
+    // Hanging scarf tail
+    ctx.beginPath();
+    ctx.moveTo(cx + 8, y + 22);
+    ctx.lineTo(cx + 28, y + 22);
+    ctx.lineTo(cx + 32, y + 74);
+    ctx.lineTo(cx + 12, y + 74);
+    ctx.closePath();
+    ctx.fill();
+    // Knit texture folds
+    ctx.strokeStyle = scarfShadow;
+    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, y + 12);
+    ctx.quadraticCurveTo(cx, y + 19, cx + 24, y + 11);
+    ctx.moveTo(cx - 20, y + 21);
+    ctx.quadraticCurveTo(cx, y + 26, cx + 22, y + 20);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // =========================================================================
+  // 3. HEAD GROUP (Subtle organic head tilt for life & emotion)
+  // =========================================================================
+  ctx.save();
+  ctx.translate(cx, y - 16);
+  ctx.rotate(headTilt);
+  ctx.translate(-cx, -(y - 16));
+
+  // 3A. Back Hair Volume (rich multi-strand silhouettes, never flat geometric ovals)
+  ctx.fillStyle = hairDark;
+  if (customer.hairStyle === 'bun') {
+    // Elegant high chignon bun with twisted strands + silk hair ribbon
+    const bunGrad = ctx.createRadialGradient(cx - 6, y - 114, 4, cx, y - 108, 26);
+    bunGrad.addColorStop(0, hairSheen);
+    bunGrad.addColorStop(0.45, hairBase);
+    bunGrad.addColorStop(1, hairDark);
+    ctx.fillStyle = bunGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 108, 24, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Silk hair tie accent
+    ctx.strokeStyle = customer.accentColor;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(cx, y - 94, 20, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    // Soft nape hair behind neck
+    ctx.fillStyle = hairDark;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 48, headW + 5, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (customer.hairStyle === 'bob') {
+    if (isMale) {
+      // Natural tapered male back/side hair silhouette
+      ctx.fillStyle = hairDark;
+      ctx.beginPath();
+      ctx.ellipse(cx, y - 62, headW + 6, 44, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Layered chin-length café bob curving softly inward
+      const bobGrad = ctx.createLinearGradient(cx - 56, y - 80, cx + 56, y - 6);
+      bobGrad.addColorStop(0, hairBase);
+      bobGrad.addColorStop(0.5, hairDark);
+      bobGrad.addColorStop(1, hairBase);
+      ctx.fillStyle = bobGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - 52, y - 58);
+      ctx.bezierCurveTo(cx - 58, y - 22, cx - 50, y + 6, cx - 24, y + 8);
+      ctx.lineTo(cx + 24, y + 8);
+      ctx.bezierCurveTo(cx + 50, y + 6, cx + 58, y - 22, cx + 52, y - 58);
+      ctx.bezierCurveTo(cx + 48, y - 104, cx - 48, y - 104, cx - 52, y - 58);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (customer.hairStyle === 'beret') {
+    // Flowing Parisian chestnut waves cascading past shoulders
+    const waveGrad = ctx.createLinearGradient(cx - 54, y - 70, cx + 54, y + 36);
+    waveGrad.addColorStop(0, hairBase);
+    waveGrad.addColorStop(0.5, hairDark);
+    waveGrad.addColorStop(1, hairBase);
+    ctx.fillStyle = waveGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 48, y - 54);
+    ctx.bezierCurveTo(cx - 60, y - 10, cx - 58, y + 20, cx - 40, y + 40);
+    ctx.quadraticCurveTo(cx - 20, y + 30, cx - 18, y + 10);
+    ctx.lineTo(cx + 18, y + 10);
+    ctx.quadraticCurveTo(cx + 20, y + 30, cx + 42, y + 40);
+    ctx.bezierCurveTo(cx + 58, y + 20, cx + 60, y - 10, cx + 48, y - 54);
+    ctx.closePath();
+    ctx.fill();
+  } else if (customer.hairStyle === 'curly') {
+    // Lush layered natural curls with depth & highlight clusters
+    const curlPts = isMale
+      ? [
+          [-38, -76, 17], [-24, -92, 19], [-4, -98, 20], [18, -94, 19],
+          [36, -78, 17], [-43, -58, 14], [43, -58, 14],
+        ]
+      : [
+          [-48, -68, 20], [-36, -90, 22], [-14, -100, 23], [12, -100, 23],
+          [36, -90, 22], [48, -68, 20], [-52, -40, 19], [52, -40, 19],
+          [-46, -16, 18], [46, -16, 18],
+        ];
+    curlPts.forEach(([ox, oy, r], i) => {
+      ctx.fillStyle = i % 2 === 0 ? hairDark : hairBase;
+      ctx.beginPath();
+      ctx.arc(cx + ox, y + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (customer.hairStyle === 'chef' || customer.hairStyle === 'silver_wave' || customer.hairStyle === 'short_messy') {
+    ctx.fillStyle = hairBase;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 62, headW + 5, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (customer.hairStyle === 'pigtails') {
+    // Cheerful twin braided/fluffy pigtails with ribbons for young girls
+    [-1, 1].forEach((side) => {
+      const px = cx + side * 52;
+      const py = y - 68;
+      ctx.fillStyle = hairDark;
+      ctx.beginPath();
+      ctx.ellipse(px + side * 6, py + 24, 15, 28, side * -0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = hairBase;
+      ctx.beginPath();
+      ctx.ellipse(px + side * 4, py + 20, 12, 23, side * -0.22, 0, Math.PI * 2);
+      ctx.fill();
+      // Cute hair bow ribbon
+      ctx.fillStyle = customer.outfitColor;
+      ctx.beginPath();
+      ctx.ellipse(px - side * 5, py - 2, 8, 5, side * 0.4, 0, Math.PI * 2);
+      ctx.ellipse(px + side * 5, py + 3, 8, 5, side * -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = customer.accentColor;
+      ctx.beginPath();
+      ctx.arc(px, py + 1, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = hairDark;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 56, headW + 4, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3B. Anatomically Detailed Ears & Earrings
+  [-1, 1].forEach((side) => {
+    const ex = cx + side * (headW + 1);
+    const ey = y - 48;
+    ctx.fillStyle = skinBase;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 6.5, 11.5, side * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    // Ear helix shadow
+    ctx.strokeStyle = skinMidShadow;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(ex - side * 1.2, ey - 1, 4.2, side > 0 ? -1.1 : 1.7, side > 0 ? 1.4 : 4.2);
+    ctx.stroke();
+
+    if (customer.accessory === 'earrings') {
+      // Delicate pearl / gold drop earrings
+      ctx.fillStyle = '#E5B95C';
+      ctx.beginPath();
+      ctx.arc(ex + side * 0.8, ey + 11, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFDF7';
+      ctx.beginPath();
+      ctx.arc(ex + side * 0.8, ey + 15.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(180, 145, 100, 0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+  });
+
+  // 3C. Realistic Facial Structure (distinct angular / round / oval silhouettes)
+  const faceGrad = ctx.createRadialGradient(cx - 10, y - 64, 6, cx, y - 48, 56);
+  faceGrad.addColorStop(0, skinLight);
+  faceGrad.addColorStop(0.68, skinBase);
+  faceGrad.addColorStop(1, skinMidShadow);
+  ctx.fillStyle = faceGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - headW, y - 60);
+  ctx.bezierCurveTo(cx - headW - 1, y - 102, cx + headW + 1, y - 102, cx + headW, y - 60);
+  if (faceShape === 'round' || isChild) {
+    // Full warm youthful / friendly cheeks
+    ctx.bezierCurveTo(cx + headW + 2, y - 24, cx + 28, y - 6, cx, y - 4);
+    ctx.bezierCurveTo(cx - 28, y - 6, cx - headW - 2, y - 24, cx - headW, y - 60);
+  } else if (faceShape === 'angular') {
+    // Defined sculpted jawline
+    ctx.bezierCurveTo(cx + headW - 1, y - 30, cx + 32, y - 14, cx + 14, y - 6);
+    ctx.quadraticCurveTo(cx, y - 2, cx - 14, y - 6);
+    ctx.bezierCurveTo(cx - 32, y - 14, cx - headW + 1, y - 30, cx - headW, y - 60);
+  } else {
+    // Graceful oval cheekbones & tapered chin
+    ctx.bezierCurveTo(cx + headW - 2, y - 28, cx + 24, y - 10, cx, y - 4);
+    ctx.bezierCurveTo(cx - 24, y - 10, cx - headW + 2, y - 28, cx - headW, y - 60);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle cheekbone blush & facial plane contouring
+  const cheekAlpha = isChild ? 0.3 : mood === 'ecstatic' ? 0.28 : mood === 'happy' ? 0.2 : 0.13;
+  ctx.fillStyle = `rgba(218, 104, 108, ${cheekAlpha})`;
+  ctx.beginPath();
+  ctx.ellipse(cx - 23, y - 37, 11, 5.5, -0.18, 0, Math.PI * 2);
+  ctx.ellipse(cx + 23, y - 37, 11, 5.5, 0.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cute freckles across cheeks & nose bridge (children)
+  if (customer.freckles) {
+    ctx.fillStyle = skinDeepShadow;
+    ctx.globalAlpha = 0.42;
+    const dots = [
+      [-24, -39], [-19, -37], [-22, -34], [-15, -39],
+      [24, -39], [19, -37], [22, -34], [15, -39],
+      [-5, -40], [4, -40],
+    ];
+    dots.forEach(([fx, fy]) => {
+      ctx.beginPath();
+      ctx.arc(cx + fx, y + fy, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  // Gentle realistic smile lines & crow's-feet for Senior customers (Grandpa Arthur, Grandma Mei, Chef Laurent)
+  if (isSenior) {
+    ctx.strokeStyle = skinMidShadow;
+    ctx.lineWidth = 1.15;
+    ctx.globalAlpha = 0.48;
+    // Soft forehead expression lines
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, y - 74);
+    ctx.quadraticCurveTo(cx, y - 76, cx + 16, y - 74);
+    // Warm nasolabial smile folds
+    ctx.moveTo(cx - 14, y - 34);
+    ctx.quadraticCurveTo(cx - 19, y - 24, cx - 15, y - 16);
+    ctx.moveTo(cx + 14, y - 34);
+    ctx.quadraticCurveTo(cx + 19, y - 24, cx + 15, y - 16);
+    // Gentle crow's-feet at eye corners
+    ctx.moveTo(cx - 27, y - 52);
+    ctx.lineTo(cx - 32, y - 54);
+    ctx.moveTo(cx - 27, y - 49);
+    ctx.lineTo(cx - 32, y - 48);
+    ctx.moveTo(cx + 27, y - 52);
+    ctx.lineTo(cx + 32, y - 54);
+    ctx.moveTo(cx + 27, y - 49);
+    ctx.lineTo(cx + 32, y - 48);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Soft under-chin highlight & jaw rim light
+  ctx.strokeStyle = skinLight;
+  ctx.globalAlpha = 0.26;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx, y - 12, 10, 0.2 * Math.PI, 0.8 * Math.PI);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // =========================================================================
+  // 4. REALISTIC SCULPTED NOSE (Bridge highlight, nasal tip, nostril shadows)
+  // =========================================================================
+  // Soft nose bridge side shadow
+  ctx.strokeStyle = skinMidShadow;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.65;
+  ctx.beginPath();
+  ctx.moveTo(cx + 2.2, y - 53);
+  ctx.quadraticCurveTo(cx + 4.5, y - 41, cx + 2.8, y - 37);
+  ctx.stroke();
+  // Subtle nose bridge sunlit highlight
+  ctx.strokeStyle = skinLight;
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.moveTo(cx - 0.5, y - 51);
+  ctx.lineTo(cx - 0.8, y - 39);
+  ctx.stroke();
+  // Soft underside shadow & nostril wings
+  ctx.fillStyle = skinMidShadow;
+  ctx.globalAlpha = 0.52;
+  ctx.beginPath();
+  ctx.ellipse(cx, y - 36.2, 5.2, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = skinDeepShadow;
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.ellipse(cx - 3.6, y - 36.4, 1.8, 1.0, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx + 3.6, y - 36.4, 1.8, 1.0, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // =========================================================================
+  // 5. REALISTIC ALMOND EYES (Upper crease, lashes, colored radial iris, blink)
+  // =========================================================================
+  const blinkPhase = Math.sin(time * 1.45 + cx * 0.01);
+  const isBlinking = blinkPhase > 0.968 && mood !== 'shocked';
+  const eyeSpacing = isMale ? 17.5 : 16.8;
+  const eyeY = y - 51.5;
+
+  [-1, 1].forEach((side) => {
+    const ex = cx + side * eyeSpacing;
+    // Soft upper eye-socket shading
+    ctx.fillStyle = skinMidShadow;
+    ctx.globalAlpha = 0.24;
+    ctx.beginPath();
+    ctx.ellipse(ex, eyeY - 2, 10.5, 6.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    if (isBlinking) {
+      // Natural closed curved lash line during blink
+      ctx.strokeStyle = '#241712';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - 7.8, eyeY);
+      ctx.quadraticCurveTo(ex, eyeY + 3.2, ex + 7.8, eyeY);
+      ctx.stroke();
+    } else {
+      const eyeOpenH =
+        mood === 'shocked' ? 6.6 : mood === 'ecstatic' ? 4.4 : mood === 'mid' ? 4.3 : 5.0;
+
+      // Upper eyelid crease line (instant lifelike realism!)
+      ctx.strokeStyle = skinDeepShadow;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(ex - 8.2, eyeY - eyeOpenH - 1.5);
+      ctx.quadraticCurveTo(ex, eyeY - eyeOpenH - 4.4, ex + 8.2, eyeY - eyeOpenH - 1.2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Almond-shaped sclera clipped tightly so iris looks genuinely seated under eyelids
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(ex - 8.4, eyeY + 0.4);
+      ctx.quadraticCurveTo(ex, eyeY - eyeOpenH - 1.8, ex + 8.4, eyeY + 0.2);
+      ctx.quadraticCurveTo(ex, eyeY + eyeOpenH + 0.5, ex - 8.4, eyeY + 0.4);
+      ctx.closePath();
+      ctx.fillStyle = '#FDFBF8';
+      ctx.fill();
+      ctx.clip();
+
+      // Soft upper-eyelid shadow cast across top of eyeball
+      ctx.fillStyle = 'rgba(92, 65, 56, 0.16)';
+      ctx.fillRect(ex - 10, eyeY - eyeOpenH - 2, 20, 3.2);
+
+      // Detailed colored iris with dark limbal ring
+      const irisR = mood === 'shocked' ? 3.8 : 4.6;
+      const gazeX = mood === 'mid' ? 1.4 : 0;
+      const irisGrad = ctx.createRadialGradient(
+        ex + gazeX,
+        eyeY + 1.2,
+        1.2,
+        ex + gazeX,
+        eyeY,
+        irisR
+      );
+      irisGrad.addColorStop(0, lerpColor(eyeColor, '#FFF4D8', 0.28));
+      irisGrad.addColorStop(0.65, eyeColor);
+      irisGrad.addColorStop(1, lerpColor(eyeColor, '#0D0806', 0.55));
+      ctx.fillStyle = irisGrad;
+      ctx.beginPath();
+      ctx.arc(ex + gazeX, eyeY + 0.2, irisR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pupil
+      ctx.fillStyle = '#140D0A';
+      ctx.beginPath();
+      ctx.arc(ex + gazeX, eyeY + 0.2, mood === 'shocked' ? 1.7 : 2.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dual natural window catchlights
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ex + gazeX - 1.5, eyeY - 1.3, 1.25, 0, Math.PI * 2);
+      ctx.arc(ex + gazeX + 1.6, eyeY + 1.4, 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Crisp upper lash line (with graceful winged taper for female customers)
+      ctx.strokeStyle = '#1D120E';
+      ctx.lineWidth = isMale ? 2.1 : 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - 8.4, eyeY + 0.4);
+      ctx.quadraticCurveTo(ex, eyeY - eyeOpenH - 1.8, ex + 8.4, eyeY + 0.2);
+      if (!isMale) {
+        ctx.lineTo(ex + side * 9.8, eyeY - 1.1);
+      }
+      ctx.stroke();
+
+      // Delicate lower lid rim
+      ctx.strokeStyle = skinMidShadow;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(ex - 6.8, eyeY + 1.6);
+      ctx.quadraticCurveTo(ex, eyeY + eyeOpenH + 0.2, ex + 6.8, eyeY + 1.5);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // 5B. Expressive Shaped Eyebrows (distinct per mood!)
+    ctx.strokeStyle = lerpColor(hairBase, '#1A110C', 0.25);
+    ctx.lineWidth = isMale ? 3.2 : 2.3;
+    ctx.lineCap = 'round';
+    const bInnerY =
+      mood === 'shocked'
+        ? eyeY - 10.5
+        : mood === 'mid'
+        ? eyeY - (side < 0 ? 11.5 : 13.5)
+        : mood === 'ecstatic'
+        ? eyeY - 14.5
+        : eyeY - 12.2;
+    const bMidY =
+      mood === 'shocked'
+        ? eyeY - 14.5
+        : mood === 'mid'
+        ? eyeY - (side < 0 ? 12.5 : 15.8)
+        : mood === 'ecstatic'
+        ? eyeY - 16.5
+        : eyeY - 14.4;
+    const bOuterY =
+      mood === 'shocked'
+        ? eyeY - 10.2
+        : mood === 'mid'
+        ? eyeY - 11.5
+        : eyeY - 12.0;
+
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 8.2, bInnerY);
+    ctx.quadraticCurveTo(ex, bMidY, ex + side * 9.2, bOuterY);
+    ctx.stroke();
+  });
+
+  // =========================================================================
+  // 6. NATURAL SCULPTED LIPS & GENUINE HUMAN EXPRESSIONS
+  // =========================================================================
+  const mouthY = y - 24.5;
+  if (mood === 'ecstatic') {
+    // Warm, radiant open human smile with natural teeth & rosy sculpted lips
+    ctx.fillStyle = '#5E2428';
+    ctx.beginPath();
+    ctx.moveTo(cx - 12.5, mouthY - 0.5);
+    ctx.quadraticCurveTo(cx, mouthY - 2.5, cx + 12.5, mouthY - 0.5);
+    ctx.quadraticCurveTo(cx, mouthY + 10.5, cx - 12.5, mouthY - 0.5);
+    ctx.closePath();
+    ctx.fill();
+    // Subtle natural upper teeth row
+    ctx.fillStyle = '#FFFDF9';
+    ctx.beginPath();
+    ctx.moveTo(cx - 9.5, mouthY - 0.3);
+    ctx.quadraticCurveTo(cx, mouthY - 1.5, cx + 9.5, mouthY - 0.3);
+    ctx.lineTo(cx + 8.5, mouthY + 3.2);
+    ctx.quadraticCurveTo(cx, mouthY + 4.0, cx - 8.5, mouthY + 3.2);
+    ctx.closePath();
+    ctx.fill();
+    // Sculpted Cupid's bow upper lip
+    ctx.strokeStyle = lipBase;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 12.5, mouthY - 0.5);
+    ctx.quadraticCurveTo(cx - 4.5, mouthY - 3.6, cx, mouthY - 2.0);
+    ctx.quadraticCurveTo(cx + 4.5, mouthY - 3.6, cx + 12.5, mouthY - 0.5);
+    ctx.stroke();
+    // Full lower lip
+    ctx.strokeStyle = lipBase;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10.5, mouthY + 1.5);
+    ctx.quadraticCurveTo(cx, mouthY + 10.5, cx + 10.5, mouthY + 1.5);
+    ctx.stroke();
+  } else if (mood === 'happy') {
+    // Gentle genuine human smile with Cupid's bow & lower-lip specular sheen
+    ctx.fillStyle = lipBase;
+    ctx.beginPath();
+    ctx.moveTo(cx - 11, mouthY);
+    ctx.quadraticCurveTo(cx - 4, mouthY - 3.4, cx, mouthY - 1.8);
+    ctx.quadraticCurveTo(cx + 4, mouthY - 3.4, cx + 11, mouthY);
+    ctx.quadraticCurveTo(cx, mouthY + 6.4, cx - 11, mouthY);
+    ctx.closePath();
+    ctx.fill();
+    // Smile crease line
+    ctx.strokeStyle = lipDark;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 11.2, mouthY - 0.2);
+    ctx.quadraticCurveTo(cx, mouthY + 3.6, cx + 11.2, mouthY - 0.2);
+    ctx.stroke();
+    // Soft lower lip gloss highlight
+    ctx.strokeStyle = lipLight;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.65;
+    ctx.beginPath();
+    ctx.moveTo(cx - 3.5, mouthY + 3.4);
+    ctx.quadraticCurveTo(cx, mouthY + 4.4, cx + 3.5, mouthY + 3.4);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  } else if (mood === 'mid') {
+    // Polite unsure "it's okay / mid" crooked half-smile
+    ctx.fillStyle = lipBase;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9.5, mouthY + 1.2);
+    ctx.quadraticCurveTo(cx - 2, mouthY - 1.5, cx + 9.5, mouthY - 1.4);
+    ctx.quadraticCurveTo(cx + 1, mouthY + 4.2, cx - 9.5, mouthY + 1.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = lipDark;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, mouthY + 1.4);
+    ctx.quadraticCurveTo(cx, mouthY + 0.8, cx + 9.8, mouthY - 1.4);
+    ctx.stroke();
+  } else if (mood === 'shocked') {
+    // Dismayed grimace / frown for a burnt or messed-up cake
+    ctx.fillStyle = '#6A2A2D';
+    ctx.beginPath();
+    ctx.moveTo(cx - 9.5, mouthY + 3.5);
+    ctx.quadraticCurveTo(cx, mouthY - 3.8, cx + 9.5, mouthY + 3.5);
+    ctx.quadraticCurveTo(cx, mouthY + 6.5, cx - 9.5, mouthY + 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = lipDark;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+  } else {
+    // Calm relaxed neutral lips (seated waiting customers)
+    ctx.fillStyle = lipBase;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9.2, mouthY + 0.5);
+    ctx.quadraticCurveTo(cx - 3.5, mouthY - 2.4, cx, mouthY - 1.2);
+    ctx.quadraticCurveTo(cx + 3.5, mouthY - 2.4, cx + 9.2, mouthY + 0.5);
+    ctx.quadraticCurveTo(cx, mouthY + 4.4, cx - 9.2, mouthY + 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = lipDark;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9.2, mouthY + 0.5);
+    ctx.quadraticCurveTo(cx, mouthY + 1.6, cx + 9.2, mouthY + 0.5);
+    ctx.stroke();
+  }
+
+  // Optional Full Neatly-Trimmed Senior Beard (Grandpa Arthur) or Mustache (Chef Laurent)
+  if (customer.beard === 'full') {
+    const beardGrad = ctx.createLinearGradient(cx, mouthY - 12, cx, mouthY + 28);
+    beardGrad.addColorStop(0, lerpColor(hairBase, '#FFFFFF', 0.24));
+    beardGrad.addColorStop(0.6, hairBase);
+    beardGrad.addColorStop(1, hairDark);
+    ctx.fillStyle = beardGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW + 4, y - 38);
+    ctx.bezierCurveTo(cx - headW + 6, y - 8, cx - 22, y + 6, cx, y + 8);
+    ctx.bezierCurveTo(cx + 22, y + 6, cx + headW - 6, y - 8, cx + headW - 4, y - 38);
+    ctx.quadraticCurveTo(cx + 24, y - 20, cx + 14, y - 18);
+    ctx.quadraticCurveTo(cx, y - 12, cx - 14, y - 18);
+    ctx.quadraticCurveTo(cx - 24, y - 20, cx - headW + 4, y - 38);
+    ctx.closePath();
+    ctx.fill();
+    // Warm mustache above mouth
+    ctx.beginPath();
+    ctx.moveTo(cx, mouthY - 6);
+    ctx.bezierCurveTo(cx - 10, mouthY - 9, cx - 20, mouthY - 2, cx - 21, mouthY + 2);
+    ctx.quadraticCurveTo(cx - 10, mouthY + 1, cx, mouthY - 2);
+    ctx.quadraticCurveTo(cx + 10, mouthY + 1, cx + 21, mouthY + 2);
+    ctx.bezierCurveTo(cx + 20, mouthY - 2, cx + 10, mouthY - 9, cx, mouthY - 6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (customer.accessory === 'mustache' || customer.beard === 'mustache') {
+    const stacheGrad = ctx.createLinearGradient(cx - 18, mouthY - 9, cx + 18, mouthY);
+    stacheGrad.addColorStop(0, hairDark);
+    stacheGrad.addColorStop(0.5, lerpColor(hairBase, '#EAE6E1', 0.28));
+    stacheGrad.addColorStop(1, hairDark);
+    ctx.fillStyle = stacheGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx, mouthY - 6.5);
+    ctx.bezierCurveTo(cx - 8, mouthY - 9, cx - 18, mouthY - 4, cx - 21, mouthY - 1.5);
+    ctx.quadraticCurveTo(cx - 12, mouthY + 1.2, cx, mouthY - 2.2);
+    ctx.quadraticCurveTo(cx + 12, mouthY + 1.2, cx + 21, mouthY - 1.5);
+    ctx.bezierCurveTo(cx + 18, mouthY - 4, cx + 8, mouthY - 9, cx, mouthY - 6.5);
+    ctx.closePath();
+    ctx.fill();
+    // Subtle trim chin tuft
+    ctx.beginPath();
+    ctx.ellipse(cx, mouthY + 12, 6, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Optional slim modern wire-frame eyeglasses (Amélie & Kenji)
+  if (customer.accessory === 'glasses') {
+    ctx.save();
+    ctx.strokeStyle = '#3B2B22';
+    ctx.lineWidth = 1.9;
+    [-1, 1].forEach((side) => {
+      const gx = cx + side * eyeSpacing;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(gx, eyeY + 0.5, 13, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Diagonal glass lens reflection glint
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(gx - 6, eyeY - 4);
+      ctx.lineTo(gx - 2, eyeY + 4);
+      ctx.stroke();
+      ctx.strokeStyle = '#3B2B22';
+      ctx.lineWidth = 1.9;
+    });
+    // Nose bridge & temples
+    ctx.beginPath();
+    ctx.moveTo(cx - 4.2, eyeY - 0.5);
+    ctx.quadraticCurveTo(cx, eyeY - 2.4, cx + 4.2, eyeY - 0.5);
+    ctx.moveTo(cx - eyeSpacing - 13, eyeY - 0.5);
+    ctx.lineTo(cx - headW - 1, eyeY - 1.5);
+    ctx.moveTo(cx + eyeSpacing + 13, eyeY - 0.5);
+    ctx.lineTo(cx + headW + 1, eyeY - 1.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 7. LAYERED FRONT HAIR, FACE-FRAMING STRANDS & ANISOTROPIC SHEEN
+  // =========================================================================
+  const frontHairGrad = ctx.createLinearGradient(cx - 44, y - 102, cx + 44, y - 54);
+  frontHairGrad.addColorStop(0, hairDark);
+  frontHairGrad.addColorStop(0.35, hairBase);
+  frontHairGrad.addColorStop(0.55, lerpColor(hairBase, hairSheen, 0.35));
+  frontHairGrad.addColorStop(1, hairDark);
+  ctx.fillStyle = frontHairGrad;
+
+  if (customer.hairStyle === 'curly') {
+    // Textured curly fringe locks across forehead
+    const fringe = isMale
+      ? [[-28, -82, 13], [-12, -88, 14], [6, -89, 14], [24, -84, 13], [-36, -68, 10], [36, -68, 10]]
+      : [[-30, -80, 14], [-12, -88, 15], [10, -88, 15], [30, -80, 14], [-38, -62, 11], [38, -62, 11]];
+    fringe.forEach(([ox, oy, r], i) => {
+      ctx.fillStyle = i % 2 === 0 ? hairBase : hairDark;
+      ctx.beginPath();
+      ctx.arc(cx + ox, y + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (customer.hairStyle === 'short_messy') {
+    // Tousled youthful boy / young-man textured layered fringe
+    ctx.beginPath();
+    ctx.moveTo(cx - headW - 2, y - 58);
+    ctx.bezierCurveTo(cx - headW - 3, y - 106, cx + headW + 3, y - 106, cx + headW + 2, y - 58);
+    ctx.lineTo(cx + 30, y - 74);
+    ctx.lineTo(cx + 18, y - 66);
+    ctx.lineTo(cx + 6, y - 78);
+    ctx.lineTo(cx - 8, y - 67);
+    ctx.lineTo(cx - 22, y - 78);
+    ctx.lineTo(cx - 34, y - 68);
+    ctx.closePath();
+    ctx.fill();
+    // Playful crown hair tufts
+    ctx.strokeStyle = hairSheen;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(cx - 4, y - 72, 26, Math.PI * 1.15, Math.PI * 1.65);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  } else if (customer.hairStyle === 'silver_wave') {
+    // Distinguished swept-back silver gentleman wave
+    ctx.beginPath();
+    ctx.moveTo(cx - headW - 1, y - 56);
+    ctx.bezierCurveTo(cx - headW - 2, y - 104, cx + headW + 2, y - 104, cx + headW + 1, y - 56);
+    ctx.quadraticCurveTo(cx + 28, y - 82, cx, y - 84);
+    ctx.quadraticCurveTo(cx - 28, y - 82, cx - headW - 1, y - 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.globalAlpha = 0.52;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, y - 84);
+    ctx.quadraticCurveTo(cx, y - 96, cx + 26, y - 80);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  } else {
+    // Swept parted natural hairline with soft temple locks framing the cheekbones
+    ctx.beginPath();
+    ctx.moveTo(cx - headW - 2, y - 56);
+    ctx.bezierCurveTo(cx - headW - 4, y - 106, cx + headW + 4, y - 106, cx + headW + 2, y - 56);
+    // Right swept lock
+    ctx.quadraticCurveTo(cx + 34, y - 74, cx + 10, y - 82);
+    // Natural hair part notch
+    ctx.lineTo(cx + 4, y - 88);
+    // Left swept curtain fringe
+    ctx.quadraticCurveTo(cx - 22, y - 76, cx - headW - 2, y - 56);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft face-framing strands curving gently beside cheeks
+    ctx.strokeStyle = hairBase;
+    ctx.lineWidth = isMale ? 3.5 : 5.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - headW + 2, y - 64);
+    ctx.quadraticCurveTo(cx - headW - 3, y - 44, cx - headW + 2, y - (isMale ? 44 : 26));
+    ctx.moveTo(cx + headW - 2, y - 64);
+    ctx.quadraticCurveTo(cx + headW + 3, y - 44, cx + headW - 2, y - (isMale ? 44 : 26));
+    ctx.stroke();
+
+    // Silky anisotropic hair gloss ribbon
+    ctx.strokeStyle = hairSheen;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(cx - 2, y - 64, 34, Math.PI * 1.18, Math.PI * 1.46);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 2, y - 64, 34, Math.PI * 1.56, Math.PI * 1.82);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // 7B. Signature Headwear (Tailored Wool Beret or Pleated Michelin Toque)
+  if (customer.hairStyle === 'beret') {
+    const beretGrad = ctx.createLinearGradient(cx - 50, y - 114, cx + 44, y - 80);
+    beretGrad.addColorStop(0, '#C94B65');
+    beretGrad.addColorStop(0.55, '#9F2F48');
+    beretGrad.addColorStop(1, '#6E1E31');
+    ctx.fillStyle = beretGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx - 6, y - 96, 52, 20, -0.16, 0, Math.PI * 2);
+    ctx.fill();
+    // Beret crown stem
+    ctx.strokeStyle = '#6E1E31';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, y - 115);
+    ctx.quadraticCurveTo(cx - 14, y - 122, cx - 8, y - 125);
+    ctx.stroke();
+  } else if (customer.hairStyle === 'chef') {
+    // Crisp starched pleated Michelin Chef Toque with soft volume folds
+    const toqueGrad = ctx.createLinearGradient(cx - 38, y - 140, cx + 38, y - 88);
+    toqueGrad.addColorStop(0, '#FFFFFF');
+    toqueGrad.addColorStop(0.7, '#F5EFE5');
+    toqueGrad.addColorStop(1, '#DDD1BF');
+    ctx.fillStyle = toqueGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 36, y - 92);
+    ctx.bezierCurveTo(cx - 46, y - 116, cx - 36, y - 144, cx - 14, y - 142);
+    ctx.bezierCurveTo(cx - 6, y - 152, cx + 10, y - 152, cx + 16, y - 142);
+    ctx.bezierCurveTo(cx + 38, y - 144, cx + 46, y - 116, cx + 36, y - 92);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#CFC0AB';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Pleated fold lines
+    ctx.strokeStyle = 'rgba(155, 138, 118, 0.42)';
+    ctx.lineWidth = 1.4;
+    [-18, -6, 6, 18].forEach((px) => {
+      ctx.beginPath();
+      ctx.moveTo(cx + px * 0.85, y - 94);
+      ctx.lineTo(cx + px, y - 134);
+      ctx.stroke();
+    });
+    // Headband cuff
+    ctx.fillStyle = '#FAF5EC';
+    roundRectPath(ctx, cx - 36, y - 102, 72, 16, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#D5C6B2';
+    ctx.stroke();
+  }
+
+  ctx.restore(); // End head tilt group
+  ctx.restore();
+}
+
+function drawOrderCounterScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  if (!state.order) return;
+  // Customer stands cheerfully behind the wooden bakery counter on the left
+  drawCustomer(ctx, state.order.customer, 340, 368, state.time, 'happy');
+
+  // Counter bell & wooden tray on counter
+  ctx.fillStyle = 'rgba(54, 29, 14, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(215, 512, 34, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#D4A14E';
+  ctx.beginPath();
+  ctx.arc(215, 505, 26, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#F6D98B';
+  ctx.beginPath();
+  ctx.arc(206, 494, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#5A3622';
+  ctx.fillRect(184, 504, 62, 7);
+  ctx.fillStyle = '#D4A14E';
+  ctx.fillRect(211, 474, 8, 6);
+}
+
+// =============================================================================
+// STEP 2: PREP & MIXING BOWL
+// =============================================================================
+function drawPrepMixScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  const { x: bx, y: by, rx, ry } = BOWL_CENTER;
+  const required = state.recipe.ingredients;
+
+  // Clean Organized Prep Trays on Left & Right of Mixing Bowl (desktop landscape layout)
+  const hasDesktopLeft = state.ingredients.some((i) => i.homeX < 400);
+  if (hasDesktopLeft) {
+    // Left Dry Ingredients Prep Tray
+    ctx.save();
+    ctx.fillStyle = 'rgba(43, 29, 22, 0.14)';
+    roundRectPath(ctx, 74, 386, 322, 266, 20);
+    ctx.fill();
+    ctx.fillStyle = '#EFE3D1';
+    roundRectPath(ctx, 68, 380, 322, 266, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#C9AD88';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#7A5B44';
+    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('DRY & PANTRY TRAY', 229, 398);
+
+    // Right Fresh & Wet Ingredients Prep Tray
+    ctx.fillStyle = 'rgba(43, 29, 22, 0.14)';
+    roundRectPath(ctx, 896, 386, 322, 266, 20);
+    ctx.fill();
+    ctx.fillStyle = '#EFE3D1';
+    roundRectPath(ctx, 890, 380, 322, 266, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#C9AD88';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#7A5B44';
+    ctx.fillText('FRESH & WET TRAY', 1051, 398);
+    ctx.restore();
+  }
+
+  // Clean silicone pastry mat under mixing bowl
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+  roundRectPath(ctx, bx - 196, by - 88, 392, 212, 24);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Bowl drop shadow
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(bx, by + 100, 132, 32, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mixing Bowl exterior (ceramic cream + warm terracotta stripe)
+  const bowlBodyGrad = ctx.createLinearGradient(bx - rx, by, bx + rx, by);
+  bowlBodyGrad.addColorStop(0, '#E8D9C5');
+  bowlBodyGrad.addColorStop(0.32, '#FFF8EE');
+  bowlBodyGrad.addColorStop(0.78, '#EFE1CD');
+  bowlBodyGrad.addColorStop(1, '#CCB79B');
+  ctx.fillStyle = bowlBodyGrad;
+  ctx.beginPath();
+  ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI, true);
+  ctx.bezierCurveTo(bx - rx, by + 102, bx - 95, by + 112, bx, by + 112);
+  ctx.bezierCurveTo(bx + 95, by + 112, bx + rx, by + 102, bx + rx, by);
+  ctx.closePath();
+  ctx.fill();
+
+  // Decorative terracotta stripe on bowl
+  ctx.strokeStyle = '#C9684B';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.ellipse(bx, by + 42, rx - 14, 48, 0, 0.14 * Math.PI, 0.86 * Math.PI);
+  ctx.stroke();
+
+  // Bowl interior hollow
+  ctx.fillStyle = '#DFCBB2';
+  ctx.beginPath();
+  ctx.ellipse(bx, by, rx - 10, ry - 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Clip interior to draw ingredients & swirling batter cleanly
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(bx, by + 6, rx - 16, ry - 14, 0, 0, Math.PI * 2);
+  ctx.clip();
+
+  const addedCount = state.ingredientsAdded.length;
+  const smoothT = state.smoothness / 100;
+
+  if (addedCount > 0) {
+    // Base liquid/batter fill level rises with added ingredients
+    const fillFrac = Math.min(1, addedCount / required.length);
+    const fillY = by + 46 - fillFrac * 36;
+    const batterColor = lerpColor(state.recipe.batterColorRaw, state.recipe.batterColorMixed, smoothT);
+
+    ctx.fillStyle = batterColor;
+    ctx.beginPath();
+    ctx.ellipse(bx, fillY + 12, rx - 18, ry - 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Before fully smooth, show unblended ingredient blobs rotating around center
+    if (smoothT < 0.92) {
+      ctx.save();
+      ctx.translate(bx, fillY + 6);
+      ctx.rotate(state.batterAngle);
+      ctx.globalAlpha = 1 - smoothT * 0.95;
+
+      if (state.ingredientsAdded.includes('flour')) {
+        ctx.fillStyle = '#FFFDF9';
+        ctx.beginPath();
+        ctx.ellipse(-34, -8, 42, 22, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('milk')) {
+        ctx.fillStyle = 'rgba(248, 252, 255, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(32, 12, 48, 24, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('cocoa')) {
+        ctx.fillStyle = '#5D3525';
+        ctx.beginPath();
+        ctx.ellipse(14, -18, 36, 18, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('butter')) {
+        ctx.fillStyle = '#FCE38A';
+        roundRectPath(ctx, -56, 8, 28, 18, 5);
+        ctx.fill();
+        roundRectPath(ctx, -20, 18, 24, 16, 5);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('eggs')) {
+        // Sunny yolks + glossy egg white
+        ctx.fillStyle = 'rgba(255, 251, 232, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(18, 2, 34, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.arc(8, 2, 15, 0, Math.PI * 2);
+        ctx.arc(34, -4, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FDE68A';
+        ctx.beginPath();
+        ctx.arc(4, -2, 4, 0, Math.PI * 2);
+        ctx.arc(30, -8, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('sugar')) {
+        ctx.fillStyle = '#FFFFFF';
+        for (let i = 0; i < 16; i++) {
+          const sx = Math.cos(i * 1.7) * (20 + (i % 4) * 16);
+          const sy = Math.sin(i * 1.7) * (10 + (i % 3) * 8);
+          ctx.fillRect(sx, sy, 4, 4);
+        }
+      }
+      if (state.ingredientsAdded.includes('vanilla')) {
+        ctx.fillStyle = 'rgba(122, 62, 24, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(-6, 16, 18, 9, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('baking_powder')) {
+        ctx.fillStyle = '#FFFDF8';
+        ctx.beginPath();
+        ctx.ellipse(4, -22, 24, 12, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('cream')) {
+        ctx.fillStyle = '#FFF8E6';
+        ctx.beginPath();
+        ctx.ellipse(-16, 18, 36, 18, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (state.ingredientsAdded.includes('berries')) {
+        [[-22, -16, '#D62849'], [26, -12, '#3B4F9E'], [0, 18, '#E13B56'], [-38, 12, '#4338CA']].forEach(([bx2, by2, col]) => {
+          ctx.fillStyle = col as string;
+          ctx.beginPath();
+          ctx.arc(bx2 as number, by2 as number, 8, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+      ctx.restore();
+    }
+
+    // Swirl ribbons when whisking
+    if (smoothT > 0.04) {
+      ctx.save();
+      ctx.translate(bx, fillY + 6);
+      ctx.rotate(state.batterAngle);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      for (let s = 0; s < 3; s++) {
+        const a0 = (s * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 38 + s * 22, 18 + s * 11, 0, a0, a0 + 1.8);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Glossy surface reflection when batter gets smooth
+    if (smoothT > 0.4) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(smoothT - 0.4) * 0.35})`;
+      ctx.beginPath();
+      ctx.ellipse(bx - 36, fillY - 12, 44, 12, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Bowl crisp front ceramic rim
+  ctx.strokeStyle = '#FFF9F2';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.ellipse(bx, by, rx - 4, ry - 4, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(139, 90, 56, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Circular whisk guide indicator once all ingredients are in
+  const allAdded = required.every((id) => state.ingredientsAdded.includes(id));
+  if (allAdded && state.smoothness < 99) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(217, 70, 104, 0.55)';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([12, 10]);
+    ctx.lineDashOffset = -state.time * 42;
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx - 38, ry - 26, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Active liquid/powder pour stream
+  if (state.pourStreamEffect.active) {
+    ctx.save();
+    ctx.strokeStyle = state.pourStreamEffect.color;
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(state.pourStreamEffect.x, state.pourStreamEffect.y);
+    ctx.quadraticCurveTo(
+      (state.pourStreamEffect.x + bx) * 0.5,
+      state.pourStreamEffect.y + 40,
+      bx,
+      by + 8
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Egg crack animation right above the bowl rim
+  if (state.eggCrackEffect.active) {
+    const p = state.eggCrackEffect.progress;
+    const ex = state.eggCrackEffect.x;
+    const ey = state.eggCrackEffect.y;
+    const split = p * 34;
+    ctx.save();
+    // Falling yolk
+    if (p > 0.25) {
+      const dropY = ey + (p - 0.25) * 140;
+      ctx.fillStyle = 'rgba(255, 250, 224, 0.85)';
+      ctx.beginPath();
+      ctx.ellipse(ex, dropY, 18, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(ex, dropY + 5, 13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Left half shell
+    ctx.save();
+    ctx.translate(ex - split, ey);
+    ctx.rotate(-0.4 - p * 0.6);
+    ctx.fillStyle = '#F2CFA6';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    // Right half shell
+    ctx.save();
+    ctx.translate(ex + split, ey);
+    ctx.rotate(0.4 + p * 0.6);
+    ctx.fillStyle = '#F2CFA6';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // Draw all counter ingredients (non-dragged first, dragged on top)
+  const sortedIngredients = [...state.ingredients].sort((a, b) => {
+    const aMoving = Math.hypot(a.x - a.homeX, a.y - a.homeY) > 4 ? 1 : 0;
+    const bMoving = Math.hypot(b.x - b.homeX, b.y - b.homeY) > 4 ? 1 : 0;
+    return aMoving - bMoving;
+  });
+
+  sortedIngredients.forEach((item) => {
+    const id = item.id as IngredientId;
+    const isRequired = required.includes(id);
+    const isAdded = state.ingredientsAdded.includes(id);
+    drawIngredientSprite(ctx, item, isRequired, isAdded, state.time);
+  });
+
+  // Draw Whisk (highlights warmly when all ingredients are added)
+  drawWhiskSprite(ctx, state.whisk, allAdded, state.mixerLevel, state.time);
+}
+
+function drawIngredientSprite(
+  ctx: CanvasRenderingContext2D,
+  item: DragItem,
+  isRequired: boolean,
+  isAdded: boolean,
+  time: number
+): void {
+  const id = item.id as IngredientId;
+  const def = INGREDIENTS[id];
+
+  ctx.save();
+  ctx.translate(item.x, item.y);
+
+  // Subtle glow ring under required unadded ingredients
+  if (isRequired && !isAdded) {
+    const pulse = 0.72 + Math.sin(time * 4.2) * 0.28;
+    ctx.strokeStyle = `rgba(252, 211, 77, ${pulse})`;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 34, 46, 15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(0, 36, 40, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(item.tilt);
+  ctx.globalAlpha = isAdded ? 0.42 : 1;
+
+  if (id === 'flour') {
+    // Kraft paper flour bag
+    ctx.fillStyle = '#E8D2B5';
+    roundRectPath(ctx, -34, -44, 68, 78, 12);
+    ctx.fill();
+    ctx.fillStyle = '#D5BA96';
+    roundRectPath(ctx, -30, -52, 60, 16, 5);
+    ctx.fill();
+    // Red patisserie label band
+    ctx.fillStyle = '#C9684B';
+    roundRectPath(ctx, -26, -16, 52, 28, 6);
+    ctx.fill();
+    ctx.fillStyle = '#FFF9F0';
+    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('FLOUR', 0, 2);
+  } else if (id === 'eggs') {
+    // Cozy carton holding 2 farm eggs
+    ctx.fillStyle = '#D8B78E';
+    roundRectPath(ctx, -40, 2, 80, 30, 8);
+    ctx.fill();
+    [-16, 16].forEach((ex) => {
+      ctx.fillStyle = '#F5D5AE';
+      ctx.beginPath();
+      ctx.ellipse(ex, -8, 18, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(ex - 5, -15, 5, 8, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (id === 'sugar') {
+    // Glass jar with pink ribbon & white sparkling sugar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    roundRectPath(ctx, -30, -34, 60, 68, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(180, 196, 210, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // Cork lid
+    ctx.fillStyle = '#B87A4B';
+    roundRectPath(ctx, -22, -48, 44, 16, 5);
+    ctx.fill();
+    // Pink label
+    ctx.fillStyle = '#E17A94';
+    roundRectPath(ctx, -24, -10, 48, 24, 5);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SUGAR', 0, 6);
+  } else if (id === 'milk') {
+    // Classic milk carton
+    ctx.fillStyle = '#F7FBFF';
+    roundRectPath(ctx, -27, -34, 54, 68, 6);
+    ctx.fill();
+    // Blue top gable
+    ctx.fillStyle = '#4A8BC2';
+    ctx.beginPath();
+    ctx.moveTo(-27, -34);
+    ctx.lineTo(0, -56);
+    ctx.lineTo(27, -34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#366FA1';
+    roundRectPath(ctx, -18, -60, 36, 9, 3);
+    ctx.fill();
+    // Blue stripe
+    ctx.fillStyle = '#4A8BC2';
+    ctx.fillRect(-27, -10, 54, 22);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MILK', 0, 5);
+  } else if (id === 'butter') {
+    // Porcelain butter dish + golden butter block
+    ctx.fillStyle = '#FFF9F0';
+    ctx.beginPath();
+    ctx.ellipse(0, 22, 44, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FCE38A';
+    roundRectPath(ctx, -30, -14, 60, 32, 6);
+    ctx.fill();
+    ctx.fillStyle = '#F5CE57';
+    ctx.fillRect(-30, 8, 60, 10);
+    ctx.fillStyle = '#FFF4C4';
+    ctx.fillRect(-26, -10, 52, 7);
+  } else if (id === 'cocoa') {
+    // Vintage cocoa powder tin
+    ctx.fillStyle = '#5C3828';
+    roundRectPath(ctx, -30, -38, 60, 72, 10);
+    ctx.fill();
+    ctx.fillStyle = '#D4A14E';
+    roundRectPath(ctx, -32, -46, 64, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = '#F5E4C8';
+    roundRectPath(ctx, -24, -14, 48, 26, 5);
+    ctx.fill();
+    ctx.fillStyle = '#4B281B';
+    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('COCOA', 0, 3);
+  } else if (id === 'vanilla') {
+    // Amber glass vanilla extract bottle with black dropper cap
+    ctx.fillStyle = '#7A3E18';
+    roundRectPath(ctx, -22, -26, 44, 60, 10);
+    ctx.fill();
+    ctx.fillStyle = '#5E2E10';
+    roundRectPath(ctx, -10, -44, 20, 20, 4);
+    ctx.fill();
+    // Black dropper cap
+    ctx.fillStyle = '#2B1D16';
+    roundRectPath(ctx, -13, -55, 26, 14, 4);
+    ctx.fill();
+    // Glass shine
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    roundRectPath(ctx, -16, -20, 6, 44, 3);
+    ctx.fill();
+    // Vintage cream label
+    ctx.fillStyle = '#FFF6E6';
+    roundRectPath(ctx, -19, -8, 38, 24, 4);
+    ctx.fill();
+    ctx.fillStyle = '#7A3E18';
+    ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('VANILLA', 0, 7);
+  } else if (id === 'baking_powder') {
+    // Classic red & cream baking powder metal tin
+    ctx.fillStyle = '#C93D3B';
+    roundRectPath(ctx, -28, -36, 56, 70, 9);
+    ctx.fill();
+    ctx.fillStyle = '#CBD5E1';
+    roundRectPath(ctx, -30, -44, 60, 11, 4);
+    ctx.fill();
+    ctx.fillStyle = '#FFF8EE';
+    roundRectPath(ctx, -24, -14, 48, 30, 5);
+    ctx.fill();
+    ctx.fillStyle = '#B91C1C';
+    ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BAKING', 0, -1);
+    ctx.fillText('POWDER', 0, 11);
+  } else if (id === 'cream') {
+    // Rich heavy whipping cream carton
+    ctx.fillStyle = '#FFFDF7';
+    roundRectPath(ctx, -26, -34, 52, 68, 7);
+    ctx.fill();
+    ctx.fillStyle = '#2B6CB0';
+    ctx.beginPath();
+    ctx.moveTo(-26, -34);
+    ctx.lineTo(0, -54);
+    ctx.lineTo(26, -34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1E4E8C';
+    ctx.fillRect(-26, -12, 52, 24);
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('CREAM', 0, 4);
+  } else if (id === 'berries') {
+    // Ceramic prep bowl heaped with glossy berries
+    ctx.fillStyle = '#E13B56';
+    ctx.beginPath();
+    ctx.arc(-15, -6, 12, 0, Math.PI * 2);
+    ctx.arc(14, -6, 12, 0, Math.PI * 2);
+    ctx.arc(0, -14, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3B4F9E';
+    ctx.beginPath();
+    ctx.arc(-20, 4, 8, 0, Math.PI * 2);
+    ctx.arc(18, 4, 8, 0, Math.PI * 2);
+    ctx.arc(6, -18, 7, 0, Math.PI * 2);
+    ctx.fill();
+    // Porcelain bowl base
+    ctx.fillStyle = '#FFFBF5';
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 34, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#EDE4D8';
+    ctx.beginPath();
+    ctx.arc(0, 6, 34, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#C9684B';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 14, 24, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.rotate(-item.tilt);
+
+  // Clean label beneath ingredient
+  ctx.fillStyle = 'rgba(43, 29, 22, 0.85)';
+  roundRectPath(ctx, -38, 42, 76, 22, 6);
+  ctx.fill();
+  ctx.fillStyle = isAdded ? '#9AE6B4' : isRequired ? '#FFF8EE' : '#C9B5A3';
+  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(isAdded ? `${def.shortLabel} ✓` : def.shortLabel, 0, 57);
+
+  ctx.restore();
+}
+
+function drawWhiskSprite(
+  ctx: CanvasRenderingContext2D,
+  whisk: DragItem,
+  ready: boolean,
+  mixerLevel: number,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(whisk.x, whisk.y);
+
+  if (ready) {
+    const pulse = 0.65 + Math.sin(time * 5) * 0.35;
+    ctx.strokeStyle = `rgba(217, 70, 104, ${pulse})`;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.rotate(whisk.tilt);
+
+  // Handle color upgrades with mixerLevel
+  const handleColor = mixerLevel >= 3 ? '#D4A14E' : mixerLevel === 2 ? '#C26D4A' : '#8C583A';
+  const wireColor = mixerLevel >= 3 ? '#F4D484' : mixerLevel === 2 ? '#E8A57E' : '#CBD5E1';
+
+  // Wire loops
+  ctx.strokeStyle = wireColor;
+  ctx.lineWidth = 3.2;
+  [-16, -8, 0, 8, 16].forEach((w) => {
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.bezierCurveTo(w * 2.1, 22, w * 1.9, 64, 0, 68);
+    ctx.stroke();
+  });
+  // Center oval loop
+  ctx.beginPath();
+  ctx.ellipse(0, 30, 12, 36, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Collar
+  ctx.fillStyle = '#94A3B8';
+  roundRectPath(ctx, -9, -16, 18, 12, 3);
+  ctx.fill();
+
+  // Wooden / Copper / Brass handle
+  ctx.fillStyle = handleColor;
+  roundRectPath(ctx, -11, -92, 22, 78, 10);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  roundRectPath(ctx, -6, -86, 5, 64, 3);
+  ctx.fill();
+
+  ctx.rotate(-whisk.tilt);
+  // Label
+  ctx.fillStyle = ready ? '#D94668' : 'rgba(43, 29, 22, 0.72)';
+  roundRectPath(ctx, -40, 74, 80, 22, 6);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(ready ? 'Drag Whisk' : 'Whisk', 0, 89);
+
+  ctx.restore();
+}
+
+// =============================================================================
+// STEP 3: POURING & MOLDING
+// =============================================================================
+function drawPourScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  const { x: mx, y: my } = POUR_MOLD_CENTER;
+  const fillT = state.pourProgress / 100;
+
+  // Draw baking mold on right-center counter
+  drawMoldWithBatter(ctx, state.recipe, mx, my, fillT, 0, 1.12);
+
+  // Subtle target arc over mold when not yet pouring
+  if (!state.isPouringBatter && state.pourProgress < 96) {
+    const pulse = 0.5 + Math.sin(state.time * 4) * 0.35;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 248, 232, ${pulse})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.arc(mx - 70, my - 145, 58, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(43, 29, 22, 0.78)';
+    roundRectPath(ctx, mx - 150, my - 235, 165, 28, 7);
+    ctx.fill();
+    ctx.fillStyle = '#FFF8EE';
+    ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Hold Bowl Here', mx - 68, my - 216);
+    ctx.restore();
+  }
+
+  // Viscous batter ribbon stream pouring into mold
+  if (state.isPouringBatter && state.pourProgress < 100) {
+    const bx = state.pourBowl.x + 86;
+    const by = state.pourBowl.y + 18;
+    const wobble = Math.sin(state.time * 16) * 6;
+    ctx.save();
+    ctx.strokeStyle = state.recipe.batterColorMixed;
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(bx + 26 + wobble, (by + my) * 0.5, mx, my - 6);
+    ctx.stroke();
+
+    // Glossy highlight along stream
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(bx - 4, by + 4);
+    ctx.quadraticCurveTo(bx + 20 + wobble, (by + my) * 0.5, mx - 4, my - 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draggable & tiltable mixing bowl filled with smooth batter
+  const bowl = state.pourBowl;
+  ctx.save();
+  ctx.translate(bowl.x, bowl.y);
+  ctx.rotate(bowl.tilt);
+
+  // Bowl shadow if near counter
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, 74, 86, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bowl exterior
+  const grad = ctx.createLinearGradient(-105, 0, 105, 0);
+  grad.addColorStop(0, '#E8D9C5');
+  grad.addColorStop(0.35, '#FFF8EE');
+  grad.addColorStop(1, '#CCB79B');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 105, 56, 0, 0, Math.PI, true);
+  ctx.bezierCurveTo(-105, 72, -68, 82, 0, 82);
+  ctx.bezierCurveTo(68, 82, 105, 72, 105, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#C9684B';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(0, 32, 92, 34, 0, 0.14 * Math.PI, 0.86 * Math.PI);
+  ctx.stroke();
+
+  // Interior & remaining batter
+  ctx.fillStyle = '#DFCBB2';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 96, 48, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const remaining = Math.max(0.08, 1 - fillT * 0.92);
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 90, 44, 0, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = state.recipe.batterColorMixed;
+  ctx.beginPath();
+  ctx.ellipse(14 * bowl.tilt, 28 - remaining * 26, 92, 46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = '#FFF9F2';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 100, 52, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+export function drawMoldWithBatter(
+  ctx: CanvasRenderingContext2D,
+  recipe: RecipeDef,
+  cx: number,
+  cy: number,
+  fillT: number, // 0..1
+  bakeProgress: number, // 0 = raw batter, >0 = rising & browning
+  scale = 1
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  const crustColor = bakeProgress > 0 ? getBakedCrustColor(recipe, bakeProgress) : recipe.batterColorMixed;
+  const risePx = Math.min(1, bakeProgress / 0.8) * 28;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(0, 44, 142, 38, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (recipe.mold === 'cupcake_tin') {
+    // 6-cup brushed steel muffin tray
+    ctx.fillStyle = '#64748B';
+    roundRectPath(ctx, -138, -42, 276, 86, 16);
+    ctx.fill();
+    ctx.fillStyle = '#94A3B8';
+    roundRectPath(ctx, -134, -48, 268, 80, 14);
+    ctx.fill();
+
+    const cups = [
+      { x: -82, y: -22 },
+      { x: 0, y: -22 },
+      { x: 82, y: -22 },
+      { x: -82, y: 12 },
+      { x: 0, y: 12 },
+      { x: 82, y: 12 },
+    ];
+    cups.forEach((cup) => {
+      // Cavity
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.ellipse(cup.x, cup.y, 32, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Fluted pink/cream liner rim
+      ctx.strokeStyle = '#F7C9D4';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(cup.x, cup.y, 28, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (fillT > 0.02) {
+        const cupRise = risePx * 0.72;
+        ctx.fillStyle = crustColor;
+        ctx.beginPath();
+        ctx.ellipse(cup.x, cup.y - cupRise * 0.45, 25 * Math.min(1, 0.5 + fillT * 0.5), 11 + cupRise * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Top highlight dome
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.ellipse(cup.x - 6, cup.y - cupRise * 0.75, 10, 4, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  } else if (recipe.mold === 'round_pan') {
+    // Round brushed aluminum springform cake pan
+    const panGrad = ctx.createLinearGradient(-115, 0, 115, 0);
+    panGrad.addColorStop(0, '#64748B');
+    panGrad.addColorStop(0.35, '#CBD5E1');
+    panGrad.addColorStop(0.8, '#94A3B8');
+    panGrad.addColorStop(1, '#475569');
+    ctx.fillStyle = panGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 26, 112, 42, 0, 0, Math.PI);
+    ctx.lineTo(-112, -24);
+    ctx.ellipse(0, -24, 112, 42, 0, Math.PI, 0, true);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner dark cavity
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.ellipse(0, -24, 104, 37, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (fillT > 0.02) {
+      const levelY = 6 - fillT * 26 - risePx;
+      // Cylindrical sponge side with realistic 3D wrap shading
+      const sideGrad = ctx.createLinearGradient(-102, 0, 102, 0);
+      sideGrad.addColorStop(0, lerpColor(crustColor, '#3A2112', 0.34));
+      sideGrad.addColorStop(0.28, lerpColor(crustColor, '#FFFFFF', 0.1));
+      sideGrad.addColorStop(0.72, crustColor);
+      sideGrad.addColorStop(1, lerpColor(crustColor, '#2C180C', 0.42));
+      ctx.fillStyle = sideGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, levelY + 14, 102, 36, 0, 0, Math.PI);
+      ctx.lineTo(-102, levelY);
+      ctx.ellipse(0, levelY, 102, 36 + risePx * 0.32, 0, Math.PI, 0, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Domed top with realistic radial Maillard golden-brown crust shading (darker edge, warm dome crown)
+      const domeGrad = ctx.createRadialGradient(-24, levelY - 12, 8, 0, levelY, 108);
+      domeGrad.addColorStop(0, lerpColor(crustColor, '#FFF4DC', bakeProgress > 0.2 ? 0.22 : 0.14));
+      domeGrad.addColorStop(0.68, crustColor);
+      domeGrad.addColorStop(1, lerpColor(crustColor, '#4A2611', bakeProgress > 0.25 ? 0.36 : 0.16));
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, levelY, 102, 36 + risePx * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle baked pore/crumb highlights + glossy dome sheen
+      ctx.fillStyle = 'rgba(255, 252, 240, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(-28, levelY - 9, 34, 11, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Front brushed-steel springform rim lip + metallic clasp tab on right
+    ctx.strokeStyle = '#F1F5F9';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.ellipse(0, -24, 108, 39, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = '#CBD5E1';
+    roundRectPath(ctx, 102, -26, 12, 26, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (recipe.mold === 'tart_tin') {
+    // Fluted brass tart tin
+    ctx.fillStyle = '#B8843B';
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 118, 46, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8F6225';
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 114, 43, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Scalloped fluted edges
+    ctx.fillStyle = '#DFB164';
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 112, -6 + Math.sin(a) * 41, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (fillT > 0.02) {
+      const levelY = 0 - fillT * 10 - risePx * 0.5;
+      ctx.fillStyle = crustColor;
+      ctx.beginPath();
+      ctx.ellipse(0, levelY, 104 * Math.min(1, 0.4 + fillT * 0.6), 37 * Math.min(1, 0.4 + fillT * 0.6), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Cookie sheet with parchment paper & 5 cookies
+    ctx.fillStyle = '#475569';
+    roundRectPath(ctx, -142, -46, 284, 92, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FAF1E1';
+    roundRectPath(ctx, -130, -38, 260, 76, 6);
+    ctx.fill();
+
+    const cookies = [
+      { x: -78, y: -12 },
+      { x: 0, y: -16 },
+      { x: 78, y: -12 },
+      { x: -42, y: 18 },
+      { x: 44, y: 18 },
+    ];
+    if (fillT > 0.02) {
+      const rScale = Math.min(1, 0.35 + fillT * 0.65);
+      cookies.forEach((c) => {
+        ctx.fillStyle = crustColor;
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y - risePx * 0.28, 30 * rScale, 15 * rScale + risePx * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.ellipse(c.x - 8, c.y - 4 - risePx * 0.28, 10 * rScale, 4 * rScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+  }
+
+  ctx.restore();
+}
+
+// =============================================================================
+// STEP 4: REALISTIC 2.5D COMMERCIAL CONVECTION OVEN & BAKING PHYSICS
+// =============================================================================
+function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  const { x: ox, y: oy, w: ow, h: oh } = OVEN_RECT;
+  const { x: cx, y: cy, w: cw, h: ch } = OVEN_CHAMBER;
+  const heatIntensity =
+    state.ovenTemp === 0 ? 0 : state.ovenTemp === 160 ? 0.55 : state.ovenTemp === 180 ? 0.8 : 1.0;
+
+  // 1. Deep contact shadow & heavy rubber leveling feet resting on marble counter
+  ctx.fillStyle = 'rgba(18, 12, 10, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(ox + ow / 2, oy + oh + 10, ow * 0.52, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  [ox + 34, ox + ow - 64].forEach((fx) => {
+    const footG = ctx.createLinearGradient(fx, oy + oh - 4, fx + 30, oy + oh - 4);
+    footG.addColorStop(0, '#1E2228');
+    footG.addColorStop(0.5, '#47505C');
+    footG.addColorStop(1, '#14171C');
+    ctx.fillStyle = footG;
+    roundRectPath(ctx, fx, oy + oh - 6, 30, 16, 5);
+    ctx.fill();
+  });
+
+  // 2. Dimensional 2.5D top bevel roof of commercial stainless oven (gives true physical depth!)
+  const roofGrad = ctx.createLinearGradient(ox, oy - 16, ox, oy + 6);
+  roofGrad.addColorStop(0, '#9DA8B4');
+  roofGrad.addColorStop(0.55, '#E4EAF0');
+  roofGrad.addColorStop(1, '#C5CED8');
+  ctx.fillStyle = roofGrad;
+  ctx.beginPath();
+  ctx.moveTo(ox + 18, oy - 14);
+  ctx.lineTo(ox + ow - 18, oy - 14);
+  ctx.lineTo(ox + ow - 4, oy + 6);
+  ctx.lineTo(ox + 4, oy + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#7C8794';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Top exhaust heat-vent louver slots
+  for (let i = 0; i < 11; i++) {
+    const vx = ox + 58 + i * 32;
+    ctx.fillStyle = '#252B33';
+    roundRectPath(ctx, vx, oy - 9, 20, 4.5, 2);
+    ctx.fill();
+  }
+
+  // Subtle thermal shimmer rising out of the top oven vent when hot
+  if (heatIntensity > 0) {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const sx = ox + 115 + i * 76 + Math.sin(state.time * 3.4 + i) * 7;
+      const rise = ((state.time * 28 + i * 19) % 44);
+      const alpha = (1 - rise / 44) * 0.16 * heatIntensity;
+      ctx.strokeStyle = `rgba(255, 240, 220, ${alpha})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, oy - 14 - rise * 0.4);
+      ctx.quadraticCurveTo(sx + Math.sin(state.time * 5 + i) * 9, oy - 28 - rise * 0.7, sx - 3, oy - 42 - rise);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 3. Brushed Stainless-Steel Main Oven Chassis with specular vertical & horizontal sheen
+  const bodyGrad = ctx.createLinearGradient(ox, oy, ox + ow, oy);
+  bodyGrad.addColorStop(0, '#8D97A3');
+  bodyGrad.addColorStop(0.08, '#CFD6DE');
+  bodyGrad.addColorStop(0.24, '#EEF2F6');
+  bodyGrad.addColorStop(0.52, '#D3DBE3');
+  bodyGrad.addColorStop(0.84, '#E7ECF2');
+  bodyGrad.addColorStop(0.95, '#B4BEC9');
+  bodyGrad.addColorStop(1, '#7D8793');
+  ctx.fillStyle = bodyGrad;
+  roundRectPath(ctx, ox, oy, ow, oh, 18);
+  ctx.fill();
+
+  // Subtle brushed-steel hairline texture + top-edge specular chamfer
+  ctx.save();
+  roundRectPath(ctx, ox, oy, ow, oh, 18);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1;
+  for (let ly = oy + 118; ly < oy + oh; ly += 6) {
+    ctx.beginPath();
+    ctx.moveTo(ox, ly);
+    ctx.lineTo(ox + ow, ly);
+    ctx.stroke();
+  }
+  // Bottom steel shadow lip
+  const botGrad = ctx.createLinearGradient(0, oy + oh - 22, 0, oy + oh);
+  botGrad.addColorStop(0, 'rgba(20, 26, 34, 0)');
+  botGrad.addColorStop(1, 'rgba(20, 26, 34, 0.28)');
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(ox, oy + oh - 22, ow, 22);
+  ctx.restore();
+
+  ctx.strokeStyle = '#6D7784';
+  ctx.lineWidth = 2.5;
+  roundRectPath(ctx, ox, oy, ow, oh, 18);
+  ctx.stroke();
+
+  // 4. Recessed Matte-Black Anodized Glass Control Fascia
+  const panelX = ox + 14;
+  const panelY = oy + 14;
+  const panelW = ow - 28;
+  const panelH = 96;
+  const panelGrad = ctx.createLinearGradient(panelX, panelY, panelX, panelY + panelH);
+  panelGrad.addColorStop(0, '#272D36');
+  panelGrad.addColorStop(0.45, '#191D24');
+  panelGrad.addColorStop(1, '#12151B');
+  ctx.fillStyle = panelGrad;
+  roundRectPath(ctx, panelX, panelY, panelW, panelH, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#4B5563';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Subtle top glass specular strip across control panel
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  roundRectPath(ctx, panelX + 4, panelY + 3, panelW - 8, 22, 8);
+  ctx.fill();
+
+  // 4 tiny corner stainless hex screws on fascia
+  [
+    [panelX + 10, panelY + 10],
+    [panelX + panelW - 10, panelY + 10],
+    [panelX + 10, panelY + panelH - 10],
+    [panelX + panelW - 10, panelY + panelH - 10],
+  ].forEach(([sx, sy]) => {
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 5. Realistic Machined Knurled Stainless Thermostat Dial (`OVEN_DIAL`)
+  const dial = OVEN_DIAL;
+  const temps: Array<0 | 160 | 180 | 200> = [0, 160, 180, 200];
+  const dialAngles = [-Math.PI * 0.78, -Math.PI * 0.3, Math.PI * 0.15, Math.PI * 0.62];
+  const activeIdx = temps.indexOf(state.ovenTemp);
+
+  // Printed radial tick marks & crisp engraved °C markings
+  ctx.font = '600 10.5px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  temps.forEach((t, i) => {
+    const a = dialAngles[i] - Math.PI / 2;
+    const tx0 = dial.x + Math.cos(a) * (dial.r + 3);
+    const ty0 = dial.y + Math.sin(a) * (dial.r + 3);
+    const tx1 = dial.x + Math.cos(a) * (dial.r + 8);
+    const ty1 = dial.y + Math.sin(a) * (dial.r + 8);
+    const isTarget = state.order && t === state.order.targetTemp;
+    ctx.strokeStyle = t === state.ovenTemp ? '#FDE68A' : isTarget ? '#4ADE80' : '#64748B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tx0, ty0);
+    ctx.lineTo(tx1, ty1);
+    ctx.stroke();
+
+    const lx = dial.x + Math.cos(a) * (dial.r + 20);
+    const ly = dial.y + Math.sin(a) * (dial.r + 20) + 3.5;
+    ctx.fillStyle = t === state.ovenTemp ? '#FDE68A' : isTarget ? '#86EFAC' : '#94A3B8';
+    ctx.fillText(t === 0 ? 'OFF' : `${t}°`, lx, ly);
+  });
+
+  // Cast shadow beneath 3D protruding knob
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.beginPath();
+  ctx.arc(dial.x + 2, dial.y + 4, dial.r + 1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer knurled stainless-steel bezel ring
+  const knobBezel = ctx.createLinearGradient(dial.x - dial.r, dial.y - dial.r, dial.x + dial.r, dial.y + dial.r);
+  knobBezel.addColorStop(0, '#F1F5F9');
+  knobBezel.addColorStop(0.45, '#94A3B8');
+  knobBezel.addColorStop(0.75, '#475569');
+  knobBezel.addColorStop(1, '#CBD5E1');
+  ctx.fillStyle = knobBezel;
+  ctx.beginPath();
+  ctx.arc(dial.x, dial.y, dial.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle radial knurling notches around metallic grip
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 1.2;
+  for (let k = 0; k < 24; k++) {
+    const ka = (k / 24) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(dial.x + Math.cos(ka) * (dial.r - 4), dial.y + Math.sin(ka) * (dial.r - 4));
+    ctx.lineTo(dial.x + Math.cos(ka) * dial.r, dial.y + Math.sin(ka) * dial.r);
+    ctx.stroke();
+  }
+
+  // Brushed dark-anodized knob face with radial sheen
+  const capGrad = ctx.createRadialGradient(dial.x - 8, dial.y - 8, 2, dial.x, dial.y, dial.r - 5);
+  capGrad.addColorStop(0, '#47505C');
+  capGrad.addColorStop(0.6, '#232830');
+  capGrad.addColorStop(1, '#14171C');
+  ctx.fillStyle = capGrad;
+  ctx.beginPath();
+  ctx.arc(dial.x, dial.y, dial.r - 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Engraved metallic pointer ridge
+  const pointerA = dialAngles[Math.max(0, activeIdx)] - Math.PI / 2;
+  ctx.strokeStyle = state.ovenTemp > 0 ? '#FB923C' : '#E2E8F0';
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(dial.x + Math.cos(pointerA) * 5, dial.y + Math.sin(pointerA) * 5);
+  ctx.lineTo(dial.x + Math.cos(pointerA) * (dial.r - 8), dial.y + Math.sin(pointerA) * (dial.r - 8));
+  ctx.stroke();
+
+  // Glowing Pilot Indicator Lamp ("HEAT") right beside the dial
+  const ledX = ox + 178;
+  const ledY = oy + 46;
+  ctx.fillStyle = '#0F1318';
+  ctx.beginPath();
+  ctx.arc(ledX, ledY, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+  if (heatIntensity > 0) {
+    const ledGlow = ctx.createRadialGradient(ledX, ledY, 1, ledX, ledY, 16);
+    ledGlow.addColorStop(0, 'rgba(255, 130, 50, 0.9)');
+    ledGlow.addColorStop(0.5, 'rgba(239, 68, 68, 0.35)');
+    ledGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = ledGlow;
+    ctx.beginPath();
+    ctx.arc(ledX, ledY, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = heatIntensity > 0 ? '#FF6B2B' : '#3E2723';
+  ctx.beginPath();
+  ctx.arc(ledX, ledY, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.beginPath();
+  ctx.arc(ledX - 1.5, ledY - 1.5, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '700 8px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('HEAT', ledX, ledY + 17);
+
+  // 6. Recessed LED Oven Timer & Doneness Thermometer Readout
+  const gaugeX = ox + 202;
+  const gaugeY = oy + 28;
+  const gaugeW = 234;
+
+  // Dark glass LED timer window
+  ctx.fillStyle = '#0B0E12';
+  roundRectPath(ctx, gaugeX, gaugeY, 102, 30, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = state.bakingActive ? '#FBBF24' : '#64748B';
+  ctx.font = '700 15px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  const secs = Math.floor(state.bakeTimerSec);
+  const tenths = Math.floor((state.bakeTimerSec - secs) * 10);
+  ctx.fillText(`${String(secs).padStart(2, '0')}.${tenths}s`, gaugeX + 51, gaugeY + 20);
+
+  // Target baking style & temp readout
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '600 11.5px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'right';
+  const targetTemp = state.order?.targetTemp ?? state.recipe.targetTemp;
+  const bakeStyle = state.order?.bakingLabel ?? 'Golden Baked';
+  ctx.fillText(`Target ${targetTemp}°C · ${bakeStyle}`, gaugeX + gaugeW, gaugeY + 19);
+
+  // Doneness Meter Bar with stainless bevel
+  const barY = gaugeY + 41;
+  const barH = 15;
+  ctx.fillStyle = '#0B0E12';
+  roundRectPath(ctx, gaugeX, barY, gaugeW, barH, 7.5);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const perfMin = state.order?.perfectMin ?? 0.56;
+  const perfMax = state.order?.perfectMax ?? 0.80;
+  const maxProgress = 1.25;
+  const xPerfMin = gaugeX + (perfMin / maxProgress) * gaugeW;
+  const xPerfMax = gaugeX + (perfMax / maxProgress) * gaugeW;
+  const xBurnt = gaugeX + (1.0 / maxProgress) * gaugeW;
+
+  ctx.save();
+  roundRectPath(ctx, gaugeX + 2, barY + 2, gaugeW - 4, barH - 4, 5.5);
+  ctx.clip();
+  ctx.fillStyle = '#C9A882';
+  ctx.fillRect(gaugeX, barY, xPerfMin - gaugeX, barH);
+  ctx.fillStyle = '#22C55E';
+  ctx.fillRect(xPerfMin, barY, xPerfMax - xPerfMin, barH);
+  ctx.fillStyle = '#F59E0B';
+  ctx.fillRect(xPerfMax, barY, xBurnt - xPerfMax, barH);
+  ctx.fillStyle = '#EF4444';
+  ctx.fillRect(xBurnt, barY, gaugeX + gaugeW - xBurnt, barH);
+  ctx.restore();
+
+  // Illuminated needle
+  const needleX = gaugeX + Math.min(1, state.bakeProgress / maxProgress) * gaugeW;
+  ctx.fillStyle = '#FFFFFF';
+  roundRectPath(ctx, needleX - 2.5, barY - 3.5, 5, barH + 7, 2.5);
+  ctx.fill();
+
+  ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#94A3B8';
+  ctx.textAlign = 'left';
+  ctx.fillText('Raw', gaugeX, barY + 26);
+  ctx.fillStyle = '#86EFAC';
+  ctx.textAlign = 'center';
+  ctx.fillText('PERFECT', (xPerfMin + xPerfMax) / 2, barY + 26);
+  ctx.fillStyle = '#FCA5A5';
+  ctx.textAlign = 'right';
+  ctx.fillText('Burnt', gaugeX + gaugeW, barY + 26);
+
+  // 7. Recessed Dark-Enamel Oven Cavity with True 2.5D Perspective Interior Walls!
+  ctx.save();
+  roundRectPath(ctx, cx, cy, cw, ch, 12);
+  ctx.clip();
+
+  // Back enamel wall (recessed inset rectangle)
+  const insetX = 36;
+  const insetY = 26;
+  const bx = cx + insetX;
+  const by = cy + insetY;
+  const bw = cw - insetX * 2;
+  const bh = ch - insetY * 2;
+
+  // Base cavity fill
+  ctx.fillStyle = '#15171C';
+  ctx.fillRect(cx, cy, cw, ch);
+
+  // Perspective Ceiling
+  const ceilGrad = ctx.createLinearGradient(0, cy, 0, by);
+  ceilGrad.addColorStop(0, '#2A2E36');
+  ceilGrad.addColorStop(1, '#14171D');
+  ctx.fillStyle = ceilGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + cw, cy);
+  ctx.lineTo(bx + bw, by);
+  ctx.lineTo(bx, by);
+  ctx.closePath();
+  ctx.fill();
+
+  // Perspective Floor (dark porcelain enamel deck)
+  const floorGrad = ctx.createLinearGradient(0, by + bh, 0, cy + ch);
+  floorGrad.addColorStop(0, '#1B1E24');
+  floorGrad.addColorStop(1, '#2D323B');
+  ctx.fillStyle = floorGrad;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + bh);
+  ctx.lineTo(bx + bw, by + bh);
+  ctx.lineTo(cx + cw, cy + ch);
+  ctx.lineTo(cx, cy + ch);
+  ctx.closePath();
+  ctx.fill();
+
+  // Perspective Left & Right Interior Walls
+  const leftWallGrad = ctx.createLinearGradient(cx, 0, bx, 0);
+  leftWallGrad.addColorStop(0, '#2B3038');
+  leftWallGrad.addColorStop(1, '#181B21');
+  ctx.fillStyle = leftWallGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(bx, by);
+  ctx.lineTo(bx, by + bh);
+  ctx.lineTo(cx, cy + ch);
+  ctx.closePath();
+  ctx.fill();
+
+  const rightWallGrad = ctx.createLinearGradient(bx + bw, 0, cx + cw, 0);
+  rightWallGrad.addColorStop(0, '#181B21');
+  rightWallGrad.addColorStop(1, '#2B3038');
+  ctx.fillStyle = rightWallGrad;
+  ctx.beginPath();
+  ctx.moveTo(bx + bw, by);
+  ctx.lineTo(cx + cw, cy);
+  ctx.lineTo(cx + cw, cy + ch);
+  ctx.lineTo(bx + bw, by + bh);
+  ctx.closePath();
+  ctx.fill();
+
+  // Embossed Rack Guide Rails on Left & Right Walls (3 shelf levels)
+  [by + bh * 0.32, by + bh * 0.62, by + bh * 0.85].forEach((ry) => {
+    const outerRy = cy + ((ry - by) / bh) * ch;
+    ctx.strokeStyle = '#3E4552';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + 4, outerRy);
+    ctx.lineTo(bx - 2, ry);
+    ctx.moveTo(cx + cw - 4, outerRy);
+    ctx.lineTo(bx + bw + 2, ry);
+    ctx.stroke();
+  });
+
+  // Back Wall Convection Fan Housing & Spinning Blades!
+  const fanCx = cx + cw / 2;
+  const fanCy = by + bh * 0.48;
+  const fanR = 34;
+  ctx.fillStyle = '#0E1014';
+  ctx.beginPath();
+  ctx.arc(fanCx, fanCy, fanR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spinning fan blades (turn smoothly whenever ovenTemp > 0)
+  const fanSpeed = state.ovenTemp === 0 ? 0 : state.ovenTemp === 160 ? 6 : state.ovenTemp === 180 ? 9 : 13;
+  const fanAngle = state.time * fanSpeed;
+  ctx.save();
+  ctx.translate(fanCx, fanCy);
+  ctx.rotate(fanAngle);
+  ctx.fillStyle = '#3A424E';
+  for (let b = 0; b < 5; b++) {
+    ctx.rotate((Math.PI * 2) / 5);
+    ctx.beginPath();
+    ctx.ellipse(14, 0, 14, 5.5, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Circular perforated steel convection fan grille overlay
+  ctx.strokeStyle = '#3B424D';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(fanCx, fanCy, fanR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(fanCx, fanCy, fanR * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let g = 0; g < 6; g++) {
+    const ga = (g / 6) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(fanCx - Math.cos(ga) * fanR, fanCy - Math.sin(ga) * fanR);
+    ctx.lineTo(fanCx + Math.cos(ga) * fanR, fanCy + Math.sin(ga) * fanR);
+    ctx.stroke();
+  }
+
+  // Warm Interior Halogen Oven Lamp (upper right corner — glows gently whenever door is open OR oven is ON!)
+  const lampOn = !state.ovenDoorClosed || heatIntensity > 0;
+  const lampX = bx + bw - 26;
+  const lampY = by + 16;
+  if (lampOn) {
+    const lampCone = ctx.createRadialGradient(lampX, lampY, 4, cx + cw / 2, cy + ch * 0.58, cw * 0.72);
+    lampCone.addColorStop(0, 'rgba(255, 232, 168, 0.42)');
+    lampCone.addColorStop(0.45, 'rgba(255, 198, 110, 0.16)');
+    lampCone.addColorStop(1, 'rgba(255, 160, 70, 0)');
+    ctx.fillStyle = lampCone;
+    ctx.fillRect(cx, cy, cw, ch);
+  }
+  ctx.fillStyle = lampOn ? '#FEF08A' : '#475569';
+  ctx.beginPath();
+  ctx.ellipse(lampX, lampY, 10, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Radiant incandescent heat bloom from top & bottom coils
+  if (heatIntensity > 0) {
+    const pulse = 0.92 + Math.sin(state.time * 4.5) * 0.08;
+    const topGlow = ctx.createRadialGradient(cx + cw / 2, cy + 16, 12, cx + cw / 2, cy + 36, cw * 0.56);
+    topGlow.addColorStop(0, `rgba(255, 122, 42, ${0.46 * heatIntensity * pulse})`);
+    topGlow.addColorStop(0.55, `rgba(234, 72, 22, ${0.18 * heatIntensity})`);
+    topGlow.addColorStop(1, 'rgba(200, 40, 10, 0)');
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(cx, cy, cw, ch);
+
+    const botGlow = ctx.createRadialGradient(cx + cw / 2, cy + ch - 14, 12, cx + cw / 2, cy + ch - 26, cw * 0.55);
+    botGlow.addColorStop(0, `rgba(255, 110, 36, ${0.42 * heatIntensity * pulse})`);
+    botGlow.addColorStop(1, 'rgba(200, 40, 10, 0)');
+    ctx.fillStyle = botGlow;
+    ctx.fillRect(cx, cy, cw, ch);
+  }
+
+  // Serpentine Tubular Heating Elements (Top Broiler & Bottom Bake Coil)
+  const drawHeatingCoil = (coilY: number) => {
+    const coreColor = heatIntensity > 0 ? lerpColor('#525866', '#FF9F4A', heatIntensity) : '#3D434F';
+    const outerColor = heatIntensity > 0 ? lerpColor('#3F4552', '#EA3E16', heatIntensity) : '#2B303A';
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const drawWave = () => {
+      ctx.beginPath();
+      ctx.moveTo(bx + 18, coilY);
+      const segs = 6;
+      const segW = (bw - 36) / segs;
+      for (let i = 0; i < segs; i++) {
+        const x0 = bx + 18 + i * segW;
+        const midX = x0 + segW * 0.5;
+        const x1 = x0 + segW;
+        const yOff = i % 2 === 0 ? -5 : 5;
+        ctx.quadraticCurveTo(midX, coilY + yOff, x1, coilY);
+      }
+      ctx.stroke();
+    };
+    if (heatIntensity > 0) {
+      ctx.shadowColor = `rgba(255, 92, 28, ${0.85 * heatIntensity})`;
+      ctx.shadowBlur = 14 * heatIntensity;
+    }
+    ctx.strokeStyle = outerColor;
+    ctx.lineWidth = 7;
+    drawWave();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = coreColor;
+    ctx.lineWidth = 2.6;
+    drawWave();
+    ctx.restore();
+  };
+  drawHeatingCoil(cy + 17);
+  drawHeatingCoil(cy + ch - 14);
+
+  // 8. Realistic 2.5D Perspective Chrome-Wire Oven Rack Shelf
+  const rackFrontY = cy + ch - 52;
+  const rackBackY = by + bh - 34;
+
+  // Back wire bar
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(bx + 2, rackBackY);
+  ctx.lineTo(bx + bw - 2, rackBackY);
+  ctx.stroke();
+
+  // Converging depth perspective wire rods (gives genuine 3D shelf surface!)
+  const wireCount = 11;
+  for (let i = 0; i <= wireCount; i++) {
+    const t = i / wireCount;
+    const xFront = cx + 14 + t * (cw - 28);
+    const xBack = bx + 4 + t * (bw - 8);
+    ctx.strokeStyle = i === 0 || i === wireCount ? '#CBD5E1' : '#94A3B8';
+    ctx.lineWidth = i === 0 || i === wireCount ? 3.5 : 2;
+    ctx.beginPath();
+    ctx.moveTo(xBack, rackBackY);
+    ctx.lineTo(xFront, rackFrontY);
+    ctx.stroke();
+  }
+
+  // Mid cross brace + thick shiny chrome front lip bar
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx + 22, (rackFrontY + rackBackY) * 0.5);
+  ctx.lineTo(cx + cw - 22, (rackFrontY + rackBackY) * 0.5);
+  ctx.stroke();
+
+  const barGrad = ctx.createLinearGradient(0, rackFrontY - 3, 0, rackFrontY + 4);
+  barGrad.addColorStop(0, '#F8FAFC');
+  barGrad.addColorStop(0.5, '#94A3B8');
+  barGrad.addColorStop(1, '#475569');
+  ctx.strokeStyle = barGrad;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(cx + 12, rackFrontY);
+  ctx.lineTo(cx + cw - 12, rackFrontY);
+  ctx.stroke();
+
+  // Highlight drop zone inside oven if pan isn't in yet
+  if (!state.panInOven && !state.bakeFinished) {
+    const pulse = 0.55 + Math.sin(state.time * 4.5) * 0.35;
+    ctx.strokeStyle = `rgba(253, 224, 71, ${pulse})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 7]);
+    roundRectPath(ctx, cx + 68, rackFrontY - 82, cw - 136, 72, 12);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = '600 13.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Drag Pan Onto Wire Rack', cx + cw / 2, rackFrontY - 40);
+  }
+
+  // Draw realistic baking pan sitting ON the chrome wire rack
+  if (state.panInOven) {
+    drawMoldWithBatter(ctx, state.recipe, cx + cw / 2, rackFrontY - 28, 1, state.bakeProgress, 0.86);
+  }
+
+  // Subtle curling baking steam & heat convection wisps inside cavity while baking
+  if (state.bakingActive) {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const hx = cx + 92 + i * 62;
+      const cycle = (state.time * 0.6 + i * 0.27) % 1;
+      const hy = rackFrontY - 40 - cycle * 95;
+      const alpha = Math.sin(cycle * Math.PI) * 0.24;
+      ctx.strokeStyle =
+        state.bakeProgress > 0.9
+          ? `rgba(120, 110, 105, ${alpha * 1.4})`
+          : `rgba(255, 240, 210, ${alpha})`;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hx, hy + 24);
+      ctx.quadraticCurveTo(hx + Math.sin(state.time * 4 + i * 2) * 11, hy + 10, hx - 3, hy - 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore(); // end cavity clip
+
+  // Dark rubber thermal door gasket rim around chamber opening
+  ctx.strokeStyle = '#1E232B';
+  ctx.lineWidth = 6;
+  roundRectPath(ctx, cx, cy, cw, ch, 12);
+  ctx.stroke();
+
+  // 9. Realistic Double-Pane Tempered Glass Oven Door & Tubular Stainless Handle
+  const closedT = state.ovenDoorAnim; // 0 = open, 1 = closed
+  if (closedT > 0.06) {
+    ctx.save();
+    const doorTopY = cy + (1 - closedT) * (ch - 22);
+    const doorH = Math.max(26, ch * closedT);
+
+    // Outer stainless steel door frame + black silkscreened ceramic glass border
+    ctx.fillStyle = `rgba(15, 20, 28, ${0.18 * closedT})`;
+    roundRectPath(ctx, cx - 8, doorTopY - 2, cw + 16, doorH + 4, 13);
+    ctx.fill();
+
+    // Inner black glass bezel
+    ctx.strokeStyle = '#181C23';
+    ctx.lineWidth = 14;
+    roundRectPath(ctx, cx - 4, doorTopY + 1, cw + 8, doorH - 2, 11);
+    ctx.stroke();
+
+    // Outer stainless trim ring
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, cx - 10, doorTopY - 4, cw + 20, doorH + 8, 13);
+    ctx.stroke();
+
+    // Crisp dual diagonal studio glass reflections across tempered window
+    ctx.save();
+    roundRectPath(ctx, cx + 4, doorTopY + 8, cw - 8, Math.max(8, doorH - 16), 7);
+    ctx.clip();
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.14 * closedT})`;
+    ctx.beginPath();
+    ctx.moveTo(cx + 28, doorTopY);
+    ctx.lineTo(cx + 96, doorTopY);
+    ctx.lineTo(cx + 38, doorTopY + doorH);
+    ctx.lineTo(cx - 12, doorTopY + doorH);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.07 * closedT})`;
+    ctx.beginPath();
+    ctx.moveTo(cx + 114, doorTopY);
+    ctx.lineTo(cx + 138, doorTopY);
+    ctx.lineTo(cx + 80, doorTopY + doorH);
+    ctx.lineTo(cx + 58, doorTopY + doorH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft warm condensation mist near lower glass corners when baking
+    if (state.bakingActive && state.bakeProgress > 0.25) {
+      const mistA = Math.min(0.16, (state.bakeProgress - 0.25) * 0.24) * closedT;
+      const mistG = ctx.createLinearGradient(0, doorTopY + doorH - 42, 0, doorTopY + doorH);
+      mistG.addColorStop(0, 'rgba(255, 250, 240, 0)');
+      mistG.addColorStop(1, `rgba(255, 250, 240, ${mistA})`);
+      ctx.fillStyle = mistG;
+      ctx.fillRect(cx, doorTopY + doorH - 42, cw, 42);
+    }
+    ctx.restore();
+
+    // Heavy Pro-Style Tubular Stainless Handle with end standoff mounts & drop shadow
+    const hY = doorTopY + 12;
+    // Handle drop shadow onto glass
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.35 * closedT})`;
+    roundRectPath(ctx, OVEN_HANDLE.x + 2, hY + 6, OVEN_HANDLE.w, 14, 7);
+    ctx.fill();
+    // Standoff mounts
+    ctx.fillStyle = '#334155';
+    roundRectPath(ctx, OVEN_HANDLE.x + 12, hY - 3, 14, 20, 4);
+    ctx.fill();
+    roundRectPath(ctx, OVEN_HANDLE.x + OVEN_HANDLE.w - 26, hY - 3, 14, 20, 4);
+    ctx.fill();
+    // Cylindrical brushed-steel handle bar
+    const handleGrad = ctx.createLinearGradient(0, hY, 0, hY + 15);
+    handleGrad.addColorStop(0, '#F8FAFC');
+    handleGrad.addColorStop(0.32, '#FFFFFF');
+    handleGrad.addColorStop(0.65, '#94A3B8');
+    handleGrad.addColorStop(1, '#475569');
+    ctx.fillStyle = handleGrad;
+    roundRectPath(ctx, OVEN_HANDLE.x, hY, OVEN_HANDLE.w, 15, 7.5);
+    ctx.fill();
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.restore();
+  } else {
+    // Open oven door folded flat forward in realistic 2.5D trapezoid perspective!
+    ctx.save();
+    // Door shadow on marble counter
+    ctx.fillStyle = 'rgba(18, 12, 10, 0.34)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy + ch + 4);
+    ctx.lineTo(cx + cw + 10, cy + ch + 4);
+    ctx.lineTo(cx + cw + 28, cy + ch + 46);
+    ctx.lineTo(cx - 28, cy + ch + 46);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner dark enamel door deck
+    const deckG = ctx.createLinearGradient(0, cy + ch, 0, cy + ch + 38);
+    deckG.addColorStop(0, '#1B2028');
+    deckG.addColorStop(1, '#313946');
+    ctx.fillStyle = deckG;
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy + ch + 2);
+    ctx.lineTo(cx + cw + 8, cy + ch + 2);
+    ctx.lineTo(cx + cw + 22, cy + ch + 36);
+    ctx.lineTo(cx - 22, cy + ch + 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Inner glass window reflection on open door deck
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(cx + 18, cy + ch + 7);
+    ctx.lineTo(cx + cw - 18, cy + ch + 7);
+    ctx.lineTo(cx + cw - 8, cy + ch + 28);
+    ctx.lineTo(cx + 8, cy + ch + 28);
+    ctx.closePath();
+    ctx.fill();
+
+    // Stainless tubular handle resting at the front edge of the open door
+    const openHGrad = ctx.createLinearGradient(0, cy + ch + 30, 0, cy + ch + 44);
+    openHGrad.addColorStop(0, '#F8FAFC');
+    openHGrad.addColorStop(0.5, '#94A3B8');
+    openHGrad.addColorStop(1, '#475569');
+    ctx.fillStyle = openHGrad;
+    roundRectPath(ctx, OVEN_HANDLE.x, cy + ch + 30, OVEN_HANDLE.w, 13, 6.5);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Clickable door action cue
+  if (state.panInOven && !state.ovenDoorClosed && !state.bakeFinished) {
+    ctx.fillStyle = '#D94668';
+    roundRectPath(ctx, cx + cw / 2 - 96, cy + ch + 50, 192, 30, 8);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Tap Handle to Close Door', cx + cw / 2, cy + ch + 70);
+  } else if (state.bakingActive && state.bakeProgress >= perfMin && state.bakeProgress <= perfMax) {
+    const pulse = 0.82 + Math.sin(state.time * 9) * 0.18;
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#1F8A5B';
+    roundRectPath(ctx, cx + cw / 2 - 110, cy + ch + 20, 220, 34, 9);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PERFECT! Pull Out Now!', cx + cw / 2, cy + ch + 42);
+    ctx.restore();
+  }
+
+  // 10. Draw pan outside oven (before placing OR after removing onto realistic footed chrome cooling rack)
+  if (!state.panInOven) {
+    if (state.bakeFinished) {
+      const rx = state.ovenPan.homeX;
+      const ry = state.ovenPan.homeY + 6;
+      // Footed stainless cooling rack shadow
+      ctx.fillStyle = 'rgba(20, 14, 10, 0.24)';
+      roundRectPath(ctx, rx - 134, ry - 40, 268, 96, 10);
+      ctx.fill();
+      // Cooling rack chrome feet
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 4;
+      [rx - 116, rx + 116].forEach((fx) => {
+        ctx.beginPath();
+        ctx.moveTo(fx, ry + 48);
+        ctx.lineTo(fx, ry + 58);
+        ctx.stroke();
+      });
+      // Outer steel wire frame + inner cooling grid
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 3.5;
+      roundRectPath(ctx, rx - 132, ry - 50, 264, 98, 10);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let gx = rx - 112; gx <= rx + 112; gx += 22) {
+        ctx.beginPath();
+        ctx.moveTo(gx, ry - 48);
+        ctx.lineTo(gx, ry + 46);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.moveTo(rx - 130, ry);
+      ctx.lineTo(rx + 130, ry);
+      ctx.stroke();
+    }
+    drawMoldWithBatter(ctx, state.recipe, state.ovenPan.x, state.ovenPan.y, 1, state.bakeProgress, 0.9);
+
+    // Warm freshly-baked aromatic steam rising off the cooled cake!
+    if (state.bakeFinished && state.bakeProgress >= 0.45 && state.bakeProgress <= 0.96) {
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        const sx = state.ovenPan.x - 36 + i * 36;
+        const cycle = (state.time * 0.5 + i * 0.33) % 1;
+        const sy = state.ovenPan.y - 34 - cycle * 72;
+        const alpha = Math.sin(cycle * Math.PI) * 0.35;
+        ctx.strokeStyle = `rgba(255, 250, 240, ${alpha})`;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + 20);
+        ctx.quadraticCurveTo(sx + Math.sin(state.time * 3 + i) * 10, sy + 6, sx - 3, sy - 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+}
+
+// =============================================================================
+// STEP 5: TURNTABLE FROSTING & DECORATING
+// =============================================================================
+function drawDecorateScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  const { x: tx, y: ty, standRadius, cakeRadius } = TURNTABLE_CENTER;
+
+  // Soft shadow under turntable
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.30)';
+  ctx.beginPath();
+  ctx.arc(tx, ty + 16, standRadius + 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer brass turntable rim
+  ctx.fillStyle = '#C9964C';
+  ctx.beginPath();
+  ctx.arc(tx, ty, standRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ceramic rotating plate surface
+  const plateGrad = ctx.createRadialGradient(tx - 40, ty - 40, 20, tx, ty, standRadius - 10);
+  plateGrad.addColorStop(0, '#FFFFFF');
+  plateGrad.addColorStop(0.82, '#F7F0E4');
+  plateGrad.addColorStop(1, '#E2D4BE');
+  ctx.fillStyle = plateGrad;
+  ctx.beginPath();
+  ctx.arc(tx, ty, standRadius - 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rotating turntable degree ticks + cake + piped frosting + toppings
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.rotate(state.turntableAngle);
+
+  // Subtle decorative lace doily ticks on turntable so spin is immediately felt
+  ctx.strokeStyle = 'rgba(184, 148, 106, 0.38)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (standRadius - 28), Math.sin(a) * (standRadius - 28));
+    ctx.lineTo(Math.cos(a) * (standRadius - 16), Math.sin(a) * (standRadius - 16));
+    ctx.stroke();
+  }
+
+  // Draw baked cake top-down on the rotating turntable
+  drawDecoratedCakeTopDown(
+    ctx,
+    state.recipe,
+    state.bakeProgress,
+    cakeRadius,
+    state.frostingDots,
+    state.placedToppings,
+    state.time
+  );
+
+  ctx.restore();
+
+  // Right-side Toppings Tray (clean organizer board + 8 porcelain ramekins)
+  const trayX = 894;
+  const trayY = 122;
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.22)';
+  roundRectPath(ctx, trayX + 6, trayY + 8, 314, 488, 22);
+  ctx.fill();
+  ctx.fillStyle = '#FAF4EB';
+  roundRectPath(ctx, trayX, trayY, 314, 488, 22);
+  ctx.fill();
+  ctx.strokeStyle = '#D4BEA2';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = '#2B1D16';
+  ctx.font = '700 15px "Fraunces", Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Tap or Drag Toppings', trayX + 20, trayY + 30);
+
+  TOPPING_ORDER.forEach((id, idx) => {
+    const pos = getToppingTrayPos(idx);
+    const def = TOPPINGS[id];
+    const reqEntry = state.order?.toppings.find((t) => t.id === id);
+    const placedCount = state.placedToppings.filter((t) => t.id === id).length;
+    const isRequired = Boolean(reqEntry);
+    const isDone = Boolean(reqEntry && placedCount >= reqEntry.count);
+    const isSelected = state.activeTool === 'topping' && state.selectedTopping === id;
+
+    // Porcelain ramekin dish
+    ctx.fillStyle = isSelected ? '#FDF0F3' : isDone ? '#ECFDF5' : isRequired ? '#FFF7DF' : '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 38, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isSelected
+      ? '#D94668'
+      : isDone
+      ? '#1F8A5B'
+      : isRequired
+      ? '#E5A024'
+      : '#DECBB5';
+    ctx.lineWidth = isSelected ? 4 : isRequired ? 3 : 2;
+    ctx.stroke();
+
+    // Cluster preview of topping inside ramekin
+    drawToppingGraphic(ctx, id, pos.x - 8, pos.y - 3, 0.86, -0.2, state.time);
+    drawToppingGraphic(ctx, id, pos.x + 10, pos.y + 4, 0.86, 0.25, state.time);
+
+    // Required count indicator neatly at top-right of ramekin
+    if (reqEntry) {
+      ctx.fillStyle = isDone ? '#1F8A5B' : '#2B1D16';
+      roundRectPath(ctx, pos.x + 12, pos.y - 38, 32, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${placedCount}/${reqEntry.count}`, pos.x + 28, pos.y - 25);
+    }
+
+    // Label below ramekin
+    ctx.fillStyle = isSelected ? '#D94668' : '#4B362C';
+    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(def.shortName, pos.x, pos.y + 51);
+  });
+
+  // Currently dragged topping OR live ghost preview for Tap-to-Place topping
+  const pointerDistToCake = Math.hypot(state.pointerX - tx, state.pointerY - ty);
+  if (state.draggingTopping) {
+    if (pointerDistToCake <= cakeRadius - 6) {
+      ctx.strokeStyle = 'rgba(217, 70, 104, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(state.draggingTopping.x, state.draggingTopping.y, 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    drawToppingGraphic(
+      ctx,
+      state.draggingTopping.id,
+      state.draggingTopping.x,
+      state.draggingTopping.y,
+      1.35,
+      0,
+      state.time
+    );
+  } else if (state.activeTool === 'topping' && state.selectedTopping && pointerDistToCake <= cakeRadius - 4) {
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    drawToppingGraphic(
+      ctx,
+      state.selectedTopping,
+      state.pointerX,
+      state.pointerY,
+      1.15,
+      0,
+      state.time
+    );
+    ctx.strokeStyle = 'rgba(217, 70, 104, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(state.pointerX, state.pointerY, 20, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else if (state.activeTool === 'pipe') {
+    // Draw interactive piping bag cursor when over turntable area
+    if (pointerDistToCake < standRadius + 95) {
+      drawPipingBagCursor(ctx, state.pointerX, state.pointerY, state.selectedFrosting, state.pointerDown);
+    }
+  }
+}
+
+export function drawDecoratedCakeTopDown(
+  ctx: CanvasRenderingContext2D,
+  recipe: RecipeDef,
+  bakeProgress: number,
+  radius: number,
+  frostingDots: FrostingDot[],
+  placedToppings: PlacedTopping[],
+  time: number
+): void {
+  const crustColor = getBakedCrustColor(recipe, bakeProgress);
+  const darkerRim = lerpColor(crustColor, '#2B180E', 0.25);
+
+  // Cake outer shadow
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.24)';
+  ctx.beginPath();
+  ctx.arc(4, 6, radius + 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (recipe.mold === 'tart_tin') {
+    // Scalloped fluted tart pastry crust edge
+    ctx.fillStyle = darkerRim;
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * (radius - 6), Math.sin(a) * (radius - 6), 16, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 10, 0, Math.PI * 2);
+    ctx.fill();
+    // Custard center recessed ring
+    ctx.fillStyle = lerpColor(crustColor, '#FFF1D0', 0.28);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 26, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (recipe.mold === 'cookie_sheet') {
+    // Giant artisan scalloped bakery cookie
+    ctx.fillStyle = darkerRim;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (recipe.mold === 'cupcake_tin') {
+    // Fluted paper cupcake liner collar peeking around sponge
+    ctx.fillStyle = '#F5B8C8';
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * (radius - 2), Math.sin(a) * (radius - 2), 13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = darkerRim;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 12, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Classic round layered sponge cake
+    ctx.fillStyle = darkerRim;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle sponge crumb texture dots
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.09)';
+  for (let i = 0; i < 28; i++) {
+    const a = i * 2.39996;
+    const r = Math.sqrt(i / 28) * (radius - 22);
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2.2 + (i % 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Render piped 3D-shaded frosting cream dots
+  // First pass: soft drop shadow for cream volume
+  for (let i = 0; i < frostingDots.length; i++) {
+    const d = frostingDots[i];
+    ctx.fillStyle = d.shadow;
+    ctx.beginPath();
+    ctx.arc(d.lx + 2, d.ly + 3.5, d.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Second pass: lush cream body
+  for (let i = 0; i < frostingDots.length; i++) {
+    const d = frostingDots[i];
+    ctx.fillStyle = d.color;
+    ctx.beginPath();
+    ctx.arc(d.lx, d.ly, d.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Third pass: silky piped ridge highlight
+  for (let i = 0; i < frostingDots.length; i++) {
+    const d = frostingDots[i];
+    ctx.fillStyle = d.highlight;
+    ctx.beginPath();
+    ctx.arc(d.lx - d.radius * 0.28, d.ly - d.radius * 0.28, d.radius * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Render placed toppings on top of frosting
+  for (let i = 0; i < placedToppings.length; i++) {
+    const t = placedToppings[i];
+    drawToppingGraphic(ctx, t.id, t.lx, t.ly, t.scale, t.rot, time);
+  }
+}
+
+export function drawToppingGraphic(
+  ctx: CanvasRenderingContext2D,
+  id: ToppingId,
+  x: number,
+  y: number,
+  scale: number,
+  rot: number,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(scale, scale);
+
+  if (id === 'strawberry') {
+    // Shadow
+    ctx.fillStyle = 'rgba(43, 24, 12, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(2, 5, 14, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Plump heart-shaped berry
+    ctx.fillStyle = '#E13B56';
+    ctx.beginPath();
+    ctx.moveTo(0, 16);
+    ctx.bezierCurveTo(-16, 4, -17, -14, 0, -14);
+    ctx.bezierCurveTo(17, -14, 16, 4, 0, 16);
+    ctx.fill();
+    // Seeds
+    ctx.fillStyle = '#FDE68A';
+    [
+      [-6, -4],
+      [6, -4],
+      [0, 2],
+      [-5, 6],
+      [5, 6],
+    ].forEach(([sx, sy]) => {
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // Green leafy calyx
+    ctx.fillStyle = '#2E8B57';
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.ellipse(i * 4.5, -13, 5, 2.5, i * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (id === 'cherry') {
+    ctx.fillStyle = 'rgba(43, 24, 12, 0.22)';
+    ctx.beginPath();
+    ctx.arc(2, 4, 12, 0, Math.PI * 2);
+    ctx.fill();
+    // Stem
+    ctx.strokeStyle = '#557A46';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.quadraticCurveTo(6, -24, 14, -22);
+    ctx.stroke();
+    // Glossy cherry orb
+    ctx.fillStyle = '#C81D37';
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.beginPath();
+    ctx.ellipse(-4, -4, 4, 2.5, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'sprinkles') {
+    const colors = ['#F43F5E', '#F59E0B', '#10B981', '#3B82F6', '#EC4899', '#FACC15'];
+    const offsets = [
+      [-14, -8, 0.4],
+      [2, -12, -0.6],
+      [14, -4, 0.8],
+      [-8, 6, -0.3],
+      [8, 10, 0.5],
+      [0, 0, 1.1],
+      [-16, 10, -0.9],
+      [15, -12, 0.2],
+    ];
+    offsets.forEach(([ox, oy, a], i) => {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(a);
+      ctx.fillStyle = colors[i % colors.length];
+      roundRectPath(ctx, -6, -2.2, 12, 4.4, 2.2);
+      ctx.fill();
+      ctx.restore();
+    });
+  } else if (id === 'choco_chips') {
+    const chips = [
+      [-10, -6],
+      [9, -4],
+      [-2, 9],
+      [11, 10],
+    ];
+    chips.forEach(([cx, cy]) => {
+      ctx.fillStyle = '#3E2215';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6B3E28';
+      ctx.beginPath();
+      ctx.arc(cx - 2, cy - 2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (id === 'candle') {
+    // Candle base shadow
+    ctx.fillStyle = 'rgba(43, 24, 12, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(2, 12, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Striped pastel candle stick
+    ctx.fillStyle = '#FFF7F9';
+    roundRectPath(ctx, -5, -22, 10, 34, 3);
+    ctx.fill();
+    ctx.fillStyle = '#F26B8A';
+    ctx.fillRect(-5, -16, 10, 5);
+    ctx.fillRect(-5, -4, 10, 5);
+    ctx.fillRect(-5, 6, 10, 4);
+    // Wick
+    ctx.fillStyle = '#2B1D16';
+    ctx.fillRect(-1, -26, 2, 5);
+    // Animated flickering flame
+    const flicker = Math.sin(time * 16 + x) * 1.4;
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+    ctx.beginPath();
+    ctx.arc(flicker * 0.5, -33, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.ellipse(flicker * 0.4, -33, 5.5, 8.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.ellipse(flicker * 0.2, -31, 3, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'blueberry') {
+    // Cluster of 3 plump wild blueberries with dusty pale bloom & crown
+    const berries: Array<[number, number, number]> = [
+      [-7, 3, 7.5],
+      [7, 4, 7],
+      [0, -6, 8],
+    ];
+    berries.forEach(([bx2, by2, r]) => {
+      ctx.fillStyle = 'rgba(20, 25, 60, 0.25)';
+      ctx.beginPath();
+      ctx.arc(bx2 + 1.5, by2 + 2.5, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#31448F';
+      ctx.beginPath();
+      ctx.arc(bx2, by2, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(186, 208, 255, 0.45)';
+      ctx.beginPath();
+      ctx.arc(bx2 - r * 0.28, by2 - r * 0.28, r * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1E2A5E';
+      ctx.beginPath();
+      ctx.arc(bx2 + 1, by2 - 1, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (id === 'macaron') {
+    // Classic Parisian pastel pink almond macaron with cream filling
+    ctx.fillStyle = 'rgba(43, 24, 12, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(2, 8, 16, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Bottom shell
+    ctx.fillStyle = '#E0709A';
+    ctx.beginPath();
+    ctx.ellipse(0, 5, 15, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Vanilla buttercream filling
+    ctx.fillStyle = '#FFF6E6';
+    roundRectPath(ctx, -15, -2, 30, 6.5, 3);
+    ctx.fill();
+    // Top domed shell
+    ctx.fillStyle = '#F294B6';
+    ctx.beginPath();
+    ctx.ellipse(0, -4, 15.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Glossy sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(-5, -6, 5.5, 2.2, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'mint_leaf') {
+    // Pair of crisp fresh emerald mint leaves with central veins
+    const leaves: Array<[number, number, number]> = [
+      [-6, 1, -0.45],
+      [7, -1, 0.48],
+    ];
+    leaves.forEach(([lx2, ly2, ang]) => {
+      ctx.save();
+      ctx.translate(lx2, ly2);
+      ctx.rotate(ang);
+      ctx.fillStyle = 'rgba(20, 50, 30, 0.2)';
+      ctx.beginPath();
+      ctx.ellipse(1.5, 2.5, 11, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2F8F5B';
+      ctx.beginPath();
+      ctx.moveTo(-11, 0);
+      ctx.quadraticCurveTo(0, -9, 12, 0);
+      ctx.quadraticCurveTo(0, 9, -11, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#7CE0A6';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(9, 0);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  ctx.restore();
+}
+
+function drawPipingBagCursor(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  frostingId: FrostingId,
+  squeezing: boolean
+): void {
+  const f = FROSTINGS[frostingId];
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.62);
+  const squeezeScale = squeezing ? 0.92 : 1;
+  ctx.scale(squeezeScale, 1 + (1 - squeezeScale) * 0.5);
+
+  // Metal star nozzle at tip (0,0)
+  ctx.fillStyle = '#94A3B8';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-9, -20);
+  ctx.lineTo(9, -20);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cream cone bag filled with active frosting color
+  ctx.fillStyle = '#FFFDF9';
+  ctx.beginPath();
+  ctx.moveTo(-10, -20);
+  ctx.lineTo(-34, -108);
+  ctx.lineTo(34, -108);
+  ctx.lineTo(10, -20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#D5C3AE';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Frosting color visible inside translucent bag
+  ctx.fillStyle = f.color;
+  ctx.beginPath();
+  ctx.moveTo(-8, -22);
+  ctx.lineTo(-26, -86);
+  ctx.lineTo(26, -86);
+  ctx.lineTo(8, -22);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tied top cuff
+  ctx.fillStyle = '#D94668';
+  roundRectPath(ctx, -20, -114, 40, 10, 5);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// =============================================================================
+// STEP 6: SERVING & CUSTOMER REACTION — REALISTIC 2.5D FINISHED CAKE SHOWCASE
+// =============================================================================
+function drawServeScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  if (!state.order) return;
+  const stars = state.score?.stars ?? 3;
+  const mood =
+    stars === 5 ? 'ecstatic' : stars === 4 ? 'happy' : stars === 3 ? 'mid' : 'shocked';
+
+  // Customer leaning behind the wooden counter with lifelike reaction to the cake
+  drawCustomer(ctx, state.order.customer, 345, 305, state.time, mood);
+
+  // Showcase the player's REAL finished cake prominently on a gleaming porcelain & brass pedestal
+  const cx = 345;
+  const standBaseY = 595;
+  const plateY = 548;
+
+  // Soft warm spotlight halo behind the finished cake so it pops cleanly off the counter
+  const halo = ctx.createRadialGradient(cx, plateY - 40, 20, cx, plateY - 30, 220);
+  halo.addColorStop(0, 'rgba(255, 246, 220, 0.34)');
+  halo.addColorStop(1, 'rgba(255, 246, 220, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, plateY - 30, 220, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pedestal ground shadow on wooden counter
+  ctx.fillStyle = 'rgba(35, 18, 8, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(cx, standBaseY + 12, 128, 24, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ornate Brushed Brass Cake Stand Pedestal
+  ctx.fillStyle = '#B8833A';
+  ctx.beginPath();
+  ctx.ellipse(cx, standBaseY + 4, 84, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#D9A75A';
+  ctx.beginPath();
+  ctx.ellipse(cx, standBaseY, 74, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Pedestal column
+  const stemGrad = ctx.createLinearGradient(cx - 18, 0, cx + 18, 0);
+  stemGrad.addColorStop(0, '#9E6B28');
+  stemGrad.addColorStop(0.4, '#ECC97F');
+  stemGrad.addColorStop(1, '#8C5B1F');
+  ctx.fillStyle = stemGrad;
+  ctx.fillRect(cx - 16, plateY + 10, 32, standBaseY - plateY - 6);
+
+  // Glazed Porcelain Serving Platter + Lace Doily
+  ctx.fillStyle = '#C9964C';
+  ctx.beginPath();
+  ctx.ellipse(cx, plateY + 8, 168, 42, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFFDF9';
+  ctx.beginPath();
+  ctx.ellipse(cx, plateY, 160, 38, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#E8DAC6';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, plateY, 146, 32, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Scalloped paper lace doily edge peeking beneath cake
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * 136, plateY + Math.sin(a) * 29, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw the Player's Actual 2.5D Finished Cake (true volume, sides, drips, piped top, upright toppings!)
+  drawRealisticServedCake25D(
+    ctx,
+    state.recipe,
+    state.bakeProgress,
+    state.frostingDots,
+    state.placedToppings,
+    cx,
+    plateY,
+    state.time
+  );
+
+  // Subtle warm fresh-baked aroma steam (or faint smoke if burnt)
+  const isBurnt = state.score?.bakingStatus === 'Burnt';
+  ctx.save();
+  ctx.strokeStyle = isBurnt ? 'rgba(80, 72, 68, 0.35)' : 'rgba(255, 252, 244, 0.45)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const sx = cx - 50 + i * 50;
+    const sp = (state.time * 0.65 + i * 0.34) % 1;
+    const sy = plateY - 125 - sp * 54;
+    ctx.globalAlpha = Math.sin(sp * Math.PI) * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + 24);
+    ctx.quadraticCurveTo(sx + Math.sin(state.time * 2.2 + i) * 12, sy + 8, sx, sy - 10);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawRealisticServedCake25D(
+  ctx: CanvasRenderingContext2D,
+  recipe: RecipeDef,
+  bakeProgress: number,
+  frostingDots: FrostingDot[],
+  placedToppings: PlacedTopping[],
+  cx: number,
+  baseY: number,
+  time: number
+): void {
+  const crustColor = getBakedCrustColor(recipe, bakeProgress);
+  const crustDark = lerpColor(crustColor, '#26140A', 0.3);
+  const crustLight = lerpColor(crustColor, '#FFF5E0', 0.22);
+
+  // Determine the player's actual dominant frosting color from what they piped!
+  let primaryFrosting: FrostingDot | null = null;
+  if (frostingDots.length > 0) {
+    const counts = new Map<FrostingId, { count: number; sample: FrostingDot }>();
+    for (const d of frostingDots) {
+      const prev = counts.get(d.frostingId);
+      if (prev) prev.count++;
+      else counts.set(d.frostingId, { count: 1, sample: d });
+    }
+    let best = 0;
+    counts.forEach((v) => {
+      if (v.count > best) {
+        best = v.count;
+        primaryFrosting = v.sample;
+      }
+    });
+  }
+
+  // Contact shadow right under cake base
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY + 4, 120, 28, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  let topY = baseY - 76;
+  let topRx = 114;
+  let topRy = 34;
+
+  if (recipe.mold === 'cupcake_tin') {
+    // Realistic Jumbo Artisan Cupcake with fluted pleated paper liner + domed sponge
+    topY = baseY - 72;
+    topRx = 104;
+    topRy = 32;
+
+    // Fluted paper liner trapezoid body
+    const linerGrad = ctx.createLinearGradient(cx - 102, 0, cx + 102, 0);
+    linerGrad.addColorStop(0, '#C96A80');
+    linerGrad.addColorStop(0.35, '#F5A9BC');
+    linerGrad.addColorStop(0.75, '#E48298');
+    linerGrad.addColorStop(1, '#B3556B');
+    ctx.fillStyle = linerGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 104, baseY - 58);
+    ctx.lineTo(cx - 82, baseY + 2);
+    ctx.ellipse(cx, baseY + 2, 82, 22, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + 104, baseY - 58);
+    ctx.closePath();
+    ctx.fill();
+
+    // Vertical pleats on cupcake liner
+    ctx.strokeStyle = 'rgba(130, 40, 65, 0.28)';
+    ctx.lineWidth = 2.5;
+    for (let p = -5; p <= 5; p++) {
+      const xTop = cx + p * 18;
+      const xBot = cx + p * 14.5;
+      ctx.beginPath();
+      ctx.moveTo(xTop, baseY - 56);
+      ctx.lineTo(xBot, baseY + 14);
+      ctx.stroke();
+    }
+
+    // Golden-baked domed muffin crown rising over liner
+    const domeGrad = ctx.createLinearGradient(cx - topRx, topY, cx + topRx, topY + 24);
+    domeGrad.addColorStop(0, crustDark);
+    domeGrad.addColorStop(0.35, crustLight);
+    domeGrad.addColorStop(0.75, crustColor);
+    domeGrad.addColorStop(1, crustDark);
+    ctx.fillStyle = domeGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, topY + 10, topRx + 4, topRy + 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (recipe.mold === 'tart_tin') {
+    // Realistic 2.5D Fluted Golden Pastry Tart Shell with ribbed edges
+    topY = baseY - 46;
+    topRx = 118;
+    topRy = 35;
+
+    const tartGrad = ctx.createLinearGradient(cx - 122, 0, cx + 122, 0);
+    tartGrad.addColorStop(0, crustDark);
+    tartGrad.addColorStop(0.35, crustLight);
+    tartGrad.addColorStop(0.7, crustColor);
+    tartGrad.addColorStop(1, crustDark);
+    ctx.fillStyle = tartGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 120, topY);
+    ctx.lineTo(cx - 108, baseY - 2);
+    ctx.ellipse(cx, baseY - 2, 108, 28, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + 120, topY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fluted pastry vertical ribs
+    ctx.strokeStyle = 'rgba(65, 32, 12, 0.22)';
+    ctx.lineWidth = 3;
+    for (let r = -6; r <= 6; r++) {
+      const rx = cx + r * 17;
+      ctx.beginPath();
+      ctx.moveTo(rx, topY + 12);
+      ctx.lineTo(rx * 0.96 + cx * 0.04, baseY + 18);
+      ctx.stroke();
+    }
+
+    // Scalloped rim + rich custard filling top face
+    ctx.fillStyle = crustLight;
+    ctx.beginPath();
+    ctx.ellipse(cx, topY, topRx + 4, topRy + 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = lerpColor(crustColor, '#FFF3D4', 0.26);
+    ctx.beginPath();
+    ctx.ellipse(cx, topY, topRx - 10, topRy - 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (recipe.mold === 'cookie_sheet') {
+    // Thick, golden-baked Artisan Bakery Cookie Cake with crisp beveled rim
+    topY = baseY - 30;
+    topRx = 116;
+    topRy = 36;
+
+    const sideGrad = ctx.createLinearGradient(cx - 118, 0, cx + 118, 0);
+    sideGrad.addColorStop(0, crustDark);
+    sideGrad.addColorStop(0.4, crustColor);
+    sideGrad.addColorStop(1, crustDark);
+    ctx.fillStyle = sideGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY - 4, topRx, topRy, 0, 0, Math.PI);
+    ctx.lineTo(cx - topRx, topY);
+    ctx.ellipse(cx, topY, topRx, topRy, 0, Math.PI, 0, true);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.ellipse(cx, topY, topRx, topRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Realistic Tall 2.5D Layered Sponge Cake with real cylindrical lighting, filling stripe & frosting drips!
+    topY = baseY - 88;
+    topRx = 114;
+    topRy = 34;
+
+    const cylGrad = ctx.createLinearGradient(cx - topRx, 0, cx + topRx, 0);
+    cylGrad.addColorStop(0, crustDark);
+    cylGrad.addColorStop(0.28, crustLight);
+    cylGrad.addColorStop(0.65, crustColor);
+    cylGrad.addColorStop(1, crustDark);
+    ctx.fillStyle = cylGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - topRx, topY);
+    ctx.lineTo(cx - topRx, baseY - 6);
+    ctx.ellipse(cx, baseY - 6, topRx, topRy, 0, Math.PI, 0, true);
+    ctx.lineTo(cx + topRx, topY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Delicious middle buttercream filling ribbon wrapped cleanly around cylinder
+    ctx.strokeStyle = primaryFrosting ? (primaryFrosting as FrostingDot).highlight : '#FFF6E6';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY - 46, topRx - 1, topRy - 2, 0, 0.04 * Math.PI, 0.96 * Math.PI);
+    ctx.stroke();
+
+    // Sponge top surface
+    ctx.fillStyle = crustColor;
+    ctx.beginPath();
+    ctx.ellipse(cx, topY, topRx, topRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glossy cascading frosting drips down the front rim matching the player's actual frosting!
+    if (primaryFrosting && frostingDots.length >= 18) {
+      const f = primaryFrosting as FrostingDot;
+      ctx.fillStyle = f.color;
+      const dripAngles = [0.16, 0.3, 0.44, 0.58, 0.72, 0.85];
+      dripAngles.forEach((frac, idx) => {
+        const a = frac * Math.PI;
+        const dx = cx + Math.cos(a) * (topRx - 4);
+        const dy = topY + Math.sin(a) * (topRy - 2);
+        const dropLen = 22 + ((idx * 17) % 24);
+        roundRectPath(ctx, dx - 9, dy - 6, 18, dropLen, 9);
+        ctx.fill();
+        // Glossy sheen on each drip
+        ctx.fillStyle = f.highlight;
+        roundRectPath(ctx, dx - 4, dy, 4, dropLen * 0.55, 2);
+        ctx.fill();
+        ctx.fillStyle = f.color;
+      });
+    }
+  }
+
+  // Subtle realistic baked crumb specks on top face
+  ctx.fillStyle = 'rgba(43, 24, 12, 0.08)';
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.39996;
+    const r = Math.sqrt(i / 18) * 0.82;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * topRx * r, topY + Math.sin(a) * topRy * r, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Project the player's EXACT piped frosting swirls onto the 2.5D top ellipse!
+  const cakeR = TURNTABLE_CENTER.cakeRadius;
+  const mapX = (lx: number) => cx + (lx / cakeR) * (topRx - 6);
+  const mapY = (ly: number) => topY + (ly / cakeR) * (topRy - 3);
+  const dotScaleX = (topRx - 6) / cakeR;
+  const dotScaleY = (topRy - 3) / cakeR;
+
+  // Gentle slow turntable display rotation so every piped side & topping shines
+  const spin = Math.sin(time * 0.45) * 0.25;
+  const cos = Math.cos(spin);
+  const sin = Math.sin(spin);
+
+  const projectedDots = frostingDots.map((d) => {
+    const rx = d.lx * cos - d.ly * sin;
+    const ry = d.lx * sin + d.ly * cos;
+    return {
+      x: mapX(rx),
+      y: mapY(ry),
+      rx: Math.max(4, d.radius * dotScaleX * 1.1),
+      ry: Math.max(3, d.radius * dotScaleY * 1.45),
+      color: d.color,
+      highlight: d.highlight,
+      shadow: d.shadow,
+    };
+  });
+
+  // 3-pass lush cream shading (shadow -> cream body -> silky ridge highlight)
+  for (let i = 0; i < projectedDots.length; i++) {
+    const d = projectedDots[i];
+    ctx.fillStyle = d.shadow;
+    ctx.beginPath();
+    ctx.ellipse(d.x + 1, d.y + 3, d.rx, d.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < projectedDots.length; i++) {
+    const d = projectedDots[i];
+    ctx.fillStyle = d.color;
+    ctx.beginPath();
+    ctx.ellipse(d.x, d.y, d.rx, d.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < projectedDots.length; i++) {
+    const d = projectedDots[i];
+    ctx.fillStyle = d.highlight;
+    ctx.beginPath();
+    ctx.ellipse(d.x - d.rx * 0.26, d.y - d.ry * 0.28, d.rx * 0.36, d.ry * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw ALL of the player's placed toppings UPRIGHT (never squashed!) and depth-sorted back-to-front!
+  const projectedToppings = placedToppings
+    .map((t) => {
+      const rx = t.lx * cos - t.ly * sin;
+      const ry = t.lx * sin + t.ly * cos;
+      return {
+        ...t,
+        sx: mapX(rx),
+        sy: mapY(ry),
+      };
+    })
+    .sort((a, b) => a.sy - b.sy);
+
+  for (let i = 0; i < projectedToppings.length; i++) {
+    const t = projectedToppings[i];
+    // Stand tall and upright on the frosting surface (slightly elevated for realistic seating)
+    drawToppingGraphic(ctx, t.id, t.sx, t.sy - 6, t.scale * 0.94, t.rot * 0.35, time);
+  }
+}
+
+// =============================================================================
+// PARTICLE SYSTEM
+// =============================================================================
+function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): void {
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.alpha);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+
+    if (p.shape === 'circle' || p.shape === 'smoke') {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.shape === 'sparkle') {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2;
+        ctx.lineTo(Math.cos(a) * p.size, Math.sin(a) * p.size);
+        ctx.lineTo(Math.cos(a + Math.PI / 4) * (p.size * 0.32), Math.sin(a + Math.PI / 4) * (p.size * 0.32));
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else if (p.shape === 'heart') {
+      ctx.fillStyle = p.color;
+      const s = p.size;
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.6);
+      ctx.bezierCurveTo(-s, -s * 0.2, -s * 0.6, -s, 0, -s * 0.35);
+      ctx.bezierCurveTo(s * 0.6, -s, s, -s * 0.2, 0, s * 0.6);
+      ctx.fill();
+    } else if (p.shape === 'confetti' || p.shape === 'crumb' || p.shape === 'shell') {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.66);
+    }
+    ctx.restore();
+  }
+}

@@ -1,0 +1,141 @@
+import { ArrowRight, Coins, Crown, Flame } from 'lucide-react';
+import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
+import { CustomerOrder, DifficultyTier } from '../game/types';
+import { RecipeIcon } from './RecipeIcon';
+
+interface OrderTicketOverlayProps {
+  order: CustomerOrder;
+  onAccept: () => void;
+  onBackToHub: () => void;
+}
+
+const DIFF_COLOR: Record<DifficultyTier, string> = {
+  Easy: 'text-[#1F8A5B]',
+  Medium: 'text-[#B45309]',
+  Hard: 'text-[#C23658]',
+  Expert: 'text-[#881337]',
+  Master: 'text-[#9A6820]',
+  Grandmaster: 'text-[#6D28D9]',
+};
+
+export function OrderTicketOverlay({
+  order,
+  onAccept,
+  onBackToHub,
+}: OrderTicketOverlayProps) {
+  const recipe = RECIPES[order.recipeId];
+  const frosting = FROSTINGS[order.frostingId];
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end p-3 sm:p-10">
+      <div
+        className={`pointer-events-auto w-full max-w-md max-h-[54vh] sm:max-h-none overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
+          order.isVip ? 'border-[#D99B26] ring-1 ring-[#E5A024]/35' : 'border-[#DFCBB0]'
+        }`}
+      >
+        {/* Customer Header */}
+        <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#EBDCC8]">
+          <div>
+            <p className="text-xs font-semibold flex items-center gap-1.5">
+              <span className="text-[#9A5A3A]">Level {order.stageLevel}</span>
+              <span className="text-[#C8B094]" aria-hidden="true">·</span>
+              <span className={DIFF_COLOR[order.difficulty]}>{order.difficulty}</span>
+              {order.isVip && (
+                <>
+                  <span className="text-[#C8B094]" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[#9A6820]">
+                    <Crown className="w-3.5 h-3.5" />
+                    VIP
+                  </span>
+                </>
+              )}
+            </p>
+            <h2 className="font-display text-2xl font-bold text-[#2B1D16] mt-0.5">
+              {order.customer.name}
+            </h2>
+            <p className="text-xs text-[#7D6352]">{order.customer.title}</p>
+          </div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-[#9A6820] font-mono-num">
+            <Coins className="w-4 h-4 text-[#C98A2E]" />
+            <span>Up to +{order.rewardCoins}</span>
+          </div>
+        </div>
+
+        {/* Customer Greeting Quote */}
+        <p className="mt-3 text-sm italic text-[#5C4436] leading-relaxed">
+          “{order.customer.greeting}”
+        </p>
+
+        {/* Level Challenge Rules Summary */}
+        {order.modifiers.length > 0 && (
+          <div className="mt-2.5 text-xs font-semibold text-[#8C4D32]">
+            Level Rules: {order.modifiers.join(' · ')}
+          </div>
+        )}
+
+        {/* Exact Order Requirements */}
+        <div className="mt-3.5 space-y-3 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl p-4">
+          <div className="flex items-center gap-3">
+            <RecipeIcon recipeId={order.recipeId} className="w-12 h-12 shrink-0" />
+            <div>
+              <div className="text-xs text-[#7D6352]">Requested Bake</div>
+              <div className="text-base font-bold text-[#2B1D16]">{recipe.name}</div>
+              <div className="text-xs text-[#6E5646] flex items-center gap-1.5 mt-0.5">
+                <Flame className="w-3.5 h-3.5 text-[#D96B38]" />
+                <span>
+                  {order.bakingLabel} · <span className="font-mono-num">{order.targetTemp}°C</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#E6D5C0] grid grid-cols-2 gap-3 text-xs">
+            <div>
+              <div className="text-[#7D6352] mb-1">Frosting Flavor</div>
+              <div className="flex items-center gap-2 font-semibold text-[#2B1D16]">
+                <span
+                  className="w-4 h-4 rounded-full border border-black/15 shrink-0"
+                  style={{ backgroundColor: frosting.color }}
+                />
+                <span>{frosting.name}</span>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[#7D6352] mb-1">
+                Toppings {order.exactToppings ? '(Exact)' : ''}
+              </div>
+              <div className="space-y-1">
+                {order.toppings.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between font-semibold text-[#2B1D16]">
+                    <span>{TOPPINGS[t.id].shortName}</span>
+                    <span className="font-mono-num text-[#9A5A3A]">×{t.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div className="mt-5 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBackToHub}
+            className="px-4 py-3 text-sm font-semibold text-[#624B3D] bg-[#F3E5D3] hover:bg-[#E8D5BC] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={onAccept}
+            className="flex-1 flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
+          >
+            <span>Start Prepping</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

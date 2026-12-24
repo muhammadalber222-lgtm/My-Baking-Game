@@ -1,0 +1,6 @@
+{
+  "name": "Crumb & Whisk Bakery",
+  "description": "A tactile, hands-on 2D/2.5D baking simulator game with manual mixing, pouring, interactive oven physics, turntable frosting, and offline bakery progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
