@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#231712" />
+    <title>Offline — Crumb &amp; Whisk Bakery</title>
+    <style>
+      :root {
+        --bg: #fffbf5;
+        --ink: #231712;
+        --muted: #6e5246;
+        --accent: #b85d3b;
+        --accent-dark: #934427;
+        --card: #ffffff;
+        --border: #eedcc9;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100dvh;
+        background: radial-gradient(circle at top, #fff6ea 0%, var(--bg) 65%);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          Helvetica, Arial, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(20px, env(safe-area-inset-top))
+          max(20px, env(safe-area-inset-right))
+          max(20px, env(safe-area-inset-bottom))
+          max(20px, env(safe-area-inset-left));
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--card);
+        border: 1.5px solid var(--border);
+        border-radius: 28px;
+        padding: 32px 24px 26px;
+        text-align: center;
+        box-shadow: 0 20px 50px rgba(35, 23, 18, 0.1);
+      }
+      .badge {
+        display: inline-block;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: #fdf0e4;
+        color: var(--accent-dark);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 14px;
+      }
+      .art {
+        width: 96px;
+        height: 96px;
+        margin: 0 auto 14px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 24px;
+        line-height: 1.2;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      p {
+        margin: 0 0 22px;
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.55;
+      }
+      .note {
+        background: #fff9f2;
+        border: 1px solid #f2e1cf;
+        border-radius: 16px;
+        padding: 12px 14px;
+        font-size: 13px;
+        color: #5c4237;
+        margin-bottom: 22px;
+      }
+      button {
+        width: 100%;
+        min-height: 48px;
+        border: none;
+        border-radius: 16px;
+        background: linear-gradient(180deg, var(--accent) 0%, var(--accent-dark) 100%);
+        color: #fffdf9;
+        font-size: 16px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(147, 68, 39, 0.28);
+        transition: transform 0.14s ease, opacity 0.14s ease;
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="main">
+      <div class="badge">Offline Mode</div>
+      <svg
+        class="art"
+        viewBox="0 0 120 120"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <circle cx="60" cy="60" r="56" fill="#FDF1E4" stroke="#EEDCC9" stroke-width="2" />
+        <path
+          d="M32 66H88L81 94C80.2 97.2 77.3 99.5 74 99.5H46C42.7 99.5 39.8 97.2 39 94L32 66Z"
+          fill="#D2865A"
+        />
+        <path d="M44 66L47 99M60 66V99M76 66L73 99" stroke="#B66B41" stroke-width="2.5" stroke-linecap="round" />
+        <path
+          d="M28 65C28 55 36 49 44 49C46 39 54 34 62 34C71 34 78 40 80 49C87 50 92 56 92 65C92 70 88 73 83 73H37C32 73 28 70 28 65Z"
+          fill="#FFFDF9"
+          stroke="#E5C8B0"
+          stroke-width="2.5"
+        />
+        <circle cx="60" cy="31" r="8" fill="#D94E5A" />
+        <path d="M62 24C65 18 70 16 74 17" stroke="#5E8B4F" stroke-width="2.5" stroke-linecap="round" />
+        <circle cx="46" cy="57" r="2.5" fill="#E68A5C" />
+        <circle cx="72" cy="55" r="2.5" fill="#F2B84B" />
+        <circle cx="59" cy="61" r="2.5" fill="#D94E5A" />
+      </svg>
+      <h1>The Oven Is Resting</h1>
+      <p>
+        You appear to be offline right now. Reconnect to load the latest
+        patisserie kitchen assets, then jump right back in.
+      </p>
+      <div class="note">
+        Your unlocked levels, coins, upgrades, and star ratings are safely saved
+        on this device.
+      </div>
+      <button type="button" onclick="window.location.reload()">
+        Try Opening Bakery Again
+      </button>
+    </main>
+  </body>
+</html>

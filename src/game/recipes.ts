@@ -1239,7 +1239,7 @@ export function getLevelDef(level: number): LevelDef {
 }
 
 export interface UpgradeInfo {
-  key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel';
+  key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel';
   name: string;
   description: string;
   maxLevel: number;
@@ -1272,6 +1272,14 @@ export const UPGRADES: UpgradeInfo[] = [
     costs: [50],
     effectLabels: ['Manual & Steady Spin', 'Silky Variable Speed Stand'],
   },
+  {
+    key: 'patienceLevel',
+    name: 'Cozy Café Lounge',
+    description: 'Comfy seating and warm complimentary tea keep customers patient longer and boost tips.',
+    maxLevel: 3,
+    costs: [60, 120],
+    effectLabels: ['Standard Seating', 'Tea Bar (+15s patience & +8% tips)', 'Plush Lounge (+30s patience & +16% tips)'],
+  },
 ];
 
 let orderCounter = 1;
@@ -1281,7 +1289,8 @@ export function generateCustomerOrder(
   preferredRecipeId: RecipeId | null,
   ovenLevel: number,
   stageLevel = 1,
-  customerOverride?: CustomerProfile
+  customerOverride?: CustomerProfile,
+  patienceLevel = 1
 ): CustomerOrder {
   const lvl = getLevelDef(stageLevel);
   const recipePool = unlockedRecipes.length > 0 ? unlockedRecipes : (['vanilla_cupcake'] as RecipeId[]);
@@ -1337,15 +1346,19 @@ export function generateCustomerOrder(
       return { id: tid, count };
     });
 
+  const patienceExtraSec = patienceLevel >= 3 ? 30 : patienceLevel === 2 ? 15 : 0;
+  const rushTimerSec = lvl.rushTimerSec !== null ? lvl.rushTimerSec + patienceExtraSec : null;
+
   const ticketModifiers: string[] = [];
   if (isVip) ticketModifiers.push('VIP Critic (+35% Coins)');
   if (bakingLabel !== 'Golden Baked') ticketModifiers.push(bakingLabel);
   if (lvl.exactToppingsRule) ticketModifiers.push('Exact Toppings');
-  if (lvl.rushTimerSec !== null) ticketModifiers.push(`Rush ${lvl.rushTimerSec}s`);
+  if (rushTimerSec !== null) ticketModifiers.push(`Patience ${rushTimerSec}s`);
   if (lvl.bakeSpeedMult >= 1.25) ticketModifiers.push('Fast Oven');
 
   const vipMult = isVip ? 1.35 : 1.0;
-  const rewardCoins = Math.round((recipe.baseCoins + 12) * lvl.coinMultiplier * vipMult);
+  const patienceTipMult = patienceLevel >= 3 ? 1.16 : patienceLevel === 2 ? 1.08 : 1.0;
+  const rewardCoins = Math.round((recipe.baseCoins + 12) * lvl.coinMultiplier * vipMult * patienceTipMult);
 
   return {
     id: `ORD-${String(orderCounter++).padStart(3, '0')}`,
@@ -1362,7 +1375,7 @@ export function generateCustomerOrder(
     frostingId,
     toppings,
     exactToppings: lvl.exactToppingsRule,
-    rushTimerSec: lvl.rushTimerSec,
+    rushTimerSec,
     bakeSpeedMult: lvl.bakeSpeedMult,
     mixEffortMult: lvl.mixEffortMult,
     frostingMatchThreshold: isVip ? Math.max(0.75, lvl.frostingMatchThreshold) : lvl.frostingMatchThreshold,

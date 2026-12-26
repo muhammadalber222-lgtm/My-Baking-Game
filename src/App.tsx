@@ -3,9 +3,12 @@ import { GameHUD } from './components/GameHUD';
 import { HubOverlay } from './components/HubOverlay';
 import { JukeboxThemeModal } from './components/JukeboxThemeModal';
 import { OrderTicketOverlay } from './components/OrderTicketOverlay';
+import { PauseModal } from './components/PauseModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ServeSummaryOverlay } from './components/ServeSummaryOverlay';
+import { TutorialGuide } from './components/TutorialGuide';
 import { sound } from './game/audio';
+import { getDailyStreakRewardCoins, getTodayDateKey } from './game/challenges';
 import { BakingGameEngine } from './game/engine';
 import { loadSaveData, persistSaveData } from './game/storage';
 import {
@@ -20,10 +23,12 @@ import {
 
 const INITIAL_SNAPSHOT: UISnapshot = {
   phase: 'HUB',
+  isPaused: false,
   order: null,
   selectedRecipeId: 'vanilla_cupcake',
   selectedStageLevel: 1,
   rushTimeLeftSec: null,
+  rushTimerTotalSec: null,
   themeId: 'sakura_cafe',
   waitingCustomersCount: 3,
   ingredientsAdded: [],
@@ -68,6 +73,7 @@ export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [snapshot, setSnapshot] = useState<UISnapshot>(INITIAL_SNAPSHOT);
   const [jukeboxTab, setJukeboxTab] = useState<'none' | 'songs' | 'themes'>('none');
+  const [forceShowTutorial, setForceShowTutorial] = useState(false);
 
   const handleSaveFromEngine = useCallback((nextSave: SaveData) => {
     persistSaveData(nextSave);
@@ -125,6 +131,23 @@ export default function App() {
     };
   }, [handleSaveFromEngine]);
 
+  const isGameplayPhase =
+    snapshot.phase === 'PREP_MIX' ||
+    snapshot.phase === 'POUR' ||
+    snapshot.phase === 'BAKE' ||
+    snapshot.phase === 'DECORATE';
+
+  // Allow Escape key to toggle Pause during active baking phases
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isGameplayPhase) {
+        engineRef.current?.setPaused(!snapshot.isPaused);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGameplayPhase, snapshot.isPaused]);
+
   const handleToggleMute = useCallback(() => {
     sound.unlock();
     commitSave((prev) => ({ ...prev, muted: !prev.muted }));
@@ -168,7 +191,7 @@ export default function App() {
   }, [commitSave]);
 
   const handleBuyUpgrade = useCallback(
-    (key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel', cost: number) => {
+    (key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel', cost: number) => {
       sound.unlock();
       commitSave((prev) => {
         if (prev.coins < cost) return prev;
@@ -203,6 +226,49 @@ export default function App() {
     [commitSave]
   );
 
+  const handleClaimDailyBonus = useCallback(() => {
+    sound.unlock();
+    const todayKey = getTodayDateKey();
+    commitSave((prev) => {
+      if (prev.dailyBonusClaimedDate === todayKey) return prev;
+      const bonus = getDailyStreakRewardCoins(prev.dailyStreakDays);
+      sound.playUpgrade();
+      return {
+        ...prev,
+        coins: prev.coins + bonus,
+        dailyBonusClaimedDate: todayKey,
+        lastPlayDate: todayKey,
+      };
+    });
+  }, [commitSave]);
+
+  const handleClaimDailyChallenge = useCallback(() => {
+    sound.unlock();
+    commitSave((prev) => {
+      if (
+        prev.dailyChallenge.claimed ||
+        prev.dailyChallenge.progress < prev.dailyChallenge.target
+      ) {
+        return prev;
+      }
+      sound.playUpgrade();
+      return {
+        ...prev,
+        coins: prev.coins + prev.dailyChallenge.rewardCoins,
+        dailyChallenge: {
+          ...prev.dailyChallenge,
+          claimed: true,
+        },
+      };
+    });
+  }, [commitSave]);
+
+  const handleDismissTutorial = useCallback(() => {
+    sound.playClick();
+    setForceShowTutorial(false);
+    commitSave((prev) => ({ ...prev, tutorialCompleted: true }));
+  }, [commitSave]);
+
   const handleSelectRecipe = useCallback((id: RecipeId) => {
     engineRef.current?.setSelectedRecipe(id);
   }, []);
@@ -218,7 +284,29 @@ export default function App() {
     []
   );
 
+  const handleOpenPause = useCallback(() => {
+    sound.playClick();
+    engineRef.current?.setPaused(true);
+  }, []);
+
+  const handleResumePause = useCallback(() => {
+    sound.playClick();
+    engineRef.current?.setPaused(false);
+  }, []);
+
+  const handleRestartLevel = useCallback(() => {
+    sound.playClick();
+    engineRef.current?.restartCurrentOrder();
+  }, []);
+
+  const handleOpenTutorialFromPause = useCallback(() => {
+    sound.playClick();
+    setForceShowTutorial(true);
+    engineRef.current?.setPaused(false);
+  }, []);
+
   const handleReturnToHub = useCallback(() => {
+    setForceShowTutorial(false);
     engineRef.current?.returnToHub();
   }, []);
 
@@ -287,17 +375,16 @@ export default function App() {
   }, []);
 
   const handleServeCake = useCallback(() => {
+    setForceShowTutorial(false);
     engineRef.current?.serveCake();
   }, []);
 
-  const isGameplayPhase =
-    snapshot.phase === 'PREP_MIX' ||
-    snapshot.phase === 'POUR' ||
-    snapshot.phase === 'BAKE' ||
-    snapshot.phase === 'DECORATE';
+  const showTutorial =
+    (forceShowTutorial || (!save.tutorialCompleted && (snapshot.order?.stageLevel ?? 1) === 1)) &&
+    (snapshot.phase === 'ORDER' || isGameplayPhase);
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#231712]">
+    <main className="relative w-screen h-dvh overflow-hidden bg-[#231712]">
       {/* Full-Screen 60fps Interactive HTML5 Bakery Game Canvas */}
       <canvas
         ref={canvasRef}
@@ -322,6 +409,8 @@ export default function App() {
           onStartOrder={handleStartOrder}
           onBuyUpgrade={handleBuyUpgrade}
           onUnlockRecipe={handleUnlockRecipe}
+          onClaimDailyBonus={handleClaimDailyBonus}
+          onClaimDailyChallenge={handleClaimDailyChallenge}
           onToggleMute={handleToggleMute}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
         />
@@ -341,7 +430,7 @@ export default function App() {
         <GameHUD
           snapshot={snapshot}
           save={save}
-          onReturnToHub={handleReturnToHub}
+          onOpenPause={handleOpenPause}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
@@ -364,13 +453,34 @@ export default function App() {
         />
       )}
 
-      {/* Step 6: Serving, Star Rating & Rewards */}
+      {/* Interactive First-Time Guide for Level 1 (or replayed from Pause) */}
+      {showTutorial && (
+        <TutorialGuide snapshot={snapshot} onDismiss={handleDismissTutorial} />
+      )}
+
+      {/* Pause Menu Overlay */}
+      {isGameplayPhase && snapshot.isPaused && (
+        <PauseModal
+          stageLevel={snapshot.order?.stageLevel ?? snapshot.selectedStageLevel}
+          stageTitle={snapshot.order?.stageTitle ?? 'Apprentice Baker'}
+          save={save}
+          onResume={handleResumePause}
+          onRestart={handleRestartLevel}
+          onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
+          onOpenTutorial={handleOpenTutorialFromPause}
+          onReturnToHub={handleReturnToHub}
+        />
+      )}
+
+      {/* Step 6: Serving, Star Rating, Win/Fail & Rewards */}
       {snapshot.phase === 'SERVE' && snapshot.order && snapshot.score && (
         <ServeSummaryOverlay
           order={snapshot.order}
           score={snapshot.score}
           bakerLevel={save.level}
           onNextCustomer={(nextStage) => handleStartOrder(false, nextStage)}
+          onRetryLevel={handleRestartLevel}
           onReturnToHub={handleReturnToHub}
         />
       )}

@@ -15,7 +15,7 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={() => void install()}
-        className="flex items-center gap-1.5 bg-[#1F8A5B] hover:bg-[#176E48] text-white rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex min-h-[44px] items-center justify-center gap-1.5 bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.98] text-white rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Download className="w-4 h-4" />
         <span>Install Offline</span>
@@ -30,15 +30,15 @@ export function PWAInstallButton() {
         type="button"
         onClick={() => setShowGuide(true)}
         aria-label="Play offline / Install App"
-        className="flex items-center gap-1.5 bg-[#FFFBF5]/92 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-medium text-[#2B1D16] hover:bg-[#FFF5E8] transition-colors shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+        className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 bg-[#FFFBF5]/92 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.98] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
       >
         <Smartphone className="w-4 h-4 text-[#1F8A5B]" />
         <span className="hidden sm:inline">{isIOS ? 'Install on iOS' : 'Play Offline'}</span>
       </button>
 
       {showGuide && (
-        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/60 backdrop-blur-xs p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[#FFFBF5] border border-[#DFCBB0] p-6 shadow-2xl">
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/60 backdrop-blur-xs safe-area-pad">
+          <div className="modal-enter w-full max-w-sm rounded-2xl bg-[#FFFBF5] border border-[#DFCBB0] p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-[#EBDCC8]">
               <h3 className="font-display text-lg font-bold text-[#2B1D16]">
                 {isIOS ? 'Install on iPhone / iPad' : 'Play Offline Anytime'}
@@ -47,7 +47,7 @@ export function PWAInstallButton() {
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label="Close offline guide"
-                className="p-1.5 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] cursor-pointer"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -72,7 +72,7 @@ export function PWAInstallButton() {
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="mt-5 w-full rounded-xl bg-[#D94668] hover:bg-[#C23658] py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+              className="mt-5 w-full min-h-[46px] rounded-xl bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] py-2.5 text-sm font-semibold text-white transition-all cursor-pointer"
             >
               Got It
             </button>
@@ -89,7 +89,7 @@ export function OfflineIndicator() {
   if (isOnline) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-xl bg-[#2B1D16]/92 border border-[#DFCBB0]/40 px-3 py-1.5 text-xs font-medium text-[#FFFBF5] shadow-lg">
+    <div className="pointer-events-none fixed bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] z-50 flex items-center gap-2 rounded-xl bg-[#2B1D16]/92 border border-[#DFCBB0]/40 px-3 py-1.5 text-xs font-medium text-[#FFFBF5] shadow-lg">
       <WifiOff className="w-3.5 h-3.5 text-[#FCE38A]" />
       <span>Offline Mode · Saved Locally</span>
     </div>

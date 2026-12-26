@@ -19,6 +19,7 @@ import {
   getToppingTrayPos,
   renderGame,
 } from './renderer';
+import { applyOrderToDailyProgress } from './challenges';
 import { xpForNextLevel } from './storage';
 import { BAKERY_THEMES, THEME_ORDER } from './themes';
 import {
@@ -93,6 +94,7 @@ export class BakingGameEngine {
   private forceEmit = true;
 
   private phase: GamePhase = 'HUB';
+  private isPaused = false;
   private time = 0;
   private selectedRecipeId: RecipeId = 'vanilla_cupcake';
   private selectedStageLevel = 1;
@@ -274,13 +276,15 @@ export class BakingGameEngine {
     // First seated waiting customer steps up to the counter; everyone shifts & a new guest takes a seat!
     const nextUp = this.popNextWaitingCustomer();
 
+    this.isPaused = false;
     const preferred = useSelectedRecipe ? this.selectedRecipeId : null;
     this.order = generateCustomerOrder(
       this.save.unlockedRecipes,
       preferred,
       this.save.upgrades.ovenLevel,
       targetStage,
-      nextUp?.customer
+      nextUp?.customer,
+      this.save.upgrades.patienceLevel ?? 1
     );
     this.selectedRecipeId = this.order.recipeId;
     this.rushTimeLeftSec = this.order.rushTimerSec;
@@ -291,9 +295,42 @@ export class BakingGameEngine {
     this.emitSnapshot(true);
   }
 
+  public setPaused(paused: boolean): void {
+    const canPause =
+      this.phase === 'PREP_MIX' ||
+      this.phase === 'POUR' ||
+      this.phase === 'BAKE' ||
+      this.phase === 'DECORATE';
+    if (!canPause && paused) return;
+    this.isPaused = paused;
+    this.pointerDown = false;
+    this.activeDrag = null;
+    this.draggingTopping = null;
+    if (paused) {
+      sound.setOvenHum(0, false);
+    } else if (
+      this.phase === 'BAKE' &&
+      this.panInOven &&
+      this.ovenDoorClosed &&
+      this.ovenTemp > 0 &&
+      !this.bakeFinished
+    ) {
+      sound.setOvenHum(this.ovenTemp, false);
+    }
+    this.emitSnapshot(true);
+  }
+
+  public restartCurrentOrder(): void {
+    const stage = this.order?.stageLevel ?? this.selectedStageLevel;
+    sound.setOvenHum(0, true);
+    this.isPaused = false;
+    this.startNewOrder(true, stage);
+  }
+
   public returnToHub(): void {
     sound.setOvenHum(0, true);
     sound.playClick();
+    this.isPaused = false;
     this.phase = 'HUB';
     this.activeDrag = null;
     this.draggingTopping = null;
@@ -589,6 +626,8 @@ export class BakingGameEngine {
     const nextStreak = score.stars >= 4 ? this.save.currentStreak + 1 : 0;
     const prevBestStars = this.save.recipeStars[this.order.recipeId] ?? 0;
     const prevStageStars = this.save.stageStars[this.order.stageLevel] ?? 0;
+    const prevHighScore = this.save.highScores[this.order.stageLevel] ?? 0;
+    score.isNewHighScore = score.totalPct > prevHighScore;
 
     let nextHighestStage = this.save.highestStageUnlocked;
     let unlockedNextStage: number | null = null;
@@ -599,8 +638,16 @@ export class BakingGameEngine {
     }
     score.unlockedNextStage = unlockedNextStage;
 
+    const dailyProgress = applyOrderToDailyProgress(
+      this.save,
+      this.order,
+      score,
+      this.placedToppings.length
+    );
+
     const updatedSave: SaveData = {
       ...this.save,
+      ...dailyProgress,
       coins: this.save.coins + score.coinsEarned,
       xp: nextXp,
       level: nextLevel,
@@ -609,6 +656,10 @@ export class BakingGameEngine {
         ...this.save.stageStars,
         [this.order.stageLevel]: Math.max(prevStageStars, score.stars),
       },
+      highScores: {
+        ...this.save.highScores,
+        [this.order.stageLevel]: Math.max(prevHighScore, score.totalPct),
+      },
       ordersServed: this.save.ordersServed + 1,
       currentStreak: nextStreak,
       bestStreak: Math.max(this.save.bestStreak, nextStreak),
@@ -616,7 +667,9 @@ export class BakingGameEngine {
         ...this.save.recipeStars,
         [this.order.recipeId]: Math.max(prevBestStars, score.stars),
       },
+      tutorialCompleted: this.save.tutorialCompleted || this.order.stageLevel === 1,
     };
+    this.isPaused = false;
     this.save = updatedSave;
     this.onSaveChange(updatedSave);
 
@@ -1372,6 +1425,12 @@ export class BakingGameEngine {
   }
 
   private update(dt: number): void {
+    if (this.isPaused) {
+      if (this.forceEmit) {
+        this.emitSnapshot(false);
+      }
+      return;
+    }
     this.time += dt;
 
     if (this.customHintTimer > 0) {
@@ -1991,6 +2050,8 @@ export class BakingGameEngine {
       wrongToppingsPenalty,
       totalPct,
       stars,
+      passedLevel: stars >= 3,
+      isNewHighScore: false,
       coinsEarned,
       speedBonusCoins,
       beatRushTimer,
@@ -2055,10 +2116,12 @@ export class BakingGameEngine {
 
     this.onSnapshot({
       phase: this.phase,
+      isPaused: this.isPaused,
       order: this.order,
       selectedRecipeId: this.selectedRecipeId,
       selectedStageLevel: this.selectedStageLevel,
       rushTimeLeftSec: this.rushTimeLeftSec !== null ? Math.ceil(this.rushTimeLeftSec) : null,
+      rushTimerTotalSec: this.order?.rushTimerSec ?? null,
       themeId: this.save.themeId,
       waitingCustomersCount: this.waitingCustomers.length,
       ingredientsAdded: [...this.ingredientsAdded],

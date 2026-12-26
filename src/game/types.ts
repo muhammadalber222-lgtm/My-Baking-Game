@@ -239,6 +239,17 @@ export interface Particle {
   vrot: number;
 }
 
+export interface DailyChallengeState {
+  dateKey: string;
+  challengeId: string;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  rewardCoins: number;
+  claimed: boolean;
+}
+
 export interface ScoreBreakdown {
   mixingPct: number;
   bakingPct: number;
@@ -249,6 +260,8 @@ export interface ScoreBreakdown {
   wrongToppingsPenalty: number;
   totalPct: number;
   stars: number; // 1..5
+  passedLevel: boolean;
+  isNewHighScore: boolean;
   coinsEarned: number;
   speedBonusCoins: number;
   beatRushTimer: boolean;
@@ -267,6 +280,7 @@ export interface SaveData {
   level: number;
   highestStageUnlocked: number;
   stageStars: Record<number, number>;
+  highScores: Record<number, number>;
   ordersServed: number;
   currentStreak: number;
   bestStreak: number;
@@ -275,6 +289,7 @@ export interface SaveData {
     mixerLevel: number; // 1..3
     ovenLevel: number; // 1..3
     turntableLevel: number; // 1..2
+    patienceLevel: number; // 1..3
   };
   muted: boolean;
   musicMuted: boolean;
@@ -283,6 +298,11 @@ export interface SaveData {
   musicTrackId: MusicTrackId;
   musicAutoCycle: boolean;
   recipeStars: Partial<Record<RecipeId, number>>;
+  tutorialCompleted: boolean;
+  dailyChallenge: DailyChallengeState;
+  dailyStreakDays: number;
+  lastPlayDate: string | null;
+  dailyBonusClaimedDate: string | null;
 }
 
 export interface DragItem {
@@ -302,10 +322,12 @@ export interface DragItem {
 
 export interface UISnapshot {
   phase: GamePhase;
+  isPaused: boolean;
   order: CustomerOrder | null;
   selectedRecipeId: RecipeId;
   selectedStageLevel: number;
   rushTimeLeftSec: number | null;
+  rushTimerTotalSec: number | null;
   themeId: BakeryThemeId;
   waitingCustomersCount: number;
   // Prep & Mix

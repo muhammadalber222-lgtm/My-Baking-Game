@@ -5,9 +5,9 @@ import {
   ChevronUp,
   Clock,
   Coins,
-  Home,
   Music,
   Palette,
+  Pause,
   RotateCcw,
   RotateCw,
   Sparkles,
@@ -28,7 +28,7 @@ import { FrostingId, SaveData, ToppingId, UISnapshot } from '../game/types';
 interface GameHUDProps {
   snapshot: UISnapshot;
   save: SaveData;
-  onReturnToHub: () => void;
+  onOpenPause: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onOpenJukebox: (tab: 'songs' | 'themes') => void;
@@ -63,7 +63,7 @@ const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }>
 export function GameHUD({
   snapshot,
   save,
-  onReturnToHub,
+  onOpenPause,
   onToggleMute,
   onOpenJukebox,
   onAdvanceToPour,
@@ -94,46 +94,69 @@ export function GameHUD({
   const recipe = RECIPES[order?.recipeId ?? snapshot.selectedRecipeId];
   const activeMobileDecorTab =
     snapshot.activeTool === 'topping' ? 'toppings' : mobileDecorTab;
+  const patiencePct =
+    snapshot.rushTimeLeftSec !== null && snapshot.rushTimerTotalSec
+      ? Math.max(0, Math.min(100, Math.round((snapshot.rushTimeLeftSec / snapshot.rushTimerTotalSec) * 100)))
+      : null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-4">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-4">
       {/* SLIM UNCROWDED TOP BAR */}
       <div className="pointer-events-auto flex items-center justify-between gap-1.5 sm:gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-2 sm:px-3 py-1.5 sm:py-2 shadow-sm min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0">
           <button
             type="button"
-            onClick={onReturnToHub}
-            aria-label="Return to Kitchen Hub"
-            className="flex items-center gap-1.5 p-1 sm:px-2 sm:py-1 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={onOpenPause}
+            aria-label="Pause Game"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] active:scale-[0.96] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Home className="w-4 h-4 text-[#9A5A3A]" />
-            <span className="hidden sm:inline">Hub</span>
+            <Pause className="w-4 h-4 text-[#9A5A3A]" />
+            <span className="hidden sm:inline">Pause</span>
           </button>
           <span className="text-[#D4BEA2]" aria-hidden="true">|</span>
-          <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap truncate">
+          <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap truncate pr-1">
             <span className="sm:hidden">{PHASE_LABELS[snapshot.phase].short}</span>
             <span className="hidden sm:inline">{PHASE_LABELS[snapshot.phase].full}</span>
           </span>
         </div>
 
-        {/* Right Rush Timer, Coins, Music/Themes & SFX */}
-        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-2 sm:px-3.5 py-1.5 sm:py-2 shadow-sm shrink-0">
+        {/* Right Customer Patience / Rush Timer, Coins, Music/Themes & SFX */}
+        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-2 sm:px-3.5 py-1 sm:py-1.5 shadow-sm shrink-0">
           {snapshot.rushTimeLeftSec !== null && (
             <>
-              <div
-                className={`flex items-center gap-1 text-xs sm:text-sm font-semibold font-mono-num whitespace-nowrap ${
-                  snapshot.rushTimeLeftSec === 0
-                    ? 'text-[#8C6D58]'
-                    : snapshot.rushTimeLeftSec <= 15
-                    ? 'text-[#DC2626]'
-                    : 'text-[#1F8A5B]'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span>
-                  {Math.floor(snapshot.rushTimeLeftSec / 60)}:
-                  {String(snapshot.rushTimeLeftSec % 60).padStart(2, '0')}
-                </span>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className={`flex items-center gap-1 text-xs sm:text-sm font-semibold font-mono-num whitespace-nowrap ${
+                    snapshot.rushTimeLeftSec === 0
+                      ? 'text-[#8C6D58]'
+                      : snapshot.rushTimeLeftSec <= 15
+                      ? 'text-[#DC2626]'
+                      : 'text-[#1F8A5B]'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>
+                    {Math.floor(snapshot.rushTimeLeftSec / 60)}:
+                    {String(snapshot.rushTimeLeftSec % 60).padStart(2, '0')}
+                  </span>
+                </div>
+                {patiencePct !== null && (
+                  <div
+                    className="hidden md:block w-14 h-2 bg-[#EBDCC8] rounded-full overflow-hidden"
+                    title="Customer Patience"
+                  >
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        patiencePct <= 22
+                          ? 'bg-[#DC2626]'
+                          : patiencePct <= 50
+                          ? 'bg-[#D99B26]'
+                          : 'bg-[#1F8A5B]'
+                      }`}
+                      style={{ width: `${patiencePct}%` }}
+                    />
+                  </div>
+                )}
               </div>
               <span className="text-[#D4BEA2]" aria-hidden="true">·</span>
             </>
@@ -154,7 +177,7 @@ export function GameHUD({
             type="button"
             onClick={() => onOpenJukebox('songs')}
             aria-label="Open Song List and Themes"
-            className="p-1.5 rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             <Music className={`w-4 h-4 ${save.musicMuted ? 'opacity-45' : 'text-[#D94668]'}`} />
           </button>
@@ -162,7 +185,7 @@ export function GameHUD({
             type="button"
             onClick={() => onOpenJukebox('themes')}
             aria-label="Change Café Theme"
-            className="hidden sm:inline-flex p-1.5 rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="hidden sm:inline-flex min-w-[38px] min-h-[38px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             <Palette className="w-4 h-4 text-[#C97B4B]" />
           </button>
@@ -170,7 +193,7 @@ export function GameHUD({
             type="button"
             onClick={onToggleMute}
             aria-label={save.muted ? 'Unmute sound effects' : 'Mute sound effects'}
-            className="p-1.5 rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             {save.muted ? (
               <VolumeX className="w-4 h-4 opacity-55" />
@@ -311,7 +334,7 @@ export function GameHUD({
               type="button"
               disabled={!snapshot.allIngredientsAdded || snapshot.smoothness < 60}
               onClick={onAdvanceToPour}
-              className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
+              className={`min-h-[44px] flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
                 snapshot.allIngredientsAdded && snapshot.smoothness >= 60
                   ? 'bg-[#D94668] text-white hover:bg-[#C23658] active:scale-[0.98] shadow-sm cursor-pointer'
                   : 'bg-[#EBDCC8] text-[#9A8170] cursor-not-allowed'
@@ -346,7 +369,7 @@ export function GameHUD({
               type="button"
               disabled={snapshot.pourProgress < 80}
               onClick={onAdvanceToBake}
-              className={`flex items-center gap-1.5 px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
+              className={`min-h-[44px] flex items-center gap-1.5 px-4 sm:px-5 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
                 snapshot.pourProgress >= 80
                   ? 'bg-[#D94668] text-white hover:bg-[#C23658] active:scale-[0.98] shadow-sm cursor-pointer'
                   : 'bg-[#EBDCC8] text-[#9A8170] cursor-not-allowed'
@@ -360,7 +383,7 @@ export function GameHUD({
 
         {/* STEP 4: INTERACTIVE OVEN CONTROLS */}
         {snapshot.phase === 'BAKE' && (
-          <div className="w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2 sm:py-3 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+          <div className="w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             {/* Row 1 on phone: 4 crisp temp buttons */}
             <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
               {([0, 160, 180, 200] as const).map((t) => {
@@ -371,7 +394,7 @@ export function GameHUD({
                     key={t}
                     type="button"
                     onClick={() => onSetOvenTemp(t)}
-                    className={`px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs font-mono-num font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[44px] px-2 sm:px-3 py-2 text-xs font-mono-num font-semibold rounded-lg active:scale-[0.96] transition-all whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-[#2B1D16] text-[#FCE38A]'
                         : isTarget
@@ -411,7 +434,7 @@ export function GameHUD({
                     <button
                       type="button"
                       onClick={onPullCakeOut}
-                      className={`px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-white rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[44px] px-4 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
                         snapshot.bakeStatus === 'Perfect'
                           ? 'bg-[#1F8A5B] hover:bg-[#176E48] shadow-md'
                           : 'bg-[#D94668] hover:bg-[#C23658]'
@@ -424,7 +447,7 @@ export function GameHUD({
                       type="button"
                       disabled={!snapshot.panInOven}
                       onClick={onToggleOvenDoor}
-                      className={`px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap ${
+                      className={`min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap ${
                         snapshot.panInOven
                           ? 'bg-[#2B1D16] text-white hover:bg-[#3F2B21] cursor-pointer'
                           : 'bg-[#EBDCC8] text-[#9A8170] cursor-not-allowed'
@@ -438,7 +461,7 @@ export function GameHUD({
                     <button
                       type="button"
                       onClick={onPutCakeBack}
-                      className="flex items-center gap-1 px-3 sm:px-3.5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E7D3BA] border border-[#D8C1A5] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] flex items-center gap-1 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E7D3BA] border border-[#D8C1A5] rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-[#9A5A3A]" />
                       <span>Bake More</span>
@@ -446,7 +469,7 @@ export function GameHUD({
                     <button
                       type="button"
                       onClick={onAdvanceToDecorate}
-                      className="flex items-center gap-1.5 px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] flex items-center gap-1.5 px-4 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
                     >
                       <span>Decorate</span>
                       <ArrowRight className="w-4 h-4" />
@@ -470,7 +493,7 @@ export function GameHUD({
                     setMobileDecorTab('frosting');
                     onSelectFrosting(snapshot.selectedFrosting);
                   }}
-                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     activeMobileDecorTab === 'frosting'
                       ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                       : 'text-[#6E5646]'
@@ -486,7 +509,7 @@ export function GameHUD({
                       order?.toppings[0]?.id ?? snapshot.selectedTopping ?? TOPPING_ORDER[0];
                     onSelectTopping(nextTop);
                   }}
-                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     activeMobileDecorTab === 'toppings'
                       ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                       : 'text-[#6E5646]'
@@ -502,7 +525,7 @@ export function GameHUD({
                     type="button"
                     onClick={onApplyBaseFrosting}
                     title="Auto Base Coat"
-                    className="flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] rounded-lg whitespace-nowrap cursor-pointer"
+                    className="min-h-[40px] flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-[#D94668]" />
                     <span>Coat</span>
@@ -512,27 +535,27 @@ export function GameHUD({
                   type="button"
                   onClick={onToggleTurntable}
                   aria-label="Toggle turntable spin"
-                  className={`p-1.5 rounded-lg border cursor-pointer ${
+                  className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border cursor-pointer ${
                     snapshot.turntableSpinning
                       ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
                       : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
                   }`}
                 >
-                  <RotateCw className="w-3.5 h-3.5" />
+                  <RotateCw className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   disabled={!snapshot.canUndoDecor}
                   onClick={onUndoDecor}
                   aria-label="Undo"
-                  className="p-1.5 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={onServeCake}
-                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#D94668] hover:bg-[#C23658] rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
+                  className="min-h-[40px] flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
                 >
                   <span>Serve</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -552,7 +575,7 @@ export function GameHUD({
                         key={fid}
                         type="button"
                         onClick={() => onSelectFrosting(fid)}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
                             : 'bg-[#FAF3E8] text-[#2B1D16] border-[#DFCBB0]'
@@ -581,7 +604,7 @@ export function GameHUD({
                         key={tid}
                         type="button"
                         onClick={() => onSelectTopping(tid)}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#D94668] text-white border-[#D94668]'
                             : over

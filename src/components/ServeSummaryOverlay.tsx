@@ -1,4 +1,4 @@
-import { ArrowRight, Award, ChefHat, Coins, Home, MessageCircle, RefreshCw, Sparkles, Star, Zap } from 'lucide-react';
+import { ArrowRight, Award, ChefHat, Coins, Home, MessageCircle, RefreshCw, RotateCcw, Sparkles, Star, Zap } from 'lucide-react';
 import { RECIPES } from '../game/recipes';
 import { CustomerOrder, ScoreBreakdown } from '../game/types';
 
@@ -7,6 +7,7 @@ interface ServeSummaryOverlayProps {
   score: ScoreBreakdown;
   bakerLevel: number;
   onNextCustomer: (overrideStageLevel?: number) => void;
+  onRetryLevel: () => void;
   onReturnToHub: () => void;
 }
 
@@ -15,6 +16,7 @@ export function ServeSummaryOverlay({
   score,
   bakerLevel,
   onNextCustomer,
+  onRetryLevel,
   onReturnToHub,
 }: ServeSummaryOverlayProps) {
   const recipe = RECIPES[order.recipeId];
@@ -42,46 +44,52 @@ export function ServeSummaryOverlay({
   const tierStyle =
     score.qualityTier === 'great'
       ? {
-          badge: score.stars === 5 ? 'Masterpiece' : 'Great Bake',
-          badgeClass: 'bg-[#ECFDF5] text-[#1F8A5B] border-[#9AD5B5]',
+          verdict: score.stars === 5 ? 'Level Passed · Masterpiece' : 'Level Passed · Great Bake',
+          verdictColor: 'text-[#1F8A5B]',
           quoteClass: 'bg-[#F1FAF5] border-[#B6E2CA] text-[#234736]',
         }
       : score.qualityTier === 'mid'
       ? {
-          badge: 'Mid · Decent',
-          badgeClass: 'bg-[#FFFBEB] text-[#B45309] border-[#F3D18E]',
+          verdict: 'Level Passed · Solid Bake',
+          verdictColor: 'text-[#B45309]',
           quoteClass: 'bg-[#FFF9EB] border-[#EED39C] text-[#5C4426]',
         }
       : {
-          badge: 'Rough Bake',
-          badgeClass: 'bg-[#FEF2F2] text-[#DC2626] border-[#FCA5A5]',
+          verdict: 'Order Failed · Score 3+ Stars to Pass',
+          verdictColor: 'text-[#DC2626]',
           quoteClass: 'bg-[#FEF4F4] border-[#F6B8B8] text-[#6B2626]',
         };
 
   const nextLevelLabel = score.unlockedNextStage
-    ? `Play Level ${score.unlockedNextStage}`
-    : score.stars < 3
-    ? `Retry Level ${order.stageLevel}`
-    : `Next Level ${order.stageLevel} Order`;
+    ? `Next · Level ${score.unlockedNextStage}`
+    : score.passedLevel
+    ? `Next Order`
+    : `Retry Level ${order.stageLevel}`;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end p-3 sm:p-8">
-      <div className="pointer-events-auto w-full max-w-md max-h-[58vh] sm:max-h-[90vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
-        <div className="flex items-center justify-between gap-2">
+    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-8 modal-enter">
+      <div className="pointer-events-auto w-full max-w-md max-h-[60vh] sm:max-h-[90vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[#9A5A3A]">
-              Level {order.stageLevel} · {order.difficulty}
+            <p className={`text-xs font-bold ${tierStyle.verdictColor}`}>
+              {tierStyle.verdict}
             </p>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] mt-0.5 truncate">
               {recipe.name}
             </h2>
+            <p className="text-xs text-[#7D6352]">
+              Level {order.stageLevel} · {order.difficulty}
+              {score.isNewHighScore && (
+                <span className="font-semibold text-[#1F8A5B]"> · New Best Score!</span>
+              )}
+            </p>
           </div>
           <span className="font-mono-num text-2xl font-bold text-[#2B1D16] shrink-0">
             {score.totalPct}%
           </span>
         </div>
 
-        {/* 1-5 Star Rating Row + Quality Verdict */}
+        {/* 1-5 Star Rating Row */}
         <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1">
             {[1, 2, 3, 4, 5].map((n) => (
@@ -95,18 +103,16 @@ export function ServeSummaryOverlay({
               />
             ))}
           </div>
-          <span
-            className={`px-2.5 py-0.5 text-xs font-bold border rounded-full ${tierStyle.badgeClass}`}
-          >
-            {tierStyle.badge} · {score.stars}/5
+          <span className="font-mono-num text-xs font-bold text-[#6E5646]">
+            {score.stars} / 5 Stars
           </span>
         </div>
 
         {/* Customer Comment Box */}
         <div className={`mt-3 rounded-xl border p-3 ${tierStyle.quoteClass}`}>
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide opacity-80">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold opacity-85">
             <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>{order.customer.name} ({order.customer.title})</span>
+            <span>{order.customer.name} · {order.customer.title}</span>
           </div>
           <p className="mt-1 text-xs sm:text-sm italic leading-relaxed">
             “{score.customerReaction}”
@@ -123,7 +129,7 @@ export function ServeSummaryOverlay({
 
         {/* Head Chef's Comment Box */}
         <div className="mt-2.5 rounded-xl bg-[#F6EFE6] border border-[#DECBB3] p-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#7A4B2E]">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#7A4B2E]">
             <ChefHat className="w-3.5 h-3.5 text-[#C97B4B] shrink-0" />
             <span>Head Chef’s Comment</span>
           </div>
@@ -165,7 +171,7 @@ export function ServeSummaryOverlay({
           {score.beatRushTimer && score.speedBonusCoins > 0 && (
             <div className="flex items-center gap-1 text-xs font-semibold text-[#1F8A5B] font-mono-num">
               <Zap className="w-3.5 h-3.5" />
-              <span>+{score.speedBonusCoins} Rush</span>
+              <span>+{score.speedBonusCoins} Patience</span>
             </div>
           )}
           <div className="flex items-center gap-1.5 font-semibold text-[#9A5A3A] font-mono-num">
@@ -187,20 +193,37 @@ export function ServeSummaryOverlay({
           </div>
         )}
 
-        {/* Next Loop Actions */}
-        <div className="mt-5 flex items-center gap-3">
+        {/* Next Loop Actions — Home, Retry, and Next Level */}
+        <div className="mt-4 flex items-center gap-2">
           <button
             type="button"
             onClick={onReturnToHub}
-            className="flex items-center gap-1.5 px-4 py-3 text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E8D5BC] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Home / Level Select"
+            className="min-w-[46px] min-h-[46px] flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E8D5BC] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Home className="w-4 h-4 text-[#9A5A3A]" />
-            <span>Hub</span>
+            <span className="hidden sm:inline">Home</span>
           </button>
+
+          {score.passedLevel && (
+            <button
+              type="button"
+              onClick={onRetryLevel}
+              className="min-h-[46px] flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#FAF2E6] hover:bg-[#EFE1CE] border border-[#DFCBB0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4 text-[#9A5A3A]" />
+              <span>Retry</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => onNextCustomer(score.unlockedNextStage ?? order.stageLevel)}
-            className="flex-1 flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
+            onClick={() =>
+              score.passedLevel
+                ? onNextCustomer(score.unlockedNextStage ?? order.stageLevel)
+                : onRetryLevel()
+            }
+            className="flex-1 min-h-[46px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
           >
             <span>{nextLevelLabel}</span>
             <ArrowRight className="w-4 h-4" />
