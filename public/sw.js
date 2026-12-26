@@ -1,4 +1,4 @@
-const CACHE_NAME = 'crumb-whisk-bakery-v2';
+const CACHE_NAME = 'fafa-bakery-v3';
 
 const CORE_ASSETS = [
   '/',

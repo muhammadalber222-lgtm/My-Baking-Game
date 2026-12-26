@@ -19,7 +19,7 @@ import {
   WaitingCustomer,
   WallpaperId,
 } from './types';
-import { FESTIVALS, VENUES, WALLPAPERS } from './worlds';
+import { VENUES, WALLPAPERS } from './worlds';
 
 export const VIRTUAL_W = 1280;
 export const VIRTUAL_H = 720;
@@ -330,7 +330,6 @@ function drawFestivalDecorations(
   festivalId: FestivalId
 ): void {
   if (festivalId === 'everyday') return;
-  const fest = FESTIVALS[festivalId];
   ctx.save();
 
   if (festivalId === 'christmas') {
@@ -359,15 +358,15 @@ function drawFestivalDecorations(
       ctx.globalAlpha = 1;
     }
 
-    // Decorated Christmas Tree perched on the far left lounge corner!
-    const tx = 64;
-    const ty = 328;
+    // Decorated Christmas Tree resting neatly on the far-left floor corner (clear of window at x=120!)
+    const tx = 54;
+    const ty = 432;
     ctx.fillStyle = '#5A3622';
-    ctx.fillRect(tx - 10, ty - 22, 20, 26);
+    ctx.fillRect(tx - 8, ty - 20, 16, 22);
     const tiers = [
-      { y: ty - 22, w: 60, h: 52 },
-      { y: ty - 60, w: 48, h: 46 },
-      { y: ty - 94, w: 36, h: 42 },
+      { y: ty - 18, w: 44, h: 46 },
+      { y: ty - 50, w: 36, h: 42 },
+      { y: ty - 80, w: 28, h: 38 },
     ];
     tiers.forEach((t) => {
       ctx.fillStyle = '#186A3B';
@@ -380,19 +379,19 @@ function drawFestivalDecorations(
     });
     // Tree ornaments & golden topper star
     const orns = [
-      [-18, -36, '#E11D48'], [18, -40, '#F59E0B'], [0, -56, '#38BDF8'],
-      [-14, -76, '#FCD34D'], [14, -80, '#E11D48'], [0, -102, '#FFFFFF'],
+      [-14, -30, '#E11D48'], [14, -34, '#F59E0B'], [0, -48, '#38BDF8'],
+      [-11, -64, '#FCD34D'], [11, -68, '#E11D48'], [0, -88, '#FFFFFF'],
     ] as const;
     orns.forEach(([ox, oy, col]) => {
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(tx + ox, ty + oy, 5, 0, Math.PI * 2);
+      ctx.arc(tx + ox, ty + oy, 4, 0, Math.PI * 2);
       ctx.fill();
     });
     // Shining Star on top
     ctx.fillStyle = '#FCD34D';
     ctx.beginPath();
-    ctx.arc(tx, ty - 138, 10, 0, Math.PI * 2);
+    ctx.arc(tx, ty - 122, 8.5, 0, Math.PI * 2);
     ctx.fill();
 
     // Gentle Christmas snow motes
@@ -468,8 +467,8 @@ function drawFestivalDecorations(
       ctx.ellipse(x, 58 + droop, 4, 8, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Glowing clay diyas perched along the back shelf & ledge
-    const diyaPts = [140, 220, 300, 910, 990, 1070, 1150];
+    // Glowing clay diyas perched neatly along the window sill & right shelf
+    const diyaPts = [155, 240, 325, 910, 990, 1070, 1150];
     diyaPts.forEach((dx, idx) => {
       const dy = idx < 3 ? 298 : 176;
       const flicker = Math.sin(time * 8 + idx * 1.7) * 1.6;
@@ -549,7 +548,7 @@ function drawFestivalDecorations(
       ctx.fill();
     }
     const pumpkins = [
-      { x: 64, y: 318 },
+      { x: 56, y: 418 },
       { x: 1185, y: 158 },
     ];
     pumpkins.forEach((p) => {
@@ -577,20 +576,6 @@ function drawFestivalDecorations(
       ctx.ellipse(x, 48 + droop, 10, 6, 0.35, 0, Math.PI * 2);
       ctx.fill();
     }
-  }
-
-  // Subtle decorative Festival Greeting Pennant at top-right if space allows
-  if (fest.greetingTag) {
-    ctx.fillStyle = fest.accentColor;
-    roundRectPath(ctx, 540, 42, 200, 26, 13);
-    ctx.fill();
-    ctx.strokeStyle = '#FEF3C7';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 12px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`★ ${fest.greetingTag.toUpperCase()} ★`, 640, 59);
   }
   ctx.restore();
 }
@@ -654,7 +639,7 @@ function drawBakeryBackdrop(
     ctx.fillStyle = '#FEF3C7';
     ctx.font = '800 17px "Fraunces", serif';
     ctx.textAlign = 'center';
-    ctx.fillText('CRUMB & WHISK · LUXURY MALL FLAGSHIP', 640, 110);
+    ctx.fillText('FAFA BAKERY · LUXURY MALL FLAGSHIP', 640, 110);
   } else if (venueId === 'grand_restaurant') {
     // Fine-Dining Grand Restaurant: Mahogany Wall Molding + Golden Crystal Chandelier!
     ctx.fillStyle = '#4A2B1D';
@@ -1380,192 +1365,275 @@ function drawCustomerWaitingLounge(
   venueId: VenueId,
   waitingCustomers: WaitingCustomer[]
 ): void {
-  // Spacious Front-of-House 6-Seat Waiting Lounge!
-  // Back Row (#4, #5, #6) + Front Big Plush Row (#1 Next, #2, #3) strictly ordered line-wise!
-  const seats =
-    phase === 'ORDER' || phase === 'SERVE'
-      ? [
-          // Back row first (painted behind front row for clean depth)
-          { idx: 3, x: 645, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
-          { idx: 4, x: 845, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
-          { idx: 5, x: 1055, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
-          // Front row: big plush lounge seats!
-          { idx: 0, x: 560, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
-          { idx: 1, x: 780, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
-          { idx: 2, x: 1120, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
-        ]
-      : [
-          // HUB wide spacious 6-seat grand lounge
-          { idx: 3, x: 590, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
-          { idx: 4, x: 815, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
-          { idx: 5, x: 1045, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
-          { idx: 0, x: 520, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
-          { idx: 1, x: 755, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
-          { idx: 2, x: 1130, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
-        ];
+  // Single clean, architectural 6-Seat Banquette Waiting Lounge!
+  // Starts at x=466 so HubOverlay (ends ~446) AND Order/Serve counter guest (ends ~450) NEVER collide with Seat #1.
+  const startX = 532;
+  const stepX = 132;
+  const seatCount = 6;
+  const banquetteLeft = startX - stepX / 2; // 466
+  const banquetteW = stepX * seatCount; // 792 -> ends at 1258
+  const backTopY = 310;
+  const seatY = 376;
+  const tableY = 400;
 
-  // Spacious lounge ambient floor band & decorative wainscoting rail
   ctx.save();
+
+  // 1. Subtle Lounge Floor Depth & Crisp Horizontal Chair-Rail Molding
   ctx.fillStyle =
     venueId === 'luxury_mall'
-      ? 'rgba(196, 162, 92, 0.12)'
+      ? 'rgba(196, 162, 92, 0.11)'
       : venueId === 'grand_restaurant'
-      ? 'rgba(74, 43, 29, 0.16)'
+      ? 'rgba(74, 43, 29, 0.15)'
       : theme.isNight
       ? 'rgba(18, 20, 34, 0.28)'
-      : 'rgba(92, 58, 36, 0.08)';
-  ctx.fillRect(0, 294, VIRTUAL_W, 142);
+      : 'rgba(92, 58, 36, 0.07)';
+  ctx.fillRect(0, 294, VIRTUAL_W, 141);
 
-  // Velvet brass queue stanchion rope guiding Seat #1 toward the counter
-  ctx.strokeStyle = '#C81E3A';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(458, 400);
-  ctx.quadraticCurveTo(492, 422, 526, 400);
+  // Clean horizontal wainscoting chair-rail separating upper wall from seating lounge
+  ctx.fillStyle = venueId === 'luxury_mall' ? '#D4A14E' : theme.seatWood;
+  ctx.fillRect(0, 291, VIRTUAL_W, 6);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.fillRect(0, 291, VIRTUAL_W, 2);
+
+  // Small classy brass "WAITING LOUNGE" plaque neatly centered on the rail (zero overlap!)
+  ctx.fillStyle = venueId === 'luxury_mall' ? '#1E1B2E' : '#3E2723';
+  roundRectPath(ctx, banquetteLeft + banquetteW / 2 - 86, 276, 172, 20, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#D4A14E';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
-  [458, 526].forEach((px) => {
-    ctx.fillStyle = '#D4A14E';
-    ctx.fillRect(px - 3, 392, 6, 42);
+  ctx.fillStyle = '#FEF3C7';
+  ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('WAITING LOUNGE · LINE #1–#6', banquetteLeft + banquetteW / 2, 289.5);
+
+  // 2. Continuous Tailored Upholstered Banquette Backrest Frame (neat, cohesive café sofa!)
+  const woodColor = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
+  const cushionColor =
+    venueId === 'luxury_mall'
+      ? '#6D4C9E'
+      : venueId === 'grand_restaurant'
+      ? '#8B2635'
+      : theme.seatCushion;
+  const cushionHighlight = lerpColor(cushionColor, '#FFFFFF', 0.16);
+  const cushionShadow = lerpColor(cushionColor, '#1A0D0A', 0.24);
+
+  // Soft floor drop shadow under banquette
+  ctx.fillStyle = 'rgba(32, 18, 12, 0.14)';
+  roundRectPath(ctx, banquetteLeft - 4, backTopY + 84, banquetteW + 8, 18, 8);
+  ctx.fill();
+
+  // Outer wooden/brass banquette frame
+  ctx.fillStyle = woodColor;
+  roundRectPath(ctx, banquetteLeft - 6, backTopY, banquetteW + 12, 88, 14);
+  ctx.fill();
+
+  // Inner plush continuous cushion gradient
+  const cushGrad = ctx.createLinearGradient(0, backTopY + 8, 0, backTopY + 82);
+  cushGrad.addColorStop(0, cushionHighlight);
+  cushGrad.addColorStop(0.28, cushionColor);
+  cushGrad.addColorStop(1, cushionShadow);
+  ctx.fillStyle = cushGrad;
+  roundRectPath(ctx, banquetteLeft + 2, backTopY + 8, banquetteW - 4, 74, 10);
+  ctx.fill();
+
+  // Subtle top highlight piping along banquette crest
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(banquetteLeft + 14, backTopY + 13);
+  ctx.lineTo(banquetteLeft + banquetteW - 14, backTopY + 13);
+  ctx.stroke();
+
+  // Clean wooden/brass booth bay dividers + subtle quilted tufting per bay
+  for (let i = 0; i < seatCount; i++) {
+    const sx = startX + i * stepX;
+
+    // Gentle warm highlight behind Seat #1 ("NEXT UP")
+    if (i === 0) {
+      ctx.fillStyle = 'rgba(252, 211, 77, 0.14)';
+      roundRectPath(ctx, sx - stepX / 2 + 4, backTopY + 10, stepX - 8, 70, 8);
+      ctx.fill();
+    }
+
+    // Subtle channel stitching inside each seat bay
+    ctx.strokeStyle = 'rgba(26, 13, 10, 0.16)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(px, 390, 6, 0, Math.PI * 2);
-    ctx.fill();
-  });
+    ctx.moveTo(sx - 23, backTopY + 16);
+    ctx.lineTo(sx - 23, backTopY + 72);
+    ctx.moveTo(sx + 23, backTopY + 16);
+    ctx.lineTo(sx + 23, backTopY + 72);
+    ctx.stroke();
+
+    // Brass / oak armrest divider between bays
+    if (i > 0) {
+      const divX = banquetteLeft + i * stepX;
+      ctx.fillStyle = woodColor;
+      roundRectPath(ctx, divX - 4, backTopY + 4, 8, 82, 4);
+      ctx.fill();
+      ctx.fillStyle = '#E6C27A';
+      ctx.beginPath();
+      ctx.arc(divX, backTopY + 8, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Neat single brass queue stanchion post cleanly to the LEFT of Seat #1 (zero overlap!)
+  const postX = banquetteLeft - 14;
+  ctx.fillStyle = '#D4A14E';
+  ctx.fillRect(postX - 2.5, 388, 5, 46);
+  ctx.beginPath();
+  ctx.arc(postX, 386, 5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 
-  seats.forEach((seat) => {
-    const occupant = waitingCustomers[seat.idx];
-    const sx = seat.x;
-    const sy = seat.y;
-    const hw = seat.seatW / 2;
-    const isNext = seat.idx === 0;
+  // 3. Seated Guests + Crisp Individual Bistro Tables (#1 NEXT -> #6)
+  for (let i = 0; i < seatCount; i++) {
+    const sx = startX + i * stepX;
+    const occupant = waitingCustomers[i];
+    const isNext = i === 0;
+    const isImpatient = Boolean(occupant && occupant.waitSec > 55);
     const queueLabel = occupant
       ? isNext
         ? `#${occupant.queueNumber} NEXT`
         : `#${occupant.queueNumber}`
-      : `#${seat.idx + 1}`;
-    const isImpatient = Boolean(occupant && occupant.waitSec > 55);
+      : `#${i + 1}`;
 
     ctx.save();
-    // 1. Bigger Plush Upholstered Booth / Lounge Chair Backrest
-    const cushionColor =
-      venueId === 'luxury_mall'
-        ? '#6D4C9E'
-        : venueId === 'grand_restaurant'
-        ? '#8B2635'
-        : theme.seatCushion;
-    ctx.fillStyle = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
-    roundRectPath(ctx, sx - hw, sy - 68 * (seat.scale / 0.52), seat.seatW, 74 * (seat.scale / 0.52), 16);
-    ctx.fill();
-    ctx.fillStyle = cushionColor;
-    roundRectPath(
-      ctx,
-      sx - hw + 7,
-      sy - 60 * (seat.scale / 0.52),
-      seat.seatW - 14,
-      60 * (seat.scale / 0.52),
-      12
-    );
-    ctx.fill();
-    // Tufted cushion highlight & buttons
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    roundRectPath(ctx, sx - hw + 11, sy - 56 * (seat.scale / 0.52), seat.seatW - 22, 16, 8);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(43, 24, 18, 0.24)';
-    ctx.beginPath();
-    ctx.arc(sx - hw * 0.38, sy - 34 * (seat.scale / 0.52), 2.6, 0, Math.PI * 2);
-    ctx.arc(sx + hw * 0.38, sy - 34 * (seat.scale / 0.52), 2.6, 0, Math.PI * 2);
-    ctx.fill();
 
-    // 2. Seated Waiting Customer (bobbing gently in their numbered seat)
+    // A. Seated Customer — strictly clipped at tabletop height so ZERO torso leaks below the table!
     if (occupant) {
       ctx.save();
-      ctx.translate(sx, sy + 2);
-      ctx.scale(seat.scale, seat.scale);
-      drawCustomer(
-        ctx,
-        occupant.customer,
-        0,
-        0,
-        time + occupant.seed * 6,
-        isImpatient ? 'mid' : 'neutral'
-      );
+      ctx.beginPath();
+      ctx.rect(sx - stepX / 2 + 4, 240, stepX - 8, tableY - 240 + 2);
+      ctx.clip();
+
+      if (occupant.customer.partner) {
+        // Cozy couple seated snugly side-by-side inside their single booth bay!
+        ctx.save();
+        ctx.translate(sx - 21, seatY + 4);
+        ctx.scale(0.3, 0.3);
+        drawSingleCustomer(
+          ctx,
+          occupant.customer,
+          0,
+          0,
+          time + occupant.seed * 6,
+          isImpatient ? 'mid' : 'neutral'
+        );
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(sx + 21, seatY + 6);
+        ctx.scale(0.29, 0.29);
+        drawSingleCustomer(
+          ctx,
+          occupant.customer.partner,
+          0,
+          0,
+          time + occupant.seed * 6 + 0.7,
+          isImpatient ? 'mid' : 'neutral'
+        );
+        ctx.restore();
+      } else {
+        // Solo guest seated comfortably centered behind their bistro table
+        ctx.save();
+        ctx.translate(sx, seatY);
+        ctx.scale(0.4, 0.4);
+        drawSingleCustomer(
+          ctx,
+          occupant.customer,
+          0,
+          0,
+          time + occupant.seed * 6,
+          isImpatient ? 'mid' : 'neutral'
+        );
+        ctx.restore();
+      }
       ctx.restore();
     }
 
-    // 3. Bigger Round Café / Restaurant Bistro Table
-    ctx.fillStyle = theme.seatWood;
-    ctx.fillRect(sx - 8, sy + 20, 16, 26);
+    // B. Crisp Round Bistro Table in front of each seat bay (44px clean aisle between tables!)
+    ctx.fillStyle = 'rgba(43, 24, 16, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(sx, tableY + 30, 22, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pedestal leg
+    ctx.fillStyle = woodColor;
+    ctx.fillRect(sx - 5, tableY + 6, 10, 24);
+
+    // Tabletop rim + surface
     ctx.fillStyle = venueId === 'luxury_mall' ? '#FFFFFF' : theme.tableTop;
     ctx.beginPath();
-    ctx.ellipse(sx, sy + 22, seat.tableR, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, tableY, 44, 11, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = venueId === 'luxury_mall' ? '#D4A14E' : theme.seatWood;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Teacup & saucer on table
+    // Tiny porcelain teacup neatly on left side of tabletop
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.ellipse(sx - seat.tableR * 0.36, sy + 19, 10, 3.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx - 21, tableY - 1, 8, 3, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = theme.awningA;
-    roundRectPath(ctx, sx - seat.tableR * 0.36 - 6, sy + 10, 12, 9, 4);
+    roundRectPath(ctx, sx - 26, tableY - 8, 10, 7, 3);
     ctx.fill();
 
-    // Clear Line-Order Queue Stand (#1 NEXT, #2..#6)
-    const badgeW = isNext ? 46 : 26;
+    // C. Crisp Line-Order Tabletop Number Stand (#1 NEXT, #2..#6)
+    const badgeW = isNext ? 48 : 26;
+    const badgeX = sx + 2;
+    const badgeY = tableY - 14;
+    if (isNext) {
+      // Gentle pulsing gold aura around #1 NEXT stand
+      const glowPulse = 0.22 + Math.sin(time * 3.2) * 0.12;
+      ctx.fillStyle = `rgba(252, 211, 77, ${glowPulse})`;
+      roundRectPath(ctx, badgeX - 3, badgeY - 3, badgeW + 6, 22, 6);
+      ctx.fill();
+    }
     ctx.fillStyle = isNext ? '#D94668' : '#FFF8EC';
     ctx.strokeStyle = isNext ? '#9F1239' : theme.seatWood;
-    ctx.lineWidth = 1.6;
-    roundRectPath(ctx, sx + 8, sy + 5, badgeW, 16, 4);
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, badgeX, badgeY, badgeW, 16, 4);
     ctx.fill();
     ctx.stroke();
+
     ctx.fillStyle = isNext ? '#FFFFFF' : '#5C3B28';
     ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(queueLabel, sx + 8 + badgeW / 2, sy + 16);
+    ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 11);
 
-    // 4. Thought Bubble above Front-Row Seated Customers
-    if (occupant && seat.idx <= 2) {
-      const bubbleY = sy - 94 + Math.sin(time * 2.1 + seat.idx * 1.4) * 3;
-      ctx.fillStyle = isImpatient ? '#FEF3C7' : 'rgba(255, 251, 245, 0.94)';
-      ctx.strokeStyle = isImpatient ? '#D97706' : theme.windowTrim;
+    // D. Minimal, Non-Cluttered Impatient Alert Pill ONLY if waiting too long (> 55s)
+    if (isImpatient) {
+      const bob = Math.sin(time * 4.2 + i) * 2.5;
+      const py = backTopY - 8 + bob;
+      ctx.fillStyle = '#FEF3C7';
+      ctx.strokeStyle = '#D97706';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(sx + 18, bubbleY + 24, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(sx + 24, bubbleY + 17, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      roundRectPath(ctx, sx + 10, bubbleY - 14, 48, 26, 12);
+      ctx.arc(sx + 24, py, 9.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-
-      if (isNext) {
-        // Mini cupcake icon signifying "My turn next in line!"
-        ctx.fillStyle = '#D98E54';
-        ctx.fillRect(sx + 27, bubbleY - 1, 14, 8);
-        ctx.fillStyle = '#F48FB1';
-        ctx.beginPath();
-        ctx.arc(sx + 34, bubbleY - 2, 8.5, Math.PI, 0);
-        ctx.fill();
-        ctx.fillStyle = '#D92748';
-        ctx.beginPath();
-        ctx.arc(sx + 34, bubbleY - 10, 2.6, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        for (let d = 0; d < 3; d++) {
-          const bounce = Math.sin(time * 4 - d * 0.7 + seat.idx) > 0.35 ? -2.2 : 0;
-          ctx.fillStyle = isImpatient ? '#D97706' : theme.awningA;
-          ctx.beginPath();
-          ctx.arc(sx + 24 + d * 10, bubbleY - 1 + bounce, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+      ctx.fillStyle = '#B45309';
+      ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('!', sx + 24, py + 4);
     }
 
     ctx.restore();
-  });
+  }
+
+  // Subtle atmospheric depth separation during Order/Serve so the foreground counter customer pops cleanly
+  if (phase === 'ORDER' || phase === 'SERVE') {
+    ctx.save();
+    ctx.fillStyle = theme.isNight
+      ? 'rgba(18, 22, 38, 0.16)'
+      : 'rgba(255, 249, 240, 0.14)';
+    ctx.fillRect(banquetteLeft - 10, 274, banquetteW + 20, 161);
+    ctx.restore();
+  }
 }
 
 function drawHubDisplayCounter(
@@ -1573,13 +1641,14 @@ function drawHubDisplayCounter(
   time: number,
   incomingCallRinging = false
 ): void {
-  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the right side of the hub
+  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the right foreground counter
+  // Positioned cleanly below the waiting lounge seats so guests in the back are 100% unobstructed!
   const cx = 935;
-  const cy = 500;
+  const cy = 532;
 
   // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings!)
-  const px = 678;
-  const py = 548;
+  const px = 656;
+  const py = 568;
   const ringShake = incomingCallRinging ? Math.sin(time * 38) * 3.5 : 0;
   ctx.save();
   ctx.translate(px + ringShake, py);
@@ -1620,6 +1689,12 @@ function drawHubDisplayCounter(
     ctx.globalAlpha = 1;
   }
   ctx.restore();
+
+  // Gently scaled hero cake stand so it sits richly on the foreground counter without blocking the lounge
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(0.88, 0.88);
+  ctx.translate(-cx, -cy);
 
   // Soft shadow on counter
   ctx.fillStyle = 'rgba(54, 29, 14, 0.28)';
@@ -1687,36 +1762,6 @@ function drawHubDisplayCounter(
   drawToppingGraphic(ctx, 'strawberry', cx + 22, cy - 96 + bob, 1.15, 0.2, time);
   drawToppingGraphic(ctx, 'candle', cx, cy - 114 + bob, 1.15, 0, time);
 
-  // Mini cupcakes beside stand
-  const miniPositions = [
-    { x: 745, y: 555, frosting: '#7DD3B0' },
-    { x: 1125, y: 560, frosting: '#5D3525' },
-  ];
-  miniPositions.forEach((m) => {
-    ctx.fillStyle = 'rgba(54,29,14,0.22)';
-    ctx.beginPath();
-    ctx.ellipse(m.x, m.y + 28, 38, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Fluted wrapper
-    ctx.fillStyle = '#E890A4';
-    ctx.beginPath();
-    ctx.moveTo(m.x - 28, m.y - 4);
-    ctx.lineTo(m.x + 28, m.y - 4);
-    ctx.lineTo(m.x + 21, m.y + 26);
-    ctx.lineTo(m.x - 21, m.y + 26);
-    ctx.closePath();
-    ctx.fill();
-    // Frosting swirl
-    ctx.fillStyle = m.frosting;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y - 8, 25, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(m.x, m.y - 24, 15, Math.PI, 0);
-    ctx.fill();
-    drawToppingGraphic(ctx, 'cherry', m.x, m.y - 36, 0.75, 0, time);
-  });
-
   // Rising warm aroma steam wisps
   ctx.strokeStyle = 'rgba(255, 250, 240, 0.42)';
   ctx.lineWidth = 3;
@@ -1724,7 +1769,7 @@ function drawHubDisplayCounter(
   for (let i = 0; i < 3; i++) {
     const sx = cx - 45 + i * 45;
     const phase = (time * 0.7 + i * 0.6) % 1;
-    const sy = cy - 145 - phase * 65;
+    const sy = cy - 145 - phase * 55;
     ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.55;
     ctx.beginPath();
     ctx.moveTo(sx, sy + 30);
@@ -1732,6 +1777,37 @@ function drawHubDisplayCounter(
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // Mini cupcakes beside stand
+  const miniPositions = [
+    { x: 752, y: 576, frosting: '#7DD3B0' },
+    { x: 1122, y: 580, frosting: '#5D3525' },
+  ];
+  miniPositions.forEach((m) => {
+    ctx.fillStyle = 'rgba(54,29,14,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + 28, 36, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Fluted wrapper
+    ctx.fillStyle = '#E890A4';
+    ctx.beginPath();
+    ctx.moveTo(m.x - 26, m.y - 4);
+    ctx.lineTo(m.x + 26, m.y - 4);
+    ctx.lineTo(m.x + 19, m.y + 26);
+    ctx.lineTo(m.x - 19, m.y + 26);
+    ctx.closePath();
+    ctx.fill();
+    // Frosting swirl
+    ctx.fillStyle = m.frosting;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y - 8, 24, Math.PI, 0);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(m.x, m.y - 23, 14, Math.PI, 0);
+    ctx.fill();
+    drawToppingGraphic(ctx, 'cherry', m.x, m.y - 34, 0.72, 0, time);
+  });
 }
 
 function drawCustomer(

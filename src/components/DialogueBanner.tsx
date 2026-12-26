@@ -32,12 +32,12 @@ export const DialogueBanner: React.FC<Props> = ({ dialogue, onReplay }) => {
     : 'bg-[#D94668] text-white';
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-14 sm:top-16 z-30 flex justify-center px-3">
+    <div className="pointer-events-none fixed inset-x-0 top-[64px] sm:top-[70px] z-30 flex justify-center px-3">
       <button
         type="button"
         onClick={onReplay}
         title="Tap to hear voice line again"
-        className={`pointer-events-auto flex items-center gap-2.5 max-w-xl w-full sm:w-auto px-3.5 py-2 rounded-2xl border-2 shadow-lg backdrop-blur-md text-left transition active:scale-[0.98] ${borderCls}`}
+        className={`pointer-events-auto flex items-center gap-2.5 max-w-lg w-full sm:w-auto px-3 py-1.5 rounded-2xl border-2 shadow-lg backdrop-blur-md text-left transition active:scale-[0.98] ${borderCls}`}
       >
         <div
           className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${badgeCls}`}

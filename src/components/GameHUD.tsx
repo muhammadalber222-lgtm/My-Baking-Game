@@ -109,14 +109,14 @@ export function GameHUD({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-4">
-      {/* SLIM UNCROWDED TOP BAR */}
-      <div className="pointer-events-auto flex items-center justify-between gap-1.5 sm:gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0">
+      {/* SLIM UNCROWDED TOP BAR — overflow-proof at 360px with prominent Pause & Audio Mute */}
+      <div className="pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0 shrink">
           <button
             type="button"
             onClick={onOpenPause}
             aria-label="Pause Game"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] active:scale-[0.96] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center gap-1.5 px-1.5 sm:px-2 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] active:scale-[0.96] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Pause className="w-4 h-4 text-[#9A5A3A]" />
             <span className="hidden sm:inline">Pause</span>
@@ -128,8 +128,8 @@ export function GameHUD({
           </span>
         </div>
 
-        {/* Right Customer Patience / Rush Timer, Coins, Music/Themes & SFX */}
-        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-2 sm:px-3.5 py-1 sm:py-1.5 shadow-sm shrink-0">
+        {/* Right Customer Patience / Rush Timer, Coins, Music/Themes, Voice & Audio Mute */}
+        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3.5 py-1 sm:py-1.5 shadow-sm shrink-0">
           {snapshot.rushTimeLeftSec !== null && (
             <>
               <div className="flex items-center gap-1.5">
@@ -142,7 +142,7 @@ export function GameHUD({
                       : 'text-[#1F8A5B]'
                   }`}
                 >
-                  <Clock className="w-3.5 h-3.5" />
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {Math.floor(snapshot.rushTimeLeftSec / 60)}:
                     {String(snapshot.rushTimeLeftSec % 60).padStart(2, '0')}
@@ -170,7 +170,7 @@ export function GameHUD({
             </>
           )}
           <div className="flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2B1D16] font-mono-num">
-            <Coins className="w-3.5 h-3.5 text-[#C98A2E]" />
+            <Coins className="w-3.5 h-3.5 text-[#C98A2E] shrink-0" />
             <span>{save.coins}</span>
           </div>
           {order && (
@@ -185,7 +185,7 @@ export function GameHUD({
             type="button"
             onClick={() => onOpenJukebox('songs')}
             aria-label="Open Song List and Themes"
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="hidden min-[400px]:flex min-w-[38px] min-h-[38px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             <Music className={`w-4 h-4 ${save.musicMuted ? 'opacity-45' : 'text-[#D94668]'}`} />
           </button>
@@ -213,8 +213,9 @@ export function GameHUD({
           <button
             type="button"
             onClick={onToggleMute}
-            aria-label={save.muted ? 'Unmute sound effects' : 'Mute sound effects'}
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            aria-label={save.muted ? 'Unmute audio' : 'Mute audio'}
+            title={save.muted ? 'Audio Muted' : 'Audio On'}
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             {save.muted ? (
               <VolumeX className="w-4 h-4 opacity-55" />

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Crumb & Whisk Bakery",
-  "short_name": "Crumb & Whisk",
-  "description": "Hands-on mobile bakery simulator. Mix batter, bake artisan cakes, frost on a spinning turntable, complete daily challenges, and upgrade your cozy patisserie.",
+  "name": "Fafa Bakery",
+  "short_name": "Fafa Bakery",
+  "description": "Hands-on mobile bakery simulator. Mix batter, bake artisan cakes, frost on a spinning turntable, complete daily challenges, and grow Fafa Bakery.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
