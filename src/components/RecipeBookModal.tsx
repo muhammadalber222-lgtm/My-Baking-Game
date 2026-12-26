@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { BookOpen, ChefHat, Flame, Lock, Play, Star, Trophy, X } from 'lucide-react';
+import { BookOpen, ChefHat, Flame, Gift, Lock, Play, Sparkles, Star, Trophy, X } from 'lucide-react';
+import { SECRET_RECIPES } from '../game/extras';
 import {
   CAREER_LEVELS,
   FROSTINGS,
   INGREDIENTS,
   RECIPE_ORDER,
   RECIPES,
+  TOPPINGS,
 } from '../game/recipes';
 import { RecipeId, SaveData } from '../game/types';
 
@@ -13,6 +15,7 @@ interface RecipeBookModalProps {
   save: SaveData;
   onBakeRecipe: (recipeId: RecipeId) => void;
   onPlayLevel: (stageLevel: number) => void;
+  onOpenGiftCard?: () => void;
   onClose: () => void;
 }
 
@@ -20,11 +23,13 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
   save,
   onBakeRecipe,
   onPlayLevel,
+  onOpenGiftCard,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'recipes' | 'levels'>('recipes');
+  const [tab, setTab] = useState<'recipes' | 'levels' | 'secrets'>('recipes');
   const unlockedCount = save.unlockedRecipes.length;
   const totalRecipes = RECIPE_ORDER.length;
+  const discoveredSecrets = save.discoveredSecretRecipes ?? [];
 
   const getQuickTip = (recipeId: RecipeId): string => {
     const r = RECIPES[recipeId];
@@ -66,28 +71,39 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-2 px-4 sm:px-6 pt-3 pb-2 bg-[#FFFDF9] border-b border-[#F2E6D8]">
+        <div className="flex gap-1.5 sm:gap-2 px-3.5 sm:px-6 pt-3 pb-2 bg-[#FFFDF9] border-b border-[#F2E6D8]">
           <button
             onClick={() => setTab('recipes')}
-            className={`flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
               tab === 'recipes'
                 ? 'bg-[#C85A32] text-white shadow'
                 : 'bg-[#F8EFE5] text-[#6B4A37] hover:bg-[#F1E2D1]'
             }`}
           >
-            <ChefHat className="w-4 h-4" />
-            Recipes ({unlockedCount}/{totalRecipes})
+            <ChefHat className="w-4 h-4 shrink-0" />
+            <span>Recipes ({unlockedCount})</span>
           </button>
           <button
             onClick={() => setTab('levels')}
-            className={`flex-1 min-h-[44px] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
               tab === 'levels'
                 ? 'bg-[#C85A32] text-white shadow'
                 : 'bg-[#F8EFE5] text-[#6B4A37] hover:bg-[#F1E2D1]'
             }`}
           >
-            <Trophy className="w-4 h-4" />
-            Levels ({save.highestStageUnlocked}/{CAREER_LEVELS.length})
+            <Trophy className="w-4 h-4 shrink-0" />
+            <span>Levels ({save.highestStageUnlocked})</span>
+          </button>
+          <button
+            onClick={() => setTab('secrets')}
+            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              tab === 'secrets'
+                ? 'bg-[#7C3AED] text-white shadow'
+                : 'bg-[#F3E8FF] text-[#6D28D9] hover:bg-[#E9D5FF]'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>Secrets ({discoveredSecrets.length}/{SECRET_RECIPES.length})</span>
           </button>
         </div>
 
@@ -198,7 +214,7 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
                 );
               })}
             </div>
-          ) : (
+          ) : tab === 'levels' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {CAREER_LEVELS.map((lvl) => {
                 const unlocked = lvl.level <= save.highestStageUnlocked;
@@ -253,6 +269,75 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
                         <Lock className="w-4 h-4" />
                       </div>
                     )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-gradient-to-r from-[#F5F3FF] to-[#FEF3C7] border border-[#DDD6FE] p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-black uppercase tracking-wider text-[#6D28D9]">
+                    Secret Easter Egg Combos
+                  </div>
+                  <p className="text-xs font-semibold text-[#5B21B6] mt-0.5">
+                    Pair the hidden frosting + toppings while decorating to unlock bonus coins &amp; secret badges!
+                  </p>
+                </div>
+                {onOpenGiftCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenGiftCard();
+                    }}
+                    className="min-h-[44px] px-3 rounded-xl bg-[#E11D48] text-white text-xs font-black flex items-center gap-1.5 shrink-0 shadow-sm"
+                  >
+                    <Gift className="w-4 h-4" /> Gift Cake
+                  </button>
+                )}
+              </div>
+
+              {SECRET_RECIPES.map((sec) => {
+                const found = discoveredSecrets.includes(sec.id);
+
+                return (
+                  <div
+                    key={sec.id}
+                    className={`rounded-2xl border-2 p-3.5 transition ${
+                      found
+                        ? 'bg-gradient-to-r from-[#FFFBEB] to-[#F5F3FF] border-[#A78BFA] shadow-sm'
+                        : 'bg-white border-[#E5D2BC]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-black text-sm text-[#4A2E20]">
+                            {found ? sec.title : '??? Secret Pastry Combo'}
+                          </span>
+                          {found && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-black">
+                              Discovered ★
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-semibold text-[#7A5440] mt-1">
+                          {found
+                            ? `${sec.subtitle} · ${sec.recipeSummary}`
+                            : `Clue: ${sec.crypticHint}`}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 text-xs font-black px-2.5 py-1 rounded-xl ${
+                          found
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        +{sec.bonusCoins}c
+                      </span>
+                    </div>
                   </div>
                 );
               })}

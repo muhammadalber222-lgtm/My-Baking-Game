@@ -23,11 +23,18 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   const [rotationDeg, setRotationDeg] = useState(0);
   const [wonSegment, setWonSegment] = useState<SpinWheelSegment | null>(null);
   const tickIntervalRef = useRef<number | null>(null);
+  const spinTimeoutRef = useRef<number | null>(null);
+  const spinLockedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (tickIntervalRef.current !== null) {
         clearInterval(tickIntervalRef.current);
+        tickIntervalRef.current = null;
+      }
+      if (spinTimeoutRef.current !== null) {
+        clearTimeout(spinTimeoutRef.current);
+        spinTimeoutRef.current = null;
       }
     };
   }, []);
@@ -36,15 +43,14 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   const segAngle = 360 / segCount;
 
   const handleSpin = () => {
-    if (spinning || alreadySpunToday || wonSegment) return;
+    if (spinLockedRef.current || spinning || alreadySpunToday || wonSegment) return;
+    spinLockedRef.current = true;
     sound.unlock();
     sound.playClick();
     setSpinning(true);
 
     // Pick a winning segment index
     const targetIndex = Math.floor(Math.random() * segCount);
-    // Align targetIndex center under the top pointer (0 deg / 12 o'clock)
-    // Segment i spans [i * segAngle, (i+1) * segAngle] clockwise from top (0 deg).
     const centerOfTarget = targetIndex * segAngle + segAngle / 2;
     const extraSpins = 5 * 360;
     const jitter = (Math.random() - 0.5) * (segAngle * 0.45);
@@ -61,7 +67,8 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
       }
     }, 150);
 
-    window.setTimeout(() => {
+    spinTimeoutRef.current = window.setTimeout(() => {
+      spinTimeoutRef.current = null;
       if (tickIntervalRef.current !== null) {
         clearInterval(tickIntervalRef.current);
         tickIntervalRef.current = null;
@@ -75,7 +82,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/65 backdrop-blur-sm p-3 sm:p-4 pointer-events-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/65 backdrop-blur-sm p-3 sm:p-4 safe-area-pad pointer-events-auto">
       <div className="w-full max-w-md max-h-[92vh] bg-[#FFFDF9] border-2 border-[#E5D2BC] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#FFF6EB] via-[#FCE7F3] to-[#FEF3C7] border-b border-[#E5D2BC]">
@@ -93,9 +100,13 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
+            disabled={spinning}
             onClick={onClose}
             aria-label="Close spin wheel"
-            className="w-11 h-11 rounded-full bg-white border border-[#E5D2BC] text-[#5C3A28] hover:bg-[#F7EFE4] flex items-center justify-center shrink-0 cursor-pointer"
+            className={`w-11 h-11 rounded-full bg-white border border-[#E5D2BC] text-[#5C3A28] flex items-center justify-center shrink-0 ${
+              spinning ? 'opacity-40 cursor-not-allowed' : 'hover:bg-[#F7EFE4] cursor-pointer'
+            }`}
           >
             <X className="w-5 h-5" />
           </button>

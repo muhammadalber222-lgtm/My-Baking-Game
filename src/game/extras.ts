@@ -1,9 +1,13 @@
 import {
   AchievementToastItem,
   CounterStyleId,
+  FrostingId,
   LightingAccentId,
   MoodTimeId,
+  RecipeId,
   SaveData,
+  ShiftEventId,
+  ToppingId,
   WallpaperId,
 } from './types';
 
@@ -356,6 +360,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     target: 50,
     getProgress: (s) => Math.min(50, s.ordersServed),
   },
+  {
+    id: 'golden_crust_pro',
+    title: 'Golden Crust Whisperer',
+    description: 'Nail the oven Golden Crust timing bar 3 times.',
+    rewardCoins: 75,
+    target: 3,
+    getProgress: (s) => Math.min(3, s.goldenCrustCount ?? 0),
+  },
+  {
+    id: 'secret_alchemist',
+    title: 'Secret Recipe Discoverer',
+    description: 'Uncover a hidden Easter Egg combo at Fafa Bakery!',
+    rewardCoins: 90,
+    target: 1,
+    getProgress: (s) => Math.min(1, (s.discoveredSecretRecipes ?? []).length),
+  },
 ];
 
 /**
@@ -395,3 +415,169 @@ export function evaluateNewAchievements(save: SaveData): {
 }
 
 export const GAME_SHARE_URL = 'https://my-baking-game.vercel.app';
+
+// =============================================================================
+// SHIFT EVENTS (Rush Hour & Warm Lamp / Slow Oven)
+// =============================================================================
+export interface ShiftEventDef {
+  id: ShiftEventId;
+  title: string;
+  shortLabel: string;
+  description: string;
+  accentColor: string;
+  bgClass: string;
+}
+
+export const SHIFT_EVENTS: Record<ShiftEventId, ShiftEventDef> = {
+  none: {
+    id: 'none',
+    title: 'Cozy Bakery Shift',
+    shortLabel: 'Normal',
+    description: 'Standard oven heat and relaxed café pace.',
+    accentColor: '#9A5A3A',
+    bgClass: 'bg-[#FAF2E6] border-[#E5D3BC] text-[#5C4436]',
+  },
+  rush_hour: {
+    id: 'rush_hour',
+    title: 'Rush Hour! 2× Tips',
+    shortLabel: 'Rush Hour · 2× Tips',
+    description: 'Customers move faster, but every order pays Double Tips!',
+    accentColor: '#DC2626',
+    bgClass: 'bg-[#FEF2F2] border-[#FCA5A5] text-[#991B1B]',
+  },
+  warm_lamp: {
+    id: 'warm_lamp',
+    title: 'Warm Lamp · Slow Oven',
+    shortLabel: 'Slow Oven · Easy Golden',
+    description: 'Gentle amber heat slows the oven & timing bar for crisp Golden Crusts!',
+    accentColor: '#D97706',
+    bgClass: 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]',
+  },
+};
+
+// =============================================================================
+// 3 SECRET RECIPES / EASTER EGG COMBOS
+// =============================================================================
+export interface SecretRecipeDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  crypticHint: string;
+  recipeSummary: string;
+  bonusCoins: number;
+  baseRecipes: RecipeId[];
+  frostings: FrostingId[];
+  requiredToppings: ToppingId[];
+}
+
+export const SECRET_RECIPES: SecretRecipeDef[] = [
+  {
+    id: 'midnight_berry_crown',
+    title: 'Midnight Berry Crown',
+    subtitle: 'Velvety dark chocolate crowned with twin forest berries',
+    crypticHint: 'Pair any Chocolate base + Chocolate or Berry frosting + Strawberries & Blueberries.',
+    recipeSummary: 'Chocolate Base · Chocolate/Berry Frosting · Strawberries + Blueberries',
+    bonusCoins: 45,
+    baseRecipes: ['chocolate_fudge', 'chocolate_muffin', 'black_forest_cake'],
+    frostings: ['chocolate', 'strawberry', 'caramel'],
+    requiredToppings: ['strawberry', 'blueberry'],
+  },
+  {
+    id: 'fafa_rainbow_fiesta',
+    title: "Fafa's Rainbow Fiesta",
+    subtitle: 'Celebration sponge sparkling with sprinkles & a birthday candle',
+    crypticHint: 'Pair Vanilla, Cookie, Sponge, or Celebration base + Sprinkles & a Birthday Candle.',
+    recipeSummary: 'Vanilla/Cookie/Sponge Base · Any Sweet Frosting · Sprinkles + Candle',
+    bonusCoins: 50,
+    baseRecipes: ['vanilla_cupcake', 'sugar_cookies', 'soft_sponge_cake', 'tres_leches_milk_cake', 'royal_wedding_tier'],
+    frostings: ['vanilla', 'strawberry', 'lemon', 'chocolate', 'mint', 'matcha', 'caramel'],
+    requiredToppings: ['sprinkles', 'candle'],
+  },
+  {
+    id: 'royal_matcha_macaron',
+    title: 'Royal Garden Macaron',
+    subtitle: 'Fragrant botanical patisserie topped with French macaron & fresh mint',
+    crypticHint: 'Top any Tart, Matcha, Caramel, or Red Velvet bake with a Macaron & Mint Leaf.',
+    recipeSummary: 'Matcha/Tart/Caramel/Red Velvet Base · Macaron + Mint Leaf',
+    bonusCoins: 55,
+    baseRecipes: ['matcha_cake', 'strawberry_tart', 'caramel_pudding', 'red_velvet', 'lemon_meringue', 'pistachio_rose_cake'],
+    frostings: ['matcha', 'vanilla', 'strawberry', 'lemon', 'chocolate', 'mint', 'caramel'],
+    requiredToppings: ['macaron', 'mint_leaf'],
+  },
+];
+
+export function detectSecretRecipe(
+  recipeId: RecipeId,
+  dominantFrosting: FrostingId,
+  placedCounts: Record<ToppingId, number>
+): SecretRecipeDef | null {
+  for (const secret of SECRET_RECIPES) {
+    const baseMatch = secret.baseRecipes.includes(recipeId);
+    const frostMatch = secret.frostings.includes(dominantFrosting);
+    const toppingsMatch = secret.requiredToppings.every((tid) => (placedCounts[tid] ?? 0) >= 1);
+    if (baseMatch && frostMatch && toppingsMatch) {
+      return secret;
+    }
+  }
+  return null;
+}
+
+// =============================================================================
+// FUNNY CUSTOMER REVIEWS GENERATOR
+// =============================================================================
+export function buildShortReviewComment(
+  stars: number,
+  recipeName: string,
+  toppingsPlaced: number,
+  goldenCrust: boolean,
+  secretTitle?: string
+): string {
+  if (secretTitle) {
+    return `5 stars! Discovered the secret "${secretTitle}"—my taste buds are doing backflips!`;
+  }
+  if (goldenCrust && stars >= 4) {
+    return `That Golden Crust on the ${recipeName} actually crunched in harmony. Pure magic!`;
+  }
+  if (stars === 5) {
+    const pool = [
+      toppingsPlaced >= 3
+        ? `5 stars, best sprinkles & toppings ever on this ${recipeName}!`
+        : `5 stars! Melt-in-your-mouth ${recipeName}, Fafa Bakery never misses!`,
+      `I came for one bite of ${recipeName} and accidentally ate the whole plate. 10/10!`,
+      `Fluffier than a cloud and prettier than a postcard—my new favorite bakery!`,
+      `Best ${recipeName} in town! Already telling my whole group chat to visit Fafa Bakery!`,
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  if (stars === 4) {
+    const pool = [
+      `Super tasty ${recipeName}! Warm, cozy, and vanished in 30 seconds flat.`,
+      `4 stars! Loved the frosting swirl—just save me an extra slice tomorrow!`,
+      `Yummy ${recipeName} with great cozy vibes. Worth every crumb!`,
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  if (stars === 3) {
+    const pool = [
+      `Pretty decent ${recipeName}! Cute vibe, could use a tiny bit more polish.`,
+      `3 stars—solid afternoon snack with coffee, excited to try it even crisper next time!`,
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  const pool = [
+    `Whoa, my ${recipeName} came out extra crispy—let's pretend it's "campfire style"!`,
+    `Haha, a little messy today, Chef! I'll come back once the oven cools down.`,
+  ];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+// =============================================================================
+// GIFT CAKE CARD PRESET NOTES
+// =============================================================================
+export const GIFT_CARD_NOTES: string[] = [
+  'Baked a fresh slice just for you at Fafa Bakery! Hope your day is sweet!',
+  'Sending warm oven hugs and extra rainbow sprinkles your way!',
+  'Happy celebration! Made you a five-star custom cake—come try beating my score!',
+  'Thinking of you! Grab a cozy cup of tea and enjoy this virtual treat!',
+];
+

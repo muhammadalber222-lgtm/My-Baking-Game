@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   ChevronDown,
   ChevronUp,
@@ -13,32 +14,48 @@ import {
   Music,
   Palette,
   Pause,
+  PawPrint,
+  PenLine,
   RotateCcw,
   RotateCw,
   Sparkles,
   Trash2,
   Truck,
+  Undo2,
+  Users,
+  Volume1,
   Volume2,
   VolumeX,
+  X,
+  Zap,
 } from 'lucide-react';
+import { SHIFT_EVENTS } from '../game/extras';
 import {
   FROSTINGS,
   FROSTING_ORDER,
   INGREDIENTS,
+  INSCRIPTION_INKS,
+  INSCRIPTION_INK_ORDER,
+  PRESET_INSCRIPTIONS,
   RECIPES,
   TOPPINGS,
   TOPPING_ORDER,
 } from '../game/recipes';
-import { FrostingId, SaveData, ToppingId, UISnapshot } from '../game/types';
+import { getPastryShortNoun, getPastryVisualKind } from '../game/renderer';
+import { FrostingId, InscriptionInkId, SaveData, ToppingId, UISnapshot } from '../game/types';
+import { ReferencePhotoCard } from './ReferencePhotoCard';
 
 interface GameHUDProps {
   snapshot: UISnapshot;
   save: SaveData;
   onOpenPause: () => void;
-  onToggleMute: () => void;
-  onToggleMusic: () => void;
+  onCycleAudioMode: () => void;
   onToggleVoice: () => void;
   onOpenJukebox: (tab: 'songs' | 'festivals' | 'themes') => void;
+  onOpenPetCounter: () => void;
+  onOpenStaffModal: () => void;
+  onRequestStaffHelp: () => void;
+  onRecoverOops: () => void;
   onAdvanceToPour: () => void;
   onAdvanceToBake: () => void;
   onSetOvenTemp: (temp: 0 | 160 | 180 | 200) => void;
@@ -49,11 +66,16 @@ interface GameHUDProps {
   onAdvanceToDecorate: () => void;
   onSelectFrosting: (id: FrostingId) => void;
   onSelectTopping: (id: ToppingId) => void;
+  onSelectWriteTool: () => void;
+  onSetInscriptionInk: (inkId: InscriptionInkId) => void;
+  onSetCakeInscription: (text: string) => void;
+  onClearCakeInscription: () => void;
   onSetPipeBrushSize: (size: 'wide' | 'fine') => void;
   onApplyBaseFrosting: () => void;
   onToggleTurntable: () => void;
   onSetTurntableSpeed: (speed: number) => void;
   onUndoDecor: () => void;
+  onUndoLastTopping: () => void;
   onClearDecor: () => void;
   onServeCake: () => void;
   onUsePatienceBoost: () => void;
@@ -67,7 +89,7 @@ const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }>
   PREP_MIX: { short: 'Prep & Mix', full: 'Step 2 · Prep & Whisk' },
   POUR: { short: 'Pour', full: 'Step 3 · Pour & Mold' },
   BAKE: { short: 'Oven', full: 'Step 4 · Convection Oven' },
-  DECORATE: { short: 'Decorate', full: 'Step 5 · Decorate Cake' },
+  DECORATE: { short: 'Decorate', full: 'Step 5 · Decorate' },
   SERVE: { short: 'Serve', full: 'Step 6 · Serving Counter' },
 };
 
@@ -75,9 +97,13 @@ export function GameHUD({
   snapshot,
   save,
   onOpenPause,
-  onToggleMute,
+  onCycleAudioMode,
   onToggleVoice,
   onOpenJukebox,
+  onOpenPetCounter,
+  onOpenStaffModal,
+  onRequestStaffHelp,
+  onRecoverOops,
   onAdvanceToPour,
   onAdvanceToBake,
   onSetOvenTemp,
@@ -88,11 +114,16 @@ export function GameHUD({
   onAdvanceToDecorate,
   onSelectFrosting,
   onSelectTopping,
+  onSelectWriteTool,
+  onSetInscriptionInk,
+  onSetCakeInscription,
+  onClearCakeInscription,
   onSetPipeBrushSize,
   onApplyBaseFrosting,
   onToggleTurntable,
   onSetTurntableSpeed,
   onUndoDecor,
+  onUndoLastTopping,
   onClearDecor,
   onServeCake,
   onUsePatienceBoost,
@@ -103,17 +134,59 @@ export function GameHUD({
   const [ticketExpanded, setTicketExpanded] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 768
   );
-  // Clean 2-tab mobile decorate switcher so frosting + toppings never stack on phones
-  const [mobileDecorTab, setMobileDecorTab] = useState<'frosting' | 'toppings'>('frosting');
+  // Clean 3-tab mobile decorate switcher (Frosting | Toppings | Write)
+  const [mobileDecorTab, setMobileDecorTab] = useState<'frosting' | 'toppings' | 'write'>('frosting');
+  const [desktopWriteOpen, setDesktopWriteOpen] = useState(false);
+  const [inscriptionInput, setInscriptionInput] = useState('');
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
 
   const order = snapshot.order;
   const recipe = RECIPES[order?.recipeId ?? snapshot.selectedRecipeId];
-  const activeMobileDecorTab =
-    snapshot.activeTool === 'topping' ? 'toppings' : mobileDecorTab;
+  const pastryNoun = getPastryShortNoun(recipe);
+  const pastryVisualKind = getPastryVisualKind(recipe);
+  const isTrayItem =
+    pastryVisualKind === 'cookies' ||
+    pastryVisualKind === 'croissants' ||
+    pastryVisualKind === 'cupcakes';
+  const isLeftHanded = save.handedness === 'left';
+  const waitingPetsCount = snapshot.petOrders?.length ?? 0;
+
+  // Pre-fill custom writing input when a new order asks for an inscription
+  useEffect(() => {
+    if (order?.requestedInscription) {
+      setInscriptionInput(order.requestedInscription);
+    } else if (snapshot.inscription?.text) {
+      setInscriptionInput(snapshot.inscription.text);
+    } else {
+      setInscriptionInput('');
+    }
+  }, [order?.id, order?.requestedInscription, snapshot.inscription?.text]);
+
+  const activeMobileDecorTab: 'frosting' | 'toppings' | 'write' =
+    snapshot.activeTool === 'write'
+      ? 'write'
+      : snapshot.activeTool === 'topping'
+      ? 'toppings'
+      : mobileDecorTab;
+
   const patiencePct =
     snapshot.rushTimeLeftSec !== null && snapshot.rushTimerTotalSec
       ? Math.max(0, Math.min(100, Math.round((snapshot.rushTimeLeftSec / snapshot.rushTimerTotalSec) * 100)))
       : null;
+
+  const writePresets = order?.requestedInscription
+    ? [
+        order.requestedInscription,
+        ...PRESET_INSCRIPTIONS.filter(
+          (p) => p.toLowerCase() !== order.requestedInscription!.toLowerCase()
+        ),
+      ].slice(0, 6)
+    : PRESET_INSCRIPTIONS.slice(0, 6);
+
+  const phaseFullLabel =
+    snapshot.phase === 'DECORATE'
+      ? `Step 5 · Decorate ${pastryNoun}`
+      : PHASE_LABELS[snapshot.phase].full;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-4">
@@ -124,7 +197,7 @@ export function GameHUD({
             type="button"
             onClick={onOpenPause}
             aria-label="Pause Game"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center gap-1.5 px-1.5 sm:px-2 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] active:scale-[0.96] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 px-1.5 sm:px-2 text-xs font-semibold text-[#2B1D16] hover:bg-[#F3E5D3] active:scale-[0.96] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Pause className="w-4 h-4 text-[#9A5A3A]" />
             <span className="hidden sm:inline">Pause</span>
@@ -132,7 +205,7 @@ export function GameHUD({
           <span className="text-[#D4BEA2]" aria-hidden="true">|</span>
           <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap truncate pr-1">
             <span className="sm:hidden">{PHASE_LABELS[snapshot.phase].short}</span>
-            <span className="hidden sm:inline">{PHASE_LABELS[snapshot.phase].full}</span>
+            <span className="hidden sm:inline">{phaseFullLabel}</span>
           </span>
           {snapshot.gameMode === 'endless' && (
             <div className="flex items-center gap-0.5 pl-1 border-l border-[#E5D3BC] shrink-0">
@@ -230,9 +303,25 @@ export function GameHUD({
           )}
           <button
             type="button"
+            onClick={onOpenPetCounter}
+            aria-label="Open Pet Treats Counter"
+            title="Switch to Pet Treats Counter"
+            className={`min-w-[44px] min-h-[44px] px-1.5 flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer ${
+              waitingPetsCount > 0
+                ? 'bg-[#ECFDF5] border-[#34D399] text-[#065F46] animate-pulse'
+                : 'bg-transparent border-transparent text-[#0F766E] hover:bg-[#ECFDF5]'
+            }`}
+          >
+            <PawPrint className="w-4 h-4 shrink-0" />
+            {waitingPetsCount > 0 && (
+              <span className="font-mono-num text-[11px] font-black">{waitingPetsCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenJukebox('songs')}
             aria-label="Open Song List and Themes"
-            className="hidden min-[400px]:flex min-w-[38px] min-h-[38px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="hidden min-[410px]:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             <Music className={`w-4 h-4 ${save.musicMuted ? 'opacity-45' : 'text-[#D94668]'}`} />
           </button>
@@ -240,7 +329,7 @@ export function GameHUD({
             type="button"
             onClick={() => onOpenJukebox('themes')}
             aria-label="Change Café Theme"
-            className="hidden sm:inline-flex min-w-[38px] min-h-[38px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="hidden sm:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             <Palette className="w-4 h-4 text-[#C97B4B]" />
           </button>
@@ -249,7 +338,7 @@ export function GameHUD({
             onClick={onToggleVoice}
             aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
             title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            className="hidden min-[395px]:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
             {save.voiceMuted ? (
               <MicOff className="w-4 h-4 opacity-50" />
@@ -259,13 +348,21 @@ export function GameHUD({
           </button>
           <button
             type="button"
-            onClick={onToggleMute}
-            aria-label={save.muted ? 'Unmute audio' : 'Mute audio'}
-            title={save.muted ? 'Audio Muted' : 'Audio On'}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+            onClick={onCycleAudioMode}
+            aria-label="Cycle Audio Mode (Full, SFX Only, Mute)"
+            title={
+              save.audioMode === 'full'
+                ? 'Audio: Full'
+                : save.audioMode === 'sfx_only'
+                ? 'Audio: SFX Only'
+                : 'Audio: Muted'
+            }
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
           >
-            {save.muted ? (
+            {save.audioMode === 'mute' ? (
               <VolumeX className="w-4 h-4 opacity-55" />
+            ) : save.audioMode === 'sfx_only' ? (
+              <Volume1 className="w-4 h-4 text-[#D97706]" />
             ) : (
               <Volume2 className="w-4 h-4 text-[#D94668]" />
             )}
@@ -273,95 +370,240 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* COMPACT COLLAPSIBLE ORDER SLIP (top-left) */}
+      {/* SHIFT EVENT + STAFF TIP + RECOVERABLE OOPS ALERTS */}
+      <div className="pointer-events-none flex flex-col items-center gap-1.5 mt-1.5 px-2">
+        {snapshot.shiftEvent && snapshot.shiftEvent !== 'none' && (
+          <div
+            className={`px-3 py-1 rounded-full text-[11px] font-black shadow-sm border flex items-center gap-1.5 ${
+              snapshot.shiftEvent === 'rush_hour'
+                ? 'bg-rose-600 text-white border-rose-300'
+                : 'bg-amber-100 text-amber-950 border-amber-400'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {SHIFT_EVENTS[snapshot.shiftEvent].title} · {SHIFT_EVENTS[snapshot.shiftEvent].shortLabel}
+            </span>
+          </div>
+        )}
+
+        {/* Dual Active Order Queue Switcher + Cross-Trained Team Help */}
+        {order && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 max-w-full">
+            <div className="min-h-[36px] px-2.5 py-1 rounded-full bg-[#FFFBF5]/94 border border-[#DFCBB0] shadow-xs text-[11px] font-extrabold text-[#4A2E20] flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#D94668] shrink-0" />
+              <span className="truncate max-w-[115px] sm:max-w-[190px]">
+                {recipe.name}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPetCounter}
+              className={`min-h-[44px] px-2.5 sm:px-3 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
+                waitingPetsCount > 0
+                  ? 'bg-[#0F766E] text-white border-[#34D399]'
+                  : 'bg-[#F0FDFA]/94 text-[#0F766E] border-[#99F6E4] hover:bg-[#CCFBF1]'
+              }`}
+            >
+              <PawPrint className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {waitingPetsCount > 0
+                  ? `Pets (${waitingPetsCount})`
+                  : 'Pets'}
+              </span>
+              {snapshot.chefMovingToPets && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-[#2B1D16] font-black">
+                  Chef
+                </span>
+              )}
+            </button>
+            {snapshot.activeStaffCount > 0 ? (
+              <button
+                type="button"
+                disabled={snapshot.staffAssistCooldownSec > 0}
+                onClick={onRequestStaffHelp}
+                title="Call an all-rounder staff member to assist with the current step"
+                className={`min-h-[44px] px-2.5 sm:px-3 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  snapshot.staffAssistCooldownSec > 0
+                    ? 'bg-[#F3E5D3]/92 text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
+                    : 'bg-[#4F46E5] hover:bg-[#4338CA] text-white border-[#818CF8] cursor-pointer active:scale-95'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {snapshot.staffAssistCooldownSec > 0
+                    ? `Team ${snapshot.staffAssistCooldownSec}s`
+                    : 'Team Help'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenStaffModal}
+                title="Hire or talk with bakery staff"
+                className="hidden sm:inline-flex min-h-[44px] px-2.5 py-1 rounded-full bg-[#FFFBF5]/94 border border-[#DFCBB0] hover:bg-[#F5E9D8] text-[#5C3A28] text-[11px] font-bold items-center gap-1 shadow-xs cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-[#9A5A3A]" />
+                <span>Team</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {snapshot.staffTipNotice && (
+          <div className="px-3 py-1 rounded-full bg-[#065F46]/95 text-emerald-50 border border-emerald-300 text-[11px] font-bold shadow">
+            {snapshot.staffTipNotice}
+          </div>
+        )}
+
+        {snapshot.activeOops && (
+          <div className="pointer-events-auto w-full max-w-md rounded-2xl bg-rose-50/96 border-2 border-rose-400 px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 animate-bounce">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-black text-rose-900 truncate">
+                  {snapshot.activeOops.title}
+                </div>
+                <p className="text-[11px] font-bold text-rose-800 leading-tight">
+                  {snapshot.activeOops.subtitle}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRecoverOops}
+              className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shrink-0 shadow cursor-pointer active:scale-95"
+            >
+              {snapshot.activeOops.buttonLabel}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* COMPACT COLLAPSIBLE ORDER SLIP + REFERENCE PHOTO PREVIEW (top-left) */}
       {order &&
         (snapshot.phase === 'PREP_MIX' ||
           snapshot.phase === 'POUR' ||
           snapshot.phase === 'BAKE' ||
           snapshot.phase === 'DECORATE') && (
-          <div className="pointer-events-auto self-start mt-1.5 w-44 sm:w-56 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl shadow-md overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setTicketExpanded((v) => !v)}
-              className="w-full flex items-center justify-between px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#F5E9D8] text-xs font-semibold text-[#2B1D16] cursor-pointer"
-            >
-              <span className="truncate flex items-center gap-1">
-                {order.isPhoneDelivery && <Truck className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />}
-                <span className="truncate">Order · {recipe.name}</span>
-              </span>
-              {ticketExpanded ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
-            </button>
-            {ticketExpanded && (
-              <div className="p-2.5 sm:p-3 space-y-1.5 text-xs text-[#5C4436]">
-                {order.isMysteryVip && (
-                  <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B] rounded px-1.5 py-0.5">
-                    <Crown className="w-3 h-3 text-[#D97706] shrink-0" />
-                    <span>VIP Mystery · 2× Coins + ★</span>
-                  </div>
+          <div className="pointer-events-auto self-start mt-1.5 flex flex-col gap-1.5">
+            <div className="w-44 sm:w-56 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl shadow-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setTicketExpanded((v) => !v)}
+                className="w-full min-h-[38px] flex items-center justify-between px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#F5E9D8] text-xs font-semibold text-[#2B1D16] cursor-pointer"
+              >
+                <span className="truncate flex items-center gap-1">
+                  {order.isPhoneDelivery && <Truck className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />}
+                  <span className="truncate">Order · {recipe.name}</span>
+                </span>
+                {ticketExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                 )}
-                {order.isPhoneDelivery && (
-                  <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded px-1.5 py-0.5">
-                    Urgent Express Phone Delivery
-                  </div>
-                )}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#7D6352]">Oven</span>
-                  <span className="font-mono-num font-semibold text-[#2B1D16] truncate">
-                    {order.targetTemp}°C · {order.bakingLabel.replace(' Baked', '')}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#7D6352]">Frosting</span>
-                  <span className="flex items-center gap-1.5 font-semibold text-[#2B1D16]">
-                    <span
-                      className="w-3 h-3 rounded-full border border-black/15"
-                      style={{ backgroundColor: FROSTINGS[order.frostingId].color }}
-                    />
-                    {FROSTINGS[order.frostingId].name.split(' ')[0]}
-                  </span>
-                </div>
-                <div className="pt-1.5 border-t border-[#EBDCC8] space-y-1">
-                  {order.exactToppings && (
-                    <div className="text-[10px] font-semibold text-[#B45309]">
-                      Exact Toppings Mode
+              </button>
+              {ticketExpanded && (
+                <div className="p-2.5 sm:p-3 space-y-1.5 text-xs text-[#5C4436]">
+                  {order.isMysteryVip && (
+                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B] rounded px-1.5 py-0.5">
+                      <Crown className="w-3 h-3 text-[#D97706] shrink-0" />
+                      <span>VIP Mystery · 2× Coins + ★</span>
                     </div>
                   )}
-                  {order.toppings.map((t) => {
-                    const placed = snapshot.placedToppingsCount[t.id] ?? 0;
-                    const over = order.exactToppings && placed > t.count;
-                    const done = order.exactToppings ? placed === t.count : placed >= t.count;
-                    return (
-                      <div key={t.id} className="flex items-center justify-between">
-                        <span
-                          className={
-                            over
-                              ? 'text-[#DC2626] font-semibold'
-                              : done
-                              ? 'text-[#1F8A5B] font-semibold'
-                              : ''
-                          }
-                        >
-                          {TOPPINGS[t.id].shortName}
-                        </span>
-                        <span
-                          className={`font-mono-num ${
-                            over
-                              ? 'text-[#DC2626] font-semibold'
-                              : done
-                              ? 'text-[#1F8A5B] font-semibold'
-                              : 'text-[#7D6352]'
-                          }`}
-                        >
-                          {placed}/{t.count}
-                        </span>
+                  {order.isPhoneDelivery && (
+                    <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded px-1.5 py-0.5">
+                      Urgent Express Phone Delivery
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#7D6352]">Oven</span>
+                    <span className="font-mono-num font-semibold text-[#2B1D16] truncate">
+                      {order.targetTemp}°C · {order.bakingLabel.replace(' Baked', '')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#7D6352]">Frosting</span>
+                    <span className="flex items-center gap-1.5 font-semibold text-[#2B1D16]">
+                      <span
+                        className="w-3 h-3 rounded-full border border-black/15"
+                        style={{ backgroundColor: FROSTINGS[order.frostingId].color }}
+                      />
+                      {FROSTINGS[order.frostingId].name.split(' ')[0]}
+                    </span>
+                  </div>
+                  {order.requestedInscription && (
+                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#EBDCC8]">
+                      <span className="text-[#7D6352] inline-flex items-center gap-1 shrink-0">
+                        <PenLine className="w-3 h-3 text-[#D94668]" />
+                        Write
+                      </span>
+                      <span
+                        className={`font-bold truncate ${
+                          snapshot.inscription?.text.trim().toLowerCase() ===
+                          order.requestedInscription.trim().toLowerCase()
+                            ? 'text-[#1F8A5B]'
+                            : 'text-[#B45309]'
+                        }`}
+                      >
+                        “{order.requestedInscription}”
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-1.5 border-t border-[#EBDCC8] space-y-1">
+                    {order.exactToppings && (
+                      <div className="text-[10px] font-semibold text-[#B45309]">
+                        Exact Toppings Mode
                       </div>
-                    );
-                  })}
+                    )}
+                    {order.toppings.map((t) => {
+                      const placed = snapshot.placedToppingsCount[t.id] ?? 0;
+                      const over = order.exactToppings && placed > t.count;
+                      const done = order.exactToppings ? placed === t.count : placed >= t.count;
+                      return (
+                        <div key={t.id} className="flex items-center justify-between">
+                          <span
+                            className={
+                              over
+                                ? 'text-[#DC2626] font-semibold'
+                                : done
+                                ? 'text-[#1F8A5B] font-semibold'
+                                : ''
+                            }
+                          >
+                            {TOPPINGS[t.id].shortName}
+                          </span>
+                          <span
+                            className={`font-mono-num ${
+                              over
+                                ? 'text-[#DC2626] font-semibold'
+                                : done
+                                ? 'text-[#1F8A5B] font-semibold'
+                                : 'text-[#7D6352]'
+                            }`}
+                          >
+                            {placed}/{t.count}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
+              )}
+            </div>
+
+            {/* Compact clickable Customer Reference Photo Preview */}
+            {order.hasReferencePhoto && (
+              <div className="w-44 sm:w-56">
+                <ReferencePhotoCard
+                  recipeId={order.recipeId}
+                  frostingId={order.frostingId}
+                  toppings={order.toppings}
+                  inscription={order.requestedInscription}
+                  source={order.referencePhotoSource ?? 'in_shop'}
+                  compact
+                  onExpand={() => setPhotoModalOpen(true)}
+                />
               </div>
             )}
           </div>
@@ -371,7 +613,11 @@ export function GameHUD({
       <div className="pointer-events-auto mt-auto flex justify-center">
         {/* STEP 2: PREP & WHISK */}
         {snapshot.phase === 'PREP_MIX' && (
-          <div className="w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2 sm:py-3 shadow-lg flex items-center justify-between gap-2.5 sm:gap-4">
+          <div
+            className={`w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2 sm:py-3 shadow-lg flex items-center justify-between gap-2.5 sm:gap-4 ${
+              isLeftHanded ? 'flex-row-reverse' : ''
+            }`}
+          >
             {/* Full recipe checklist on desktop; concise count badge on phone so bottom stays 1 sleek row */}
             <div className="hidden sm:flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
               <span className="font-semibold text-[#7D6352]">Recipe:</span>
@@ -432,7 +678,11 @@ export function GameHUD({
 
         {/* STEP 3: POURING & MOLDING */}
         {snapshot.phase === 'POUR' && (
-          <div className="w-full max-w-xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 shadow-lg flex items-center justify-between gap-2.5 sm:gap-3">
+          <div
+            className={`w-full max-w-xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 shadow-lg flex items-center justify-between gap-2.5 sm:gap-3 ${
+              isLeftHanded ? 'flex-row-reverse' : ''
+            }`}
+          >
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <span className="text-xs font-semibold text-[#2B1D16] whitespace-nowrap hidden sm:inline">
                 {recipe.moldLabel}
@@ -464,9 +714,60 @@ export function GameHUD({
           </div>
         )}
 
-        {/* STEP 4: INTERACTIVE OVEN CONTROLS */}
+        {/* STEP 4: INTERACTIVE OVEN CONTROLS + PERFECT BAKE TIMING BAR */}
         {snapshot.phase === 'BAKE' && (
-          <div className="w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+          <div className="w-full max-w-3xl bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 shadow-lg flex flex-col gap-2">
+            {/* Perfect Bake Timing Bar (moving sweet-spot needle for Golden Crust bonus!) */}
+            {(snapshot.bakingActive || snapshot.ovenPullFeedback !== 'none') && (
+              <div className="rounded-xl bg-[#FAF2E6] border border-[#E5D3BC] px-3 py-1.5">
+                <div className="flex items-center justify-between text-[11px] font-extrabold text-[#5C3118] mb-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Perfect Bake Timing Bar</span>
+                  </span>
+                  <span
+                    className={
+                      snapshot.goldenCrustEarned
+                        ? 'text-emerald-700'
+                        : snapshot.ovenPullFeedback !== 'none'
+                        ? 'text-amber-700'
+                        : 'text-[#9A5A3A]'
+                    }
+                  >
+                    {snapshot.ovenPullFeedback === 'golden_crust'
+                      ? 'Golden Crust! (+12c)'
+                      : snapshot.ovenPullFeedback === 'slightly_raw'
+                      ? 'Slightly Raw'
+                      : snapshot.ovenPullFeedback === 'slightly_burnt'
+                      ? 'Slightly Charred'
+                      : 'Pull Out in Green = Golden Crust!'}
+                  </span>
+                </div>
+                <div className="relative h-3.5 rounded-full bg-gradient-to-r from-amber-200 via-emerald-100 to-rose-300 border border-[#D8C1A5] overflow-hidden">
+                  {/* Green Sweet Spot Zone */}
+                  <div
+                    className="absolute inset-y-0 bg-emerald-500/80 border-x border-emerald-700"
+                    style={{
+                      left: `${Math.round(snapshot.ovenMeterSweetMin * 100)}%`,
+                      width: `${Math.round(
+                        (snapshot.ovenMeterSweetMax - snapshot.ovenMeterSweetMin) * 100
+                      )}%`,
+                    }}
+                  />
+                  {/* Moving Timing Needle */}
+                  <div
+                    className="absolute top-0 bottom-0 w-2 -ml-1 rounded-full bg-[#2B1D16] ring-2 ring-white shadow"
+                    style={{ left: `${Math.round(snapshot.ovenMeterPos * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 ${
+                isLeftHanded ? 'sm:flex-row-reverse' : ''
+              }`}
+            >
             {/* Row 1 on phone: 4 crisp temp buttons */}
             <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
               {([0, 160, 180, 200] as const).map((t) => {
@@ -542,13 +843,19 @@ export function GameHUD({
                       type="button"
                       disabled={!snapshot.panInOven}
                       onClick={onToggleOvenDoor}
-                      className={`min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap ${
-                        snapshot.panInOven
+                      className={`min-h-[44px] px-4 py-2 text-xs sm:text-sm font-bold rounded-xl transition-all whitespace-nowrap ${
+                        snapshot.panInOven && !snapshot.ovenDoorClosed
+                          ? 'bg-[#1F8A5B] hover:bg-[#176E48] text-white shadow-md animate-pulse cursor-pointer'
+                          : snapshot.panInOven
                           ? 'bg-[#2B1D16] text-white hover:bg-[#3F2B21] cursor-pointer'
                           : 'bg-[#EBDCC8] text-[#9A8170] cursor-not-allowed'
                       }`}
                     >
-                      {snapshot.ovenDoorClosed ? 'Open Door' : 'Close Door'}
+                      {snapshot.ovenDoorClosed
+                        ? 'Open Door'
+                        : snapshot.panInOven
+                        ? 'Close Door to Start'
+                        : 'Close Door'}
                     </button>
                   )
                 ) : (
@@ -575,14 +882,19 @@ export function GameHUD({
                 )}
               </div>
             </div>
+            </div>
           </div>
         )}
 
-        {/* STEP 5: CLEAN 2-TAB MOBILE DECORATE DOCK + FULL DESKTOP WORKBENCH */}
+        {/* STEP 5: CLEAN 3-TAB MOBILE DECORATE DOCK + FULL DESKTOP WORKBENCH (with Custom Writing!) */}
         {snapshot.phase === 'DECORATE' && (
           <div className="w-full max-w-4xl bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-2.5 sm:px-4 py-2 sm:py-3 shadow-lg space-y-2">
-            {/* MOBILE COMPACT HEADER: Mode Tabs (Frosting | Toppings) + Quick Tools + Serve */}
-            <div className="flex sm:hidden items-center justify-between gap-1.5">
+            {/* MOBILE COMPACT HEADER: Mode Tabs (Frost | Top | Write) + Quick Tools + Serve */}
+            <div
+              className={`flex sm:hidden items-center justify-between gap-1 ${
+                isLeftHanded ? 'flex-row-reverse' : ''
+              }`}
+            >
               <div className="flex items-center bg-[#F3E5D3] p-0.5 rounded-lg shrink-0">
                 <button
                   type="button"
@@ -590,13 +902,13 @@ export function GameHUD({
                     setMobileDecorTab('frosting');
                     onSelectFrosting(snapshot.selectedFrosting);
                   }}
-                  className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-2 py-1 text-[11px] font-bold rounded-md transition-colors cursor-pointer ${
                     activeMobileDecorTab === 'frosting'
                       ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                       : 'text-[#6E5646]'
                   }`}
                 >
-                  Frosting
+                  Frost
                 </button>
                 <button
                   type="button"
@@ -606,13 +918,30 @@ export function GameHUD({
                       order?.toppings[0]?.id ?? snapshot.selectedTopping ?? TOPPING_ORDER[0];
                     onSelectTopping(nextTop);
                   }}
-                  className={`min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-2 py-1 text-[11px] font-bold rounded-md transition-colors cursor-pointer ${
                     activeMobileDecorTab === 'toppings'
                       ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                       : 'text-[#6E5646]'
                   }`}
                 >
-                  Toppings
+                  Top
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDecorTab('write');
+                    onSelectWriteTool();
+                  }}
+                  className={`min-h-[44px] px-2 py-1 text-[11px] font-bold rounded-md transition-colors cursor-pointer flex items-center gap-0.5 ${
+                    activeMobileDecorTab === 'write'
+                      ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
+                      : order?.requestedInscription && !snapshot.inscription
+                      ? 'text-[#D94668]'
+                      : 'text-[#6E5646]'
+                  }`}
+                >
+                  <PenLine className="w-3 h-3 shrink-0" />
+                  <span>Write</span>
                 </button>
               </div>
 
@@ -622,57 +951,66 @@ export function GameHUD({
                     type="button"
                     onClick={onUseFreeFrostingBoost}
                     title="Use Free Frosting Coat Boost"
-                    className="min-h-[40px] flex items-center gap-1 px-2 py-1.5 text-[11px] font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] rounded-lg whitespace-nowrap cursor-pointer"
+                    className="min-h-[44px] flex items-center gap-1 px-2 py-1 text-[11px] font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Free×{save.boosts.freeFrostingCoats}</span>
+                    <span>×{save.boosts.freeFrostingCoats}</span>
                   </button>
                 ) : activeMobileDecorTab === 'toppings' && (save.boosts?.freeSprinkles ?? 0) > 0 ? (
                   <button
                     type="button"
                     onClick={onUseFreeSprinklesBoost}
                     title="Use Free Rainbow Sprinkles Boost"
-                    className="min-h-[40px] flex items-center gap-1 px-2 py-1.5 text-[11px] font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] rounded-lg whitespace-nowrap cursor-pointer"
+                    className="min-h-[44px] flex items-center gap-1 px-2 py-1 text-[11px] font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Sprink×{save.boosts.freeSprinkles}</span>
+                    <span>×{save.boosts.freeSprinkles}</span>
                   </button>
                 ) : activeMobileDecorTab === 'frosting' ? (
                   <button
                     type="button"
                     onClick={onApplyBaseFrosting}
                     title="Auto Base Coat"
-                    className="min-h-[40px] flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] rounded-lg whitespace-nowrap cursor-pointer"
+                    className="min-h-[44px] flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#2B1D16] bg-[#F5E9D8] rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-[#D94668]" />
                     <span>Coat</span>
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={onToggleTurntable}
-                  aria-label="Toggle turntable spin"
-                  className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border cursor-pointer ${
-                    snapshot.turntableSpinning
-                      ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
-                      : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
-                  }`}
-                >
-                  <RotateCw className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!snapshot.canUndoDecor}
-                  onClick={onUndoDecor}
-                  aria-label="Undo"
-                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+                {!isTrayItem && activeMobileDecorTab !== 'write' && (
+                  <button
+                    type="button"
+                    onClick={onToggleTurntable}
+                    aria-label="Toggle turntable spin"
+                    className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border cursor-pointer ${
+                      snapshot.turntableSpinning
+                        ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
+                        : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
+                    }`}
+                  >
+                    <RotateCw className="w-4 h-4" />
+                  </button>
+                )}
+                {activeMobileDecorTab !== 'write' && (
+                  <button
+                    type="button"
+                    disabled={activeMobileDecorTab === 'toppings' ? !snapshot.canUndoTopping : !snapshot.canUndoDecor}
+                    onClick={activeMobileDecorTab === 'toppings' ? onUndoLastTopping : onUndoDecor}
+                    aria-label={activeMobileDecorTab === 'toppings' ? 'Undo last topping' : 'Undo'}
+                    title={activeMobileDecorTab === 'toppings' ? 'Undo Last Topping' : 'Undo'}
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#624B3D] bg-[#FAF3E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] disabled:opacity-35 cursor-pointer"
+                  >
+                    {activeMobileDecorTab === 'toppings' ? (
+                      <Undo2 className="w-4 h-4" />
+                    ) : (
+                      <RotateCcw className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onServeCake}
-                  className="min-h-[40px] flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
+                  className="min-h-[44px] flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-lg shadow-xs whitespace-nowrap cursor-pointer"
                 >
                   <span>Serve</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -680,77 +1018,157 @@ export function GameHUD({
               </div>
             </div>
 
-            {/* MOBILE SINGLE SWIPEABLE TRAY (Shows ONLY Frosting OR Toppings so cake stays huge!) */}
-            <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto pb-0.5">
-              {activeMobileDecorTab === 'frosting'
-                ? FROSTING_ORDER.map((fid) => {
-                    const f = FROSTINGS[fid];
-                    const active = snapshot.activeTool === 'pipe' && snapshot.selectedFrosting === fid;
-                    const isRequested = order?.frostingId === fid;
+            {/* MOBILE SINGLE TRAY (Shows Frosting, Toppings, OR Write Icing Pen) */}
+            {activeMobileDecorTab === 'write' ? (
+              <div className="sm:hidden space-y-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {INSCRIPTION_INK_ORDER.map((inkId) => {
+                    const ink = INSCRIPTION_INKS[inkId];
+                    const active = snapshot.selectedInkId === inkId;
                     return (
                       <button
-                        key={fid}
+                        key={inkId}
                         type="button"
-                        onClick={() => onSelectFrosting(fid)}
-                        className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        onClick={() => onSetInscriptionInk(inkId)}
+                        aria-label={ink.name}
+                        className={`min-w-[44px] min-h-[44px] px-2 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
                           active
-                            ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
-                            : 'bg-[#FAF3E8] text-[#2B1D16] border-[#DFCBB0]'
+                            ? 'bg-[#2B1D16] border-[#2B1D16]'
+                            : 'bg-[#FAF3E8] border-[#DFCBB0]'
                         }`}
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
-                          style={{ backgroundColor: f.color }}
+                          className="w-5 h-5 rounded-full border border-black/20"
+                          style={{ backgroundColor: ink.color }}
                         />
-                        <span>{f.name.split(' ')[0]}</span>
-                        {isRequested && !active && <span className="text-[#D94668]">★</span>}
-                      </button>
-                    );
-                  })
-                : TOPPING_ORDER.map((tid) => {
-                    const def = TOPPINGS[tid];
-                    const req = order?.toppings.find((t) => t.id === tid);
-                    const placed = snapshot.placedToppingsCount[tid] ?? 0;
-                    const over = Boolean(order?.exactToppings && placed > (req?.count ?? 0));
-                    const done = Boolean(
-                      req && (order?.exactToppings ? placed === req.count : placed >= req.count)
-                    );
-                    const active = snapshot.activeTool === 'topping' && snapshot.selectedTopping === tid;
-                    return (
-                      <button
-                        key={tid}
-                        type="button"
-                        onClick={() => onSelectTopping(tid)}
-                        className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                          active
-                            ? 'bg-[#D94668] text-white border-[#D94668]'
-                            : over
-                            ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FCA5A5]'
-                            : done
-                            ? 'bg-[#ECFDF5] text-[#1F8A5B] border-[#9AD5B5]'
-                            : req
-                            ? 'bg-[#FFF7DF] text-[#2B1D16] border-[#E5A024]'
-                            : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: active ? '#FFFFFF' : def.color }}
-                        />
-                        <span>{def.shortName}</span>
-                        {req ? (
-                          <span className="font-mono-num opacity-90">
-                            {placed}/{req.count}
-                          </span>
-                        ) : over ? (
-                          <span className="font-mono-num opacity-90">×{placed}!</span>
-                        ) : null}
                       </button>
                     );
                   })}
-            </div>
+                  {writePresets.map((preset) => {
+                    const isReq =
+                      order?.requestedInscription?.toLowerCase() === preset.toLowerCase();
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setInscriptionInput(preset);
+                          onSetCakeInscription(preset);
+                        }}
+                        className={`min-h-[44px] px-2.5 rounded-lg text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
+                          isReq
+                            ? 'bg-[#FFF7DF] text-[#92400E] border-[#E5A024]'
+                            : 'bg-[#FAF3E8] text-[#2B1D16] border-[#DFCBB0]'
+                        }`}
+                      >
+                        {isReq ? `★ ${preset}` : preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={26}
+                    value={inscriptionInput}
+                    onChange={(e) => setInscriptionInput(e.target.value)}
+                    placeholder={`Write on ${pastryNoun.toLowerCase()}...`}
+                    className="flex-1 min-w-0 min-h-[44px] px-3 rounded-lg bg-white border border-[#DFCBB0] text-xs font-semibold text-[#2B1D16] placeholder:text-[#9A8170] focus:outline-none focus:border-[#D94668]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onSetCakeInscription(inscriptionInput)}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[#2B1D16] text-white text-xs font-bold whitespace-nowrap cursor-pointer active:scale-95"
+                  >
+                    Pipe
+                  </button>
+                  {snapshot.inscription && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInscriptionInput('');
+                        onClearCakeInscription();
+                      }}
+                      aria-label="Clear writing"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-[#F3E5D3] text-[#624B3D] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto pb-0.5">
+                {activeMobileDecorTab === 'frosting'
+                  ? FROSTING_ORDER.map((fid) => {
+                      const f = FROSTINGS[fid];
+                      const active = snapshot.activeTool === 'pipe' && snapshot.selectedFrosting === fid;
+                      const isRequested = order?.frostingId === fid;
+                      return (
+                        <button
+                          key={fid}
+                          type="button"
+                          onClick={() => onSelectFrosting(fid)}
+                          className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
+                              : 'bg-[#FAF3E8] text-[#2B1D16] border-[#DFCBB0]'
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
+                            style={{ backgroundColor: f.color }}
+                          />
+                          <span>{f.name.split(' ')[0]}</span>
+                          {isRequested && !active && <span className="text-[#D94668]">★</span>}
+                        </button>
+                      );
+                    })
+                  : TOPPING_ORDER.map((tid) => {
+                      const def = TOPPINGS[tid];
+                      const req = order?.toppings.find((t) => t.id === tid);
+                      const placed = snapshot.placedToppingsCount[tid] ?? 0;
+                      const over = Boolean(order?.exactToppings && placed > (req?.count ?? 0));
+                      const done = Boolean(
+                        req && (order?.exactToppings ? placed === req.count : placed >= req.count)
+                      );
+                      const active = snapshot.activeTool === 'topping' && snapshot.selectedTopping === tid;
+                      return (
+                        <button
+                          key={tid}
+                          type="button"
+                          onClick={() => onSelectTopping(tid)}
+                          className={`min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? 'bg-[#D94668] text-white border-[#D94668]'
+                              : over
+                              ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FCA5A5]'
+                              : done
+                              ? 'bg-[#ECFDF5] text-[#1F8A5B] border-[#9AD5B5]'
+                              : req
+                              ? 'bg-[#FFF7DF] text-[#2B1D16] border-[#E5A024]'
+                              : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: active ? '#FFFFFF' : def.color }}
+                          />
+                          <span>{def.shortName}</span>
+                          {req ? (
+                            <span className="font-mono-num opacity-90">
+                              {placed}/{req.count}
+                            </span>
+                          ) : over ? (
+                            <span className="font-mono-num opacity-90">×{placed}!</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+              </div>
+            )}
 
-            {/* DESKTOP FULL 2-ROW WORKBENCH */}
+            {/* DESKTOP FULL WORKBENCH */}
             <div className="hidden sm:block space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -762,7 +1180,10 @@ export function GameHUD({
                       <button
                         key={fid}
                         type="button"
-                        onClick={() => onSelectFrosting(fid)}
+                        onClick={() => {
+                          setDesktopWriteOpen(false);
+                          onSelectFrosting(fid);
+                        }}
                         className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
@@ -805,6 +1226,24 @@ export function GameHUD({
                   )}
                   <button
                     type="button"
+                    onClick={() => {
+                      const next = !desktopWriteOpen;
+                      setDesktopWriteOpen(next);
+                      if (next) onSelectWriteTool();
+                    }}
+                    className={`flex items-center gap-1 px-2.5 py-2 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      desktopWriteOpen || snapshot.activeTool === 'write'
+                        ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
+                        : order?.requestedInscription && !snapshot.inscription
+                        ? 'bg-[#FFF7DF] text-[#92400E] border-[#E5A024] animate-pulse'
+                        : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0] hover:bg-[#F3E5D3]'
+                    }`}
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    <span>Write</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={onApplyBaseFrosting}
                     className="flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#EAD7BE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
@@ -829,20 +1268,22 @@ export function GameHUD({
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={onToggleTurntable}
-                    className={`flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                      snapshot.turntableSpinning
-                        ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
-                        : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
-                    }`}
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    <span>{snapshot.turntableSpinning ? 'Spin On' : 'Spin'}</span>
-                  </button>
+                  {!isTrayItem && (
+                    <button
+                      type="button"
+                      onClick={onToggleTurntable}
+                      className={`flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                        snapshot.turntableSpinning
+                          ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
+                          : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
+                      }`}
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      <span>{snapshot.turntableSpinning ? 'Spin On' : 'Spin'}</span>
+                    </button>
+                  )}
 
-                  {save.upgrades.turntableLevel >= 2 && snapshot.turntableSpinning && (
+                  {!isTrayItem && save.upgrades.turntableLevel >= 2 && snapshot.turntableSpinning && (
                     <button
                       type="button"
                       onClick={() => onSetTurntableSpeed(snapshot.turntableSpeed > 0.6 ? 0.35 : 0.9)}
@@ -873,6 +1314,93 @@ export function GameHUD({
                 </div>
               </div>
 
+              {/* Desktop Collapsible Icing Calligraphy Bar */}
+              {(desktopWriteOpen || snapshot.activeTool === 'write') && (
+                <div className="pt-2 border-t border-[#EBDCC8] flex flex-wrap items-center gap-2 bg-[#FAF2E6]/75 rounded-xl p-2">
+                  <div className="flex items-center gap-1">
+                    {INSCRIPTION_INK_ORDER.map((inkId) => {
+                      const ink = INSCRIPTION_INKS[inkId];
+                      const active = snapshot.selectedInkId === inkId;
+                      return (
+                        <button
+                          key={inkId}
+                          type="button"
+                          onClick={() => onSetInscriptionInk(inkId)}
+                          title={ink.name}
+                          className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                            active
+                              ? 'bg-[#2B1D16] border-[#2B1D16]'
+                              : 'bg-white border-[#DFCBB0]'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/20"
+                            style={{ backgroundColor: ink.color }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {writePresets.map((preset) => {
+                      const isReq =
+                        order?.requestedInscription?.toLowerCase() === preset.toLowerCase();
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setInscriptionInput(preset);
+                            onSetCakeInscription(preset);
+                          }}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer ${
+                            isReq
+                              ? 'bg-[#FFF7DF] text-[#92400E] border-[#E5A024]'
+                              : 'bg-white text-[#2B1D16] border-[#DFCBB0] hover:bg-[#F5E9D8]'
+                          }`}
+                        >
+                          {isReq ? `★ ${preset}` : preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <input
+                      type="text"
+                      maxLength={26}
+                      value={inscriptionInput}
+                      onChange={(e) => setInscriptionInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') onSetCakeInscription(inscriptionInput);
+                      }}
+                      placeholder={`Write on ${pastryNoun.toLowerCase()}...`}
+                      className="w-44 px-2.5 py-1.5 rounded-lg bg-white border border-[#DFCBB0] text-xs font-semibold text-[#2B1D16] placeholder:text-[#9A8170] focus:outline-none focus:border-[#D94668]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSetCakeInscription(inscriptionInput)}
+                      className="px-3 py-1.5 rounded-lg bg-[#2B1D16] hover:bg-[#3F2B21] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      Pipe
+                    </button>
+                    {snapshot.inscription && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInscriptionInput('');
+                          onClearCakeInscription();
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#F3E5D3] hover:bg-[#E7D3BA] text-[#5C4436] text-xs font-semibold cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="pt-2 border-t border-[#EBDCC8] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 overflow-x-auto">
                   {TOPPING_ORDER.map((tid) => {
@@ -888,7 +1416,10 @@ export function GameHUD({
                       <button
                         key={tid}
                         type="button"
-                        onClick={() => onSelectTopping(tid)}
+                        onClick={() => {
+                          setDesktopWriteOpen(false);
+                          onSelectTopping(tid);
+                        }}
                         className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#D94668] text-white border-[#D94668]'
@@ -918,7 +1449,20 @@ export function GameHUD({
                   })}
                 </div>
 
-                <div className="flex items-center gap-3 ml-auto">
+                <div
+                  className={`flex items-center gap-2 ml-auto ${
+                    isLeftHanded ? 'flex-row-reverse ml-0 mr-auto' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={!snapshot.canUndoTopping}
+                    onClick={onUndoLastTopping}
+                    className="min-h-[40px] flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#5C4436] bg-[#FAF3E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] disabled:opacity-35 rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>Undo Topping</span>
+                  </button>
                   <span className="font-mono-num text-xs font-semibold text-[#624B3D] whitespace-nowrap">
                     Frost {snapshot.frostingCoverage}%
                   </span>
@@ -927,7 +1471,7 @@ export function GameHUD({
                     onClick={onServeCake}
                     className="flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>Serve Cake</span>
+                    <span>Serve {pastryNoun}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -936,6 +1480,49 @@ export function GameHUD({
           </div>
         )}
       </div>
+
+      {/* Expanded Customer Reference Photo Zoom Modal */}
+      {photoModalOpen && order?.hasReferencePhoto && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/70 backdrop-blur-xs p-4 safe-area-pad"
+          onClick={() => setPhotoModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[#2B1D16]">
+                Customer Reference Photo
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPhotoModalOpen(false)}
+                aria-label="Close reference photo"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ReferencePhotoCard
+              recipeId={order.recipeId}
+              frostingId={order.frostingId}
+              toppings={order.toppings}
+              inscription={order.requestedInscription}
+              source={order.referencePhotoSource ?? 'in_shop'}
+            />
+            <button
+              type="button"
+              onClick={() => setPhotoModalOpen(false)}
+              className="w-full min-h-[44px] rounded-xl bg-[#2B1D16] hover:bg-[#3F2B21] text-white text-sm font-bold cursor-pointer"
+            >
+              Back to Decorating
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

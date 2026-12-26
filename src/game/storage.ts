@@ -1,12 +1,29 @@
-import { createDailyChallengeForDate, ensureCurrentDailyChallenge, getTodayDateKey } from './challenges';
+import {
+  createDailyChallengeForDate,
+  createWeeklyChallengeForWeek,
+  ensureCurrentDailyChallenge,
+  ensureCurrentWeeklyChallenge,
+  getCurrentWeekKey,
+  getTodayDateKey,
+} from './challenges';
 import { DEFAULT_OWNED_COSMETICS, MOOD_TIME_ORDER } from './extras';
 import {
+  DEFAULT_UNLOCKED_PET_RECIPES,
+  PET_RECIPE_ORDER,
+  STAFF_ROLE_ORDER,
+  createDefaultStaff,
+} from './petsAndStaff';
+import {
+  AudioMode,
   BakeryThemeId,
   CounterStyleId,
+  DailyProgressReport,
   FestivalId,
+  Handedness,
   LightingAccentId,
   MoodTimeId,
   MusicTrackId,
+  PetRecipeId,
   RecipeId,
   SaveData,
   VenueId,
@@ -54,8 +71,66 @@ const VALID_LIGHTINGS: LightingAccentId[] = [
   'golden_lamps',
 ];
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function safeNonNegInt(v: unknown, fallback = 0): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(0, Math.floor(v));
+}
+
+function safeIntRange(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(v)));
+}
+
+function safeNumberMap<T extends string | number>(v: unknown): Record<T, number> {
+  const out: Record<string, number> = {};
+  if (!isPlainObject(v)) return out as Record<T, number>;
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+      out[k] = val;
+    }
+  }
+  return out as Record<T, number>;
+}
+
+export function createDailyProgressReport(dateKey = getTodayDateKey()): DailyProgressReport {
+  return {
+    dateKey,
+    ordersServed: 0,
+    perfectOrders: 0,
+    vipOrders: 0,
+    petOrdersServed: 0,
+    coinsEarned: 0,
+    staffAssistsUsed: 0,
+    callsAnswered: 0,
+    callsRepliedBusy: 0,
+  };
+}
+
+export function ensureCurrentDailyReport(saved?: Partial<DailyProgressReport> | null): DailyProgressReport {
+  const today = getTodayDateKey();
+  if (!isPlainObject(saved) || saved.dateKey !== today) {
+    return createDailyProgressReport(today);
+  }
+  return {
+    dateKey: today,
+    ordersServed: safeNonNegInt(saved.ordersServed),
+    perfectOrders: safeNonNegInt(saved.perfectOrders),
+    vipOrders: safeNonNegInt(saved.vipOrders),
+    petOrdersServed: safeNonNegInt(saved.petOrdersServed),
+    coinsEarned: safeNonNegInt(saved.coinsEarned),
+    staffAssistsUsed: safeNonNegInt(saved.staffAssistsUsed),
+    callsAnswered: safeNonNegInt(saved.callsAnswered),
+    callsRepliedBusy: safeNonNegInt(saved.callsRepliedBusy),
+  };
+}
+
 function createDefaultSave(): SaveData {
   const today = getTodayDateKey();
+  const weekKey = getCurrentWeekKey();
   return {
     coins: 65,
     xp: 0,
@@ -93,6 +168,8 @@ function createDefaultSave(): SaveData {
     muted: false,
     musicMuted: false,
     voiceMuted: false,
+    audioMode: 'full',
+    handedness: 'right',
     themeId: 'sakura_cafe',
     autoChangeTheme: true,
     moodTime: 'sunny_morning',
@@ -106,8 +183,10 @@ function createDefaultSave(): SaveData {
     musicAutoCycle: false,
     recipeStars: {},
     recipeHighScores: {},
+    recipeBakeCounts: {},
     tutorialCompleted: false,
     dailyChallenge: createDailyChallengeForDate(today),
+    weeklyChallenge: createWeeklyChallengeForWeek(weekKey),
     dailyStreakDays: 1,
     lastPlayDate: null,
     dailyBonusClaimedDate: null,
@@ -120,6 +199,17 @@ function createDefaultSave(): SaveData {
     },
     unlockedAchievements: [],
     claimedAchievements: [],
+    customerReviews: [],
+    discoveredSecretRecipes: [],
+    totalCoinsEarned: 65,
+    goldenCrustCount: 0,
+    oopsRecoveredCount: 0,
+    unlockedPetRecipes: [...DEFAULT_UNLOCKED_PET_RECIPES],
+    petOrdersServed: 0,
+    petAffectionPoints: 0,
+    staff: createDefaultStaff(),
+    chefAutoHelpPets: true,
+    dailyReport: createDailyProgressReport(today),
   };
 }
 
@@ -135,18 +225,25 @@ export function loadSaveData(): SaveData {
     if (!raw) {
       return createDefaultSave();
     }
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const rawParsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(rawParsed)) {
+      return createDefaultSave();
+    }
+    const parsed = rawParsed as Partial<SaveData>;
     const defaults = createDefaultSave();
-    const savedUnlocked = Array.isArray(parsed.unlockedRecipes) && parsed.unlockedRecipes.length > 0
-      ? (parsed.unlockedRecipes as RecipeId[])
-      : [...defaults.unlockedRecipes];
+    const savedUnlocked =
+      Array.isArray(parsed.unlockedRecipes) && parsed.unlockedRecipes.length > 0
+        ? parsed.unlockedRecipes.filter((r): r is RecipeId => typeof r === 'string')
+        : [...defaults.unlockedRecipes];
     // Ensure newly added free starter flavors are available for returning players too
     const unlocked = Array.from(new Set<RecipeId>([...defaults.unlockedRecipes, ...savedUnlocked]));
-    const parsedLevel = typeof parsed.level === 'number' ? Math.max(1, parsed.level) : 1;
-    const highestStageUnlocked =
-      typeof parsed.highestStageUnlocked === 'number'
-        ? Math.max(1, parsed.highestStageUnlocked)
-        : Math.max(1, parsedLevel);
+    const parsedLevel = safeIntRange(parsed.level, 1, 999, 1);
+    const highestStageUnlocked = safeIntRange(
+      parsed.highestStageUnlocked,
+      1,
+      999,
+      Math.max(1, parsedLevel)
+    );
 
     const themeId =
       parsed.themeId && VALID_THEMES.includes(parsed.themeId)
@@ -186,41 +283,55 @@ export function loadSaveData(): SaveData {
     const ownedCosmetics = Array.from(
       new Set<string>([
         ...DEFAULT_OWNED_COSMETICS,
-        ...(Array.isArray(parsed.ownedCosmetics) ? parsed.ownedCosmetics : []),
+        ...(Array.isArray(parsed.ownedCosmetics)
+          ? parsed.ownedCosmetics.filter((c): c is string => typeof c === 'string')
+          : []),
       ])
     );
-    const ordersServed = typeof parsed.ordersServed === 'number' ? parsed.ordersServed : 0;
+    const ordersServed = safeNonNegInt(parsed.ordersServed, 0);
+    const coins = safeNonNegInt(parsed.coins, defaults.coins);
+    const rawUpgrades: Record<string, unknown> = isPlainObject(parsed.upgrades) ? parsed.upgrades : {};
+    const rawBoosts: Record<string, unknown> = isPlainObject(parsed.boosts) ? parsed.boosts : {};
 
     return {
-      coins: typeof parsed.coins === 'number' ? parsed.coins : defaults.coins,
-      xp: typeof parsed.xp === 'number' ? parsed.xp : 0,
+      coins,
+      xp: safeNonNegInt(parsed.xp, 0),
       level: parsedLevel,
       highestStageUnlocked,
-      stageStars: parsed.stageStars ?? {},
-      highScores: parsed.highScores ?? {},
+      stageStars: safeNumberMap<number>(parsed.stageStars),
+      highScores: safeNumberMap<number>(parsed.highScores),
       ordersServed,
-      currentStreak: typeof parsed.currentStreak === 'number' ? parsed.currentStreak : 0,
-      bestStreak: typeof parsed.bestStreak === 'number' ? parsed.bestStreak : 0,
-      noBurnStreak: typeof parsed.noBurnStreak === 'number' ? parsed.noBurnStreak : 0,
-      bestNoBurnStreak: typeof parsed.bestNoBurnStreak === 'number' ? parsed.bestNoBurnStreak : 0,
-      vipOrdersCompleted:
-        typeof parsed.vipOrdersCompleted === 'number' ? parsed.vipOrdersCompleted : 0,
-      feverActivations:
-        typeof parsed.feverActivations === 'number' ? parsed.feverActivations : 0,
-      endlessHighScore:
-        typeof parsed.endlessHighScore === 'number' ? parsed.endlessHighScore : 0,
-      endlessBestOrders:
-        typeof parsed.endlessBestOrders === 'number' ? parsed.endlessBestOrders : 0,
+      currentStreak: safeNonNegInt(parsed.currentStreak, 0),
+      bestStreak: safeNonNegInt(parsed.bestStreak, 0),
+      noBurnStreak: safeNonNegInt(parsed.noBurnStreak, 0),
+      bestNoBurnStreak: safeNonNegInt(parsed.bestNoBurnStreak, 0),
+      vipOrdersCompleted: safeNonNegInt(parsed.vipOrdersCompleted, 0),
+      feverActivations: safeNonNegInt(parsed.feverActivations, 0),
+      endlessHighScore: safeNonNegInt(parsed.endlessHighScore, 0),
+      endlessBestOrders: safeNonNegInt(parsed.endlessBestOrders, 0),
       unlockedRecipes: unlocked,
       upgrades: {
-        mixerLevel: parsed.upgrades?.mixerLevel ?? 1,
-        ovenLevel: parsed.upgrades?.ovenLevel ?? 1,
-        turntableLevel: parsed.upgrades?.turntableLevel ?? 1,
-        patienceLevel: parsed.upgrades?.patienceLevel ?? 1,
+        mixerLevel: safeIntRange(rawUpgrades.mixerLevel, 1, 3, 1),
+        ovenLevel: safeIntRange(rawUpgrades.ovenLevel, 1, 3, 1),
+        turntableLevel: safeIntRange(rawUpgrades.turntableLevel, 1, 2, 1),
+        patienceLevel: safeIntRange(rawUpgrades.patienceLevel, 1, 3, 1),
       },
       muted: Boolean(parsed.muted),
       musicMuted: Boolean(parsed.musicMuted),
       voiceMuted: Boolean(parsed.voiceMuted),
+      audioMode: ((): AudioMode => {
+        if (
+          parsed.audioMode === 'full' ||
+          parsed.audioMode === 'sfx_only' ||
+          parsed.audioMode === 'mute'
+        ) {
+          return parsed.audioMode;
+        }
+        if (parsed.muted) return 'mute';
+        if (parsed.musicMuted) return 'sfx_only';
+        return 'full';
+      })(),
+      handedness: (parsed.handedness === 'left' ? 'left' : 'right') as Handedness,
       themeId,
       autoChangeTheme:
         typeof parsed.autoChangeTheme === 'boolean'
@@ -238,38 +349,72 @@ export function loadSaveData(): SaveData {
         typeof parsed.musicAutoCycle === 'boolean'
           ? parsed.musicAutoCycle
           : defaults.musicAutoCycle,
-      recipeStars: parsed.recipeStars ?? {},
-      recipeHighScores: parsed.recipeHighScores ?? {},
+      recipeStars: safeNumberMap<RecipeId>(parsed.recipeStars),
+      recipeHighScores: safeNumberMap<RecipeId>(parsed.recipeHighScores),
+      recipeBakeCounts: safeNumberMap<RecipeId>(parsed.recipeBakeCounts),
       tutorialCompleted:
         typeof parsed.tutorialCompleted === 'boolean'
           ? parsed.tutorialCompleted
           : ordersServed > 0,
       dailyChallenge: ensureCurrentDailyChallenge(parsed.dailyChallenge),
-      dailyStreakDays:
-        typeof parsed.dailyStreakDays === 'number' && parsed.dailyStreakDays >= 1
-          ? parsed.dailyStreakDays
-          : 1,
+      weeklyChallenge: ensureCurrentWeeklyChallenge(parsed.weeklyChallenge),
+      dailyStreakDays: safeIntRange(parsed.dailyStreakDays, 1, 9999, 1),
       lastPlayDate: typeof parsed.lastPlayDate === 'string' ? parsed.lastPlayDate : null,
       dailyBonusClaimedDate:
         typeof parsed.dailyBonusClaimedDate === 'string' ? parsed.dailyBonusClaimedDate : null,
       lastSpinDate: typeof parsed.lastSpinDate === 'string' ? parsed.lastSpinDate : null,
-      totalSpins: typeof parsed.totalSpins === 'number' ? parsed.totalSpins : 0,
+      totalSpins: safeNonNegInt(parsed.totalSpins, 0),
       boosts: {
-        patienceBoosts:
-          typeof parsed.boosts?.patienceBoosts === 'number' ? parsed.boosts.patienceBoosts : 0,
-        freeFrostingCoats:
-          typeof parsed.boosts?.freeFrostingCoats === 'number'
-            ? parsed.boosts.freeFrostingCoats
-            : 0,
-        freeSprinkles:
-          typeof parsed.boosts?.freeSprinkles === 'number' ? parsed.boosts.freeSprinkles : 0,
+        patienceBoosts: safeNonNegInt(rawBoosts.patienceBoosts, 0),
+        freeFrostingCoats: safeNonNegInt(rawBoosts.freeFrostingCoats, 0),
+        freeSprinkles: safeNonNegInt(rawBoosts.freeSprinkles, 0),
       },
       unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
-        ? parsed.unlockedAchievements
+        ? parsed.unlockedAchievements.filter((a): a is string => typeof a === 'string')
         : [],
       claimedAchievements: Array.isArray(parsed.claimedAchievements)
-        ? parsed.claimedAchievements
+        ? parsed.claimedAchievements.filter((a): a is string => typeof a === 'string')
         : [],
+      customerReviews: Array.isArray(parsed.customerReviews)
+        ? parsed.customerReviews.filter((r) => isPlainObject(r)).slice(0, 30)
+        : [],
+      discoveredSecretRecipes: Array.isArray(parsed.discoveredSecretRecipes)
+        ? parsed.discoveredSecretRecipes.filter((s): s is string => typeof s === 'string')
+        : [],
+      totalCoinsEarned: safeNonNegInt(parsed.totalCoinsEarned, coins),
+      goldenCrustCount: safeNonNegInt(parsed.goldenCrustCount, 0),
+      oopsRecoveredCount: safeNonNegInt(parsed.oopsRecoveredCount, 0),
+      unlockedPetRecipes: Array.from(
+        new Set<PetRecipeId>([
+          ...DEFAULT_UNLOCKED_PET_RECIPES,
+          ...(Array.isArray(parsed.unlockedPetRecipes)
+            ? parsed.unlockedPetRecipes.filter((id): id is PetRecipeId =>
+                PET_RECIPE_ORDER.includes(id as PetRecipeId)
+              )
+            : []),
+        ])
+      ),
+      petOrdersServed: safeNonNegInt(parsed.petOrdersServed, 0),
+      petAffectionPoints: safeNonNegInt(parsed.petAffectionPoints, 0),
+      staff: (() => {
+        const base = createDefaultStaff();
+        if (isPlainObject(parsed.staff)) {
+          for (const role of STAFF_ROLE_ORDER) {
+            const s = (parsed.staff as Record<string, unknown>)[role];
+            if (isPlainObject(s)) {
+              base[role] = {
+                hired: Boolean(s.hired),
+                level: safeIntRange(s.level, 1, 3, 1),
+                active: typeof s.active === 'boolean' ? s.active : true,
+              };
+            }
+          }
+        }
+        return base;
+      })(),
+      chefAutoHelpPets:
+        typeof parsed.chefAutoHelpPets === 'boolean' ? parsed.chefAutoHelpPets : true,
+      dailyReport: ensureCurrentDailyReport(parsed.dailyReport),
     };
   } catch {
     return createDefaultSave();

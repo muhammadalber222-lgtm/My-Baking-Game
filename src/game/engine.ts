@@ -4,6 +4,8 @@ import {
   FROSTING_ORDER,
   FROSTINGS,
   INGREDIENTS,
+  INSCRIPTION_INKS,
+  PRESET_INSCRIPTIONS,
   RECIPES,
   TOPPING_ORDER,
   TOPPINGS,
@@ -19,14 +21,34 @@ import {
   TURNTABLE_CENTER,
   VIRTUAL_H,
   VIRTUAL_W,
+  getPastryDecorZones,
+  getPastryShortNoun,
+  getPastryVisualKind,
   getToppingTrayPos,
+  isLocalPointOnPastry,
   renderGame,
 } from './renderer';
 import { applyOrderToDailyProgress } from './challenges';
-import { xpForNextLevel } from './storage';
+import {
+  buildShortReviewComment,
+  detectSecretRecipe,
+} from './extras';
+import {
+  PET_RECIPES,
+  STAFF_ROLE_ORDER,
+  STAFF_ROSTER,
+  generatePetOrder,
+  getDailyTeamBriefing,
+  getStaffChatDialogue,
+} from './petsAndStaff';
+import { ensureCurrentDailyReport, xpForNextLevel } from './storage';
 import { BAKERY_THEMES, THEME_ORDER } from './themes';
 import {
+  ActiveOopsEvent,
+  CakeInscription,
   CustomerOrder,
+  CustomerReviewEntry,
+  DailyProgressReport,
   DialogueMessage,
   DragItem,
   FrostingDot,
@@ -35,11 +57,17 @@ import {
   GamePhase,
   IncomingPhoneOrder,
   IngredientId,
+  InscriptionInkId,
+  KitchenActorState,
   Particle,
+  PetOrder,
   PlacedTopping,
   RecipeId,
+  RequiredTopping,
   SaveData,
   ScoreBreakdown,
+  ShiftEventId,
+  StaffRoleId,
   ToppingId,
   UISnapshot,
   VenueId,
@@ -120,12 +148,37 @@ export class BakingGameEngine {
   private endlessOrdersServed = 0;
   private lastScatterPt: { x: number; y: number } | null = null;
 
+  // Gameplay Twists, Mini-Games, Shift Events & Oops state
+  private shiftEvent: ShiftEventId = 'none';
+  private grabMiniGamePending = false;
+  private grabBonusCoins = 0;
+  private ovenMeterPos = 0.5;
+  private ovenMeterDir = 1;
+  private goldenCrustEarned = false;
+  private ovenPullFeedback: 'none' | 'golden_crust' | 'slightly_raw' | 'slightly_burnt' = 'none';
+  private activeOops: ActiveOopsEvent | null = null;
+  private oopsTriggeredThisOrder = false;
+  private oopsRecoveryCoins = 0;
+
+  // Separate Pet Treats Counter & Animated Chef/Staff Movement
+  private petOrders: PetOrder[] = [];
+  private petSpawnTimer = 6.5;
+  private kitchenActors: KitchenActorState[] = [];
+  private chefAutoPetBusy = false;
+  private staffTipNotice: string | null = null;
+  private staffTipTimer = 0;
+  private staffAssistCooldownSec = 0;
+  private lastAssistDisplaySec = 0;
+
   // Spoken dialogue & urgent phone delivery state
   private activeDialogue: DialogueMessage | null = null;
   private dialogueTimer = 0;
   private dialogueIdCounter = 1;
   private queuedChefReply: { text: string; delaySec: number; mood: DialogueMessage['mood'] } | null = null;
   private incomingCall: IncomingPhoneOrder | null = null;
+  private pendingRetryCall: IncomingPhoneOrder | null = null;
+  private phoneRetryTimer = 0;
+  private lastCallRingDisplaySec = -1;
   private nextPhoneCallTimer = 22;
   private phoneRingCount = 0;
   private phoneRingRepeatTimer = 0;
@@ -198,7 +251,7 @@ export class BakingGameEngine {
   private turntableAngle = 0;
   private turntableSpinning = false;
   private turntableSpeed = 0.45; // rad/s
-  private activeTool: 'pipe' | 'topping' = 'pipe';
+  private activeTool: 'pipe' | 'topping' | 'write' = 'pipe';
   private selectedFrosting: FrostingId = 'strawberry';
   private selectedTopping: ToppingId | null = null;
   private pipeBrushSize: 'wide' | 'fine' = 'wide';
@@ -207,7 +260,9 @@ export class BakingGameEngine {
   private currentStrokeCount = 0;
   private lastPipeLocal: { lx: number; ly: number } | null = null;
   private placedToppings: PlacedTopping[] = [];
-  private decorUndoStack: Array<'stroke' | 'topping'> = [];
+  private inscription: CakeInscription | null = null;
+  private selectedInkId: InscriptionInkId = 'chocolate';
+  private decorUndoStack: Array<'stroke' | 'topping' | 'inscription'> = [];
   private draggingTopping: { id: ToppingId; x: number; y: number } | null = null;
 
   // Serve
@@ -243,6 +298,7 @@ export class BakingGameEngine {
     voice.setMuted(initialSave.voiceMuted);
 
     this.initWaitingCustomers();
+    this.initPetCounterAndStaff();
     this.resetIngredients();
     this.bindEvents();
     this.handleResize();
@@ -258,6 +314,7 @@ export class BakingGameEngine {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
@@ -271,7 +328,244 @@ export class BakingGameEngine {
     sound.setTrack(nextSave.musicTrackId, false);
     sound.setAutoCycle(nextSave.musicAutoCycle);
     voice.setMuted(nextSave.voiceMuted);
+    this.syncKitchenActors();
     this.forceEmit = true;
+  }
+
+  private getStaffLevel(role: StaffRoleId): number {
+    const s = this.save.staff?.[role];
+    return s && s.hired && s.active ? s.level : 0;
+  }
+
+  private getActiveStaffRoles(): StaffRoleId[] {
+    return STAFF_ROLE_ORDER.filter((role) => this.getStaffLevel(role) > 0);
+  }
+
+  private withUpdatedDailyReport(
+    baseSave: SaveData,
+    updater: (prev: DailyProgressReport) => Partial<DailyProgressReport>
+  ): SaveData {
+    const current = ensureCurrentDailyReport(baseSave.dailyReport);
+    return {
+      ...baseSave,
+      dailyReport: {
+        ...current,
+        ...updater(current),
+      },
+    };
+  }
+
+  private getOvenSweetHalfWidth(): number {
+    const assistantLv = this.getStaffLevel('assistant_baker');
+    return 0.12 + assistantLv * 0.025;
+  }
+
+  private rollShiftEvent(stageLevel: number, isEndless: boolean): ShiftEventId {
+    if (!isEndless && stageLevel < 2 && this.ordersStartedCount < 2) return 'none';
+    const roll = Math.random();
+    if (roll < 0.22) return 'rush_hour';
+    if (roll < 0.4) return 'warm_lamp';
+    return 'none';
+  }
+
+  private initPetCounterAndStaff(): void {
+    // Seed 1 adorable waiting pet customer right away so the Pet Treats Counter feels alive
+    this.petOrders = [generatePetOrder(this.save.unlockedPetRecipes ?? [])];
+    this.petSpawnTimer = 11;
+    this.syncKitchenActors();
+  }
+
+  private syncKitchenActors(): void {
+    const existingMap = new Map(this.kitchenActors.map((a) => [a.id, a]));
+    const nextActors: KitchenActorState[] = [];
+
+    const headChef = existingMap.get('head_chef') ?? {
+      id: 'head_chef',
+      name: 'Fafa',
+      roleLabel: 'Head Chef',
+      x: 645,
+      y: 446,
+      targetX: 645,
+      targetY: 446,
+      facing: 1 as const,
+      walking: false,
+      carryingPetTreat: false,
+      station: 'bakery' as const,
+      shirtColor: '#FFFFFF',
+      apronColor: '#D94668',
+      hatColor: '#FFFFFF',
+    };
+    nextActors.push(headChef);
+
+    const homeCoords: Record<
+      StaffRoleId,
+      { x: number; y: number; station: KitchenActorState['station'] }
+    > = {
+      salesman: { x: 465, y: 448, station: 'front_counter' },
+      pet_attendant: { x: 1126, y: 448, station: 'pet_counter' },
+      assistant_baker: { x: 762, y: 446, station: 'oven' },
+      shift_manager: { x: 558, y: 448, station: 'bakery' },
+    };
+
+    for (const role of STAFF_ROLE_ORDER) {
+      const state = this.save.staff?.[role];
+      if (!state || !state.hired || !state.active) continue;
+      const def = STAFF_ROSTER[role];
+      const home = homeCoords[role];
+      const prev = existingMap.get(role);
+      nextActors.push(
+        prev ?? {
+          id: role,
+          name: def.name,
+          roleLabel: def.roleTitle.split(' ')[0],
+          x: home.x,
+          y: home.y,
+          targetX: home.x,
+          targetY: home.y,
+          facing: role === 'pet_attendant' ? -1 : 1,
+          walking: false,
+          carryingPetTreat: false,
+          station: home.station,
+          shirtColor: def.shirtColor,
+          apronColor: def.apronColor,
+          hatColor: def.hatColor,
+        }
+      );
+    }
+
+    this.kitchenActors = nextActors;
+  }
+
+  public completeIngredientGrab(caught: number, wrong: number): void {
+    if (!this.grabMiniGamePending) return;
+    this.grabMiniGamePending = false;
+    const netGood = Math.max(0, caught - wrong);
+    const smoothnessHeadStart = Math.min(26, netGood * 4);
+    this.grabBonusCoins = Math.max(0, caught * 4 - wrong * 2);
+    this.smoothness = Math.min(30, this.smoothness + smoothnessHeadStart);
+    if (smoothnessHeadStart > 0) {
+      sound.playOvenPerfectChime();
+      this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 16, 14, '#FCD34D');
+      this.showTempHint(
+        `Fresh Pantry Grab! +${smoothnessHeadStart}% batter boost & +${this.grabBonusCoins} bonus coins!`
+      );
+    } else if (wrong > 0) {
+      this.showTempHint('Oops, a couple silly items slipped in — no worries, mix away!');
+    }
+    this.emitSnapshot(true);
+  }
+
+  public recoverFromOops(): void {
+    if (!this.activeOops) return;
+    const kind = this.activeOops.id;
+    this.activeOops = null;
+    this.oopsRecoveryCoins += 8;
+    sound.playRecoverChime();
+    this.spawnSparkleBurst(
+      kind === 'whisk_splash' ? BOWL_CENTER.x : TURNTABLE_CENTER.x,
+      kind === 'whisk_splash' ? BOWL_CENTER.y - 12 : TURNTABLE_CENTER.y,
+      16,
+      '#34D399'
+    );
+    const updated: SaveData = {
+      ...this.save,
+      oopsRecoveredCount: (this.save.oopsRecoveredCount ?? 0) + 1,
+    };
+    this.save = updated;
+    this.onSaveChange(updated);
+    this.showTempHint(
+      kind === 'whisk_splash'
+        ? 'Sparkling clean! Quick Recovery +8 bonus coins!'
+        : 'Smoothed into a pro swirl! Quick Recovery +8 bonus coins!'
+    );
+    this.emitSnapshot(true);
+  }
+
+  public prepPetOrder(orderId: string): void {
+    sound.unlock();
+    const order = this.petOrders.find((p) => p.id === orderId);
+    if (!order) return;
+    const recipe = PET_RECIPES[order.recipeId];
+    const stepPct = Math.ceil(100 / Math.max(1, recipe.prepTapsNeeded));
+    order.prepProgress = Math.min(100, order.prepProgress + stepPct);
+
+    // Route Head Chef smoothly over to the Pet Treats Counter!
+    const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
+    if (headChef) {
+      headChef.targetX = 1104;
+      headChef.targetY = 448;
+      headChef.station = 'pet_counter';
+      headChef.carryingPetTreat = true;
+    }
+
+    if (order.prepProgress >= 100) {
+      this.completePetOrder(orderId, 'chef');
+    } else {
+      sound.playCatchGood();
+      this.spawnSparkleBurst(1128, 425, 6, recipe.colorAccent);
+      this.emitSnapshot(true);
+    }
+  }
+
+  private completePetOrder(orderId: string, servedBy: 'chef' | 'pet_attendant'): void {
+    const idx = this.petOrders.findIndex((p) => p.id === orderId);
+    if (idx === -1) return;
+    const [served] = this.petOrders.splice(idx, 1);
+    const petAttLv = this.getStaffLevel('pet_attendant');
+    const managerLv = this.getStaffLevel('shift_manager');
+    const petTipMult = 1 + (petAttLv === 1 ? 0.1 : petAttLv === 2 ? 0.25 : petAttLv >= 3 ? 0.45 : 0);
+    const mgrMult = 1 + managerLv * 0.15;
+    const timeRatio = served.patienceSec / Math.max(1, served.maxPatienceSec);
+    const speedBonus = timeRatio >= 0.4 ? 6 : 0;
+    const totalCoins = Math.round((served.rewardCoins + speedBonus) * petTipMult * mgrMult);
+
+    const updated = this.withUpdatedDailyReport(
+      {
+        ...this.save,
+        coins: this.save.coins + totalCoins,
+        totalCoinsEarned: (this.save.totalCoinsEarned ?? this.save.coins) + totalCoins,
+        petOrdersServed: (this.save.petOrdersServed ?? 0) + 1,
+        petAffectionPoints: (this.save.petAffectionPoints ?? 0) + served.affectionBonus,
+      },
+      (r) => ({
+        petOrdersServed: r.petOrdersServed + 1,
+        coinsEarned: r.coinsEarned + totalCoins,
+      })
+    );
+    this.save = updated;
+    this.onSaveChange(updated);
+
+    sound.playOvenPerfectChime();
+    this.spawnSparkleBurst(1128, 405, 16, '#86EFAC');
+    this.particles.push({
+      x: 1128,
+      y: 392,
+      vx: 0,
+      vy: -55,
+      size: 13,
+      color: '#F43F5E',
+      alpha: 1,
+      life: 0,
+      maxLife: 1.1,
+      gravity: -12,
+      shape: 'heart',
+      rot: 0,
+      vrot: 0,
+    });
+
+    const serverName = servedBy === 'pet_attendant' ? 'Maya (Pet Clerk)' : 'Chef Fafa';
+    this.staffTipNotice = `${serverName} served ${served.petName}! +${totalCoins}c & +${served.affectionBonus} ♥`;
+    this.staffTipTimer = 3.2;
+
+    // Return Head Chef to bakery station after serving
+    const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
+    if (headChef && servedBy === 'chef') {
+      headChef.carryingPetTreat = false;
+      headChef.targetX = this.phase === 'BAKE' ? 765 : 645;
+      headChef.station = this.phase === 'BAKE' ? 'oven' : 'bakery';
+    }
+
+    this.emitSnapshot(true);
   }
 
   public setSelectedRecipe(recipeId: RecipeId): void {
@@ -319,12 +613,15 @@ export class BakingGameEngine {
 
     this.isPaused = false;
     this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     this.impatientWarnedHalf = false;
     this.impatientWarnedLow = false;
     this.burntWarned = false;
     this.queuedChefReply = null;
 
     const preferred = useSelectedRecipe ? this.selectedRecipeId : null;
+    this.shiftEvent = this.rollShiftEvent(targetStage, false);
     this.order = generateCustomerOrder(
       this.save.unlockedRecipes,
       preferred,
@@ -333,8 +630,16 @@ export class BakingGameEngine {
       nextUp?.customer,
       this.save.upgrades.patienceLevel ?? 1
     );
+    this.order.shiftEvent = this.shiftEvent;
     this.selectedRecipeId = this.order.recipeId;
     this.rushTimeLeftSec = this.order.rushTimerSec;
+    this.grabMiniGamePending = false;
+    this.grabBonusCoins = 0;
+    this.goldenCrustEarned = false;
+    this.ovenPullFeedback = 'none';
+    this.activeOops = null;
+    this.oopsTriggeredThisOrder = false;
+    this.oopsRecoveryCoins = 0;
     this.phase = 'ORDER';
     this.score = null;
     this.particles = [];
@@ -367,12 +672,15 @@ export class BakingGameEngine {
     const nextUp = this.popNextWaitingCustomer();
     this.isPaused = false;
     this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     this.impatientWarnedHalf = false;
     this.impatientWarnedLow = false;
     this.burntWarned = false;
     this.queuedChefReply = null;
 
     const orderNum = this.endlessOrdersServed + 1;
+    this.shiftEvent = this.rollShiftEvent(orderNum + 1, true);
     this.order = generateCustomerOrder(
       this.save.unlockedRecipes,
       null,
@@ -382,8 +690,16 @@ export class BakingGameEngine {
       this.save.upgrades.patienceLevel ?? 1,
       { isEndless: true, endlessOrderNum: orderNum }
     );
+    this.order.shiftEvent = this.shiftEvent;
     this.selectedRecipeId = this.order.recipeId;
     this.rushTimeLeftSec = this.order.rushTimerSec;
+    this.grabMiniGamePending = false;
+    this.grabBonusCoins = 0;
+    this.goldenCrustEarned = false;
+    this.ovenPullFeedback = 'none';
+    this.activeOops = null;
+    this.oopsTriggeredThisOrder = false;
+    this.oopsRecoveryCoins = 0;
     this.phase = 'ORDER';
     this.score = null;
     this.particles = [];
@@ -433,15 +749,25 @@ export class BakingGameEngine {
   public useFreeSprinklesBoost(): void {
     const boosts = this.save.boosts;
     if (this.phase !== 'DECORATE' || !boosts || boosts.freeSprinkles <= 0) return;
-    const count = 3;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + 0.4;
-      const r = TURNTABLE_CENTER.cakeRadius * 0.46;
-      this.placeToppingAtScreenPoint(
-        'sprinkles',
-        TURNTABLE_CENTER.x + Math.cos(a) * r,
-        TURNTABLE_CENTER.y + Math.sin(a) * r
-      );
+    const recipe = this.getCurrentRecipe();
+    const zones = getPastryDecorZones(recipe);
+    if (zones.length > 1) {
+      for (let i = 0; i < Math.min(4, zones.length); i++) {
+        const z = zones[i];
+        this.placeToppingAtScreenPoint('sprinkles', TURNTABLE_CENTER.x + z.lx, TURNTABLE_CENTER.y + z.ly);
+      }
+    } else {
+      const count = 3;
+      const z = zones[0];
+      const ringR = Math.min(TURNTABLE_CENTER.cakeRadius * 0.46, z.rx * 0.56);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + 0.4;
+        this.placeToppingAtScreenPoint(
+          'sprinkles',
+          TURNTABLE_CENTER.x + Math.cos(a) * ringR,
+          TURNTABLE_CENTER.y + Math.sin(a) * ringR
+        );
+      }
     }
     sound.playSprinkleBurst();
     const updated: SaveData = {
@@ -450,7 +776,7 @@ export class BakingGameEngine {
     };
     this.save = updated;
     this.onSaveChange(updated);
-    this.showTempHint('Free Rainbow Sprinkles showered on top!');
+    this.showTempHint(`Free Rainbow Sprinkles showered onto the ${getPastryShortNoun(recipe).toLowerCase()}!`);
     this.emitSnapshot(true);
   }
 
@@ -466,25 +792,55 @@ export class BakingGameEngine {
     const levelDef = getLevelDef(targetStage);
     const rewardCoins = Math.round(recipe.baseCoins * levelDef.coinMultiplier * 1.15);
     const bonusCoins = Math.max(25, Math.round(rewardCoins * 0.45));
-    const urgentNotes = [
-      'Surprise party starts in 20 minutes — please bake and send express!',
-      'VIP family dinner arriving now! Need this dessert delivered super fast!',
-      'Office celebration right now — willing to pay huge express bonus!',
-      'Anniversary surprise! Please rush this fresh cake straight to our door!',
-    ];
 
+    const shuffledToppings = [...TOPPING_ORDER].sort(() => Math.random() - 0.5);
+    const toppings: RequiredTopping[] = shuffledToppings
+      .slice(0, Math.min(2, Math.max(1, levelDef.toppingTypes)))
+      .map((tid) => ({
+        id: tid,
+        count: Math.min(3, Math.max(2, levelDef.minToppingCount)),
+      }));
+
+    const hasReferencePhoto = Math.random() < 0.72;
+    const requestedInscription =
+      Math.random() < 0.65
+        ? PRESET_INSCRIPTIONS[Math.floor(Math.random() * PRESET_INSCRIPTIONS.length)]
+        : undefined;
+
+    const urgentNotes = hasReferencePhoto
+      ? [
+          `Just sent a photo to your bakery number! Can you make it look just like this picture?`,
+          `Hi Fafa Bakery! Check the picture I sent — need this fresh for our celebration!`,
+          `Sent you a reference photo on your number! Please rush it straight to our party!`,
+        ]
+      : [
+          'Surprise party starts in 20 minutes — please bake and send express!',
+          'VIP family dinner arriving now! Need this dessert delivered super fast!',
+          'Anniversary surprise! Please rush this fresh order straight to our door!',
+        ];
+
+    const ringMaxSec = 12;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     this.incomingCall = {
       id: `call-${Date.now()}`,
       customer,
       recipeId,
       frostingId,
+      toppings,
       rewardCoins,
       bonusCoins,
       urgentNote: urgentNotes[Math.floor(Math.random() * urgentNotes.length)],
       stageLevel: targetStage,
+      hasReferencePhoto,
+      requestedInscription,
+      ringTimeLeftSec: ringMaxSec,
+      ringMaxSec,
+      attemptNumber: 1,
     };
     this.phoneRingCount = 1;
-    this.phoneRingRepeatTimer = 6.2;
+    this.phoneRingRepeatTimer = 4.6;
+    this.lastCallRingDisplaySec = ringMaxSec;
     sound.playPhoneRing();
     this.emitSnapshot(true);
   }
@@ -493,8 +849,16 @@ export class BakingGameEngine {
     if (!this.incomingCall) return;
     const call = this.incomingCall;
     this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     sound.unlock();
+    voice.unlock();
     sound.playClick();
+
+    this.save = this.withUpdatedDailyReport(this.save, (r) => ({
+      callsAnswered: r.callsAnswered + 1,
+    }));
+    this.onSaveChange(this.save);
 
     this.isPaused = false;
     this.impatientWarnedHalf = false;
@@ -510,7 +874,13 @@ export class BakingGameEngine {
       call.stageLevel,
       call.customer,
       this.save.upgrades.patienceLevel ?? 1,
-      { isPhoneDelivery: true, frostingOverride: call.frostingId }
+      {
+        isPhoneDelivery: true,
+        frostingOverride: call.frostingId,
+        toppingsOverride: call.toppings,
+        hasReferencePhotoOverride: call.hasReferencePhoto,
+        requestedInscriptionOverride: call.requestedInscription,
+      }
     );
     this.selectedRecipeId = this.order.recipeId;
     this.rushTimeLeftSec = this.order.rushTimerSec;
@@ -518,23 +888,305 @@ export class BakingGameEngine {
     this.score = null;
     this.particles = [];
     this.updateViewportCamera();
-    this.speakCustomerOrder(this.order);
+    // Instant Chef Fafa greeting ("Hello, Fafa Bakery here!") followed seamlessly by customer!
+    this.speakPhoneCallConversation(this.order);
+    this.emitSnapshot(true);
+  }
+
+  public replyBusyToPhoneCall(preset: 'call_back_soon' | 'please_call_later'): void {
+    if (!this.incomingCall) return;
+    const call = this.incomingCall;
+    this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
+    sound.unlock();
+    voice.unlock();
+    sound.playClick();
+
+    this.save = this.withUpdatedDailyReport(this.save, (r) => ({
+      callsRepliedBusy: r.callsRepliedBusy + 1,
+    }));
+    this.onSaveChange(this.save);
+
+    const chefMsg =
+      preset === 'call_back_soon'
+        ? `Hi ${call.customer.name}! Fafa Bakery is busy right now — we'll call you back very soon!`
+        : `Hi ${call.customer.name}, we're handling a big rush right now! Please call us back in a few minutes!`;
+
+    this.sayDialogue('Chef Fafa (Message Sent)', 'chef', chefMsg, 'happy', 4.6);
+    this.staffTipNotice =
+      preset === 'call_back_soon'
+        ? `Quick reply sent to ${call.customer.name}: "Busy now, we'll call back soon!"`
+        : `Quick reply sent to ${call.customer.name}: "Please call back in a few minutes!"`;
+    this.staffTipTimer = 3.8;
+    this.nextPhoneCallTimer = 28;
     this.emitSnapshot(true);
   }
 
   public declinePhoneCall(): void {
     if (!this.incomingCall) return;
     this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     this.nextPhoneCallTimer = 42;
     sound.playClick();
+    this.emitSnapshot(true);
+  }
+
+  public talkToStaffMember(roleId: StaffRoleId): void {
+    const def = STAFF_ROSTER[roleId];
+    if (!def) return;
+    sound.unlock();
+    voice.unlock();
+    sound.playClick();
+
+    const { chefLine, staffLine } = getStaffChatDialogue(roleId, this.save);
+    voice.speakChefThenStaff(
+      chefLine,
+      def.gender,
+      staffLine,
+      def.voicePitchOffset,
+      () => {
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: 'Chef Fafa',
+          role: 'chef',
+          text: chefLine,
+          mood: 'happy',
+        };
+        this.dialogueTimer = 4.2;
+        this.emitSnapshot(true);
+      },
+      () => {
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: `${def.name} · ${def.roleTitle}`,
+          role: 'staff',
+          text: staffLine,
+          mood: 'happy',
+        };
+        this.dialogueTimer = 6.5;
+        this.emitSnapshot(true);
+      }
+    );
+  }
+
+  public requestDailyStaffBriefing(): void {
+    sound.unlock();
+    voice.unlock();
+    sound.playClick();
+
+    const { chefLine, spokesperson, teamLine } = getDailyTeamBriefing(this.save);
+    voice.speakChefThenStaff(
+      chefLine,
+      spokesperson.gender,
+      teamLine,
+      spokesperson.voicePitchOffset,
+      () => {
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: 'Chef Fafa',
+          role: 'chef',
+          text: chefLine,
+          mood: 'happy',
+        };
+        this.dialogueTimer = 4.0;
+        this.emitSnapshot(true);
+      },
+      () => {
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: `${spokesperson.name} (Daily Report)`,
+          role: 'staff',
+          text: teamLine,
+          mood: 'happy',
+        };
+        this.dialogueTimer = 7.2;
+        this.emitSnapshot(true);
+      }
+    );
+  }
+
+  public requestStaffHelp(): void {
+    if (this.isPaused || this.grabMiniGamePending) return;
+    const activeRoles = this.getActiveStaffRoles();
+    if (activeRoles.length === 0) {
+      this.showTempHint('Hire & activate any staff member in Team to get live station help!');
+      sound.playClick();
+      return;
+    }
+    if (this.staffAssistCooldownSec > 0) {
+      this.showTempHint(`Team is resetting tools — ready in ${Math.ceil(this.staffAssistCooldownSec)}s!`);
+      sound.playClick();
+      return;
+    }
+
+    // Pick best matching active staff member for the current phase (all hired staff are cross-trained!)
+    const preferenceByPhase: Record<string, StaffRoleId[]> = {
+      PREP_MIX: ['assistant_baker', 'shift_manager', 'salesman', 'pet_attendant'],
+      POUR: ['assistant_baker', 'shift_manager', 'pet_attendant', 'salesman'],
+      BAKE: ['assistant_baker', 'shift_manager', 'salesman', 'pet_attendant'],
+      DECORATE: ['shift_manager', 'assistant_baker', 'salesman', 'pet_attendant'],
+    };
+    const prefs = preferenceByPhase[this.phase] ?? STAFF_ROLE_ORDER;
+    const helperRole = prefs.find((r) => activeRoles.includes(r)) ?? activeRoles[0];
+    const helperDef = STAFF_ROSTER[helperRole];
+    const helperActor = this.kitchenActors.find((a) => a.id === helperRole);
+
+    let helpSummary = '';
+
+    if (this.phase === 'PREP_MIX') {
+      const recipe = this.getCurrentRecipe();
+      const missing = recipe.ingredients.filter((id) => !this.ingredientsAdded.includes(id));
+      if (helperActor) {
+        helperActor.targetX = 645;
+        helperActor.station = 'bakery';
+      }
+      if (missing.length > 0) {
+        const nextId = missing[0];
+        this.tryAddIngredient(nextId, BOWL_CENTER.x, BOWL_CENTER.y - 36);
+        helpSummary = `${helperDef.name} added ${INGREDIENTS[nextId].name} to the bowl!`;
+      } else if (this.smoothness < 100) {
+        this.smoothness = Math.min(100, this.smoothness + 48);
+        this.batterSpinVel = 11;
+        sound.playWhisk(1.1);
+        this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y, 14, '#FDE68A');
+        helpSummary = `${helperDef.name} whisked the batter silky smooth (${Math.round(this.smoothness)}%)!`;
+      } else {
+        helpSummary = `${helperDef.name}: Batter is ready — tap Next: Pour!`;
+      }
+    } else if (this.phase === 'POUR') {
+      if (helperActor) {
+        helperActor.targetX = 645;
+        helperActor.station = 'bakery';
+      }
+      if (this.pourProgress < 100) {
+        this.pourProgress = Math.min(100, this.pourProgress + 55);
+        sound.playBatterPour();
+        this.spawnSparkleBurst(POUR_MOLD_CENTER.x, POUR_MOLD_CENTER.y - 16, 12, '#FDE68A');
+        helpSummary = `${helperDef.name} poured the batter neatly (${Math.round(this.pourProgress)}%)!`;
+      } else {
+        helpSummary = `${helperDef.name}: Mold is filled — ready for the oven!`;
+      }
+    } else if (this.phase === 'BAKE') {
+      if (helperActor) {
+        helperActor.targetX = 785;
+        helperActor.station = 'oven';
+      }
+      const targetTemp = this.order?.targetTemp ?? this.getCurrentRecipe().targetTemp;
+      if (!this.panInOven && !this.bakeFinished) {
+        this.panInOven = true;
+        this.ovenPan.x = OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2;
+        this.ovenPan.y = OVEN_CHAMBER.y + OVEN_CHAMBER.h - 46;
+        sound.playRackClink();
+        helpSummary = `${helperDef.name} placed the pan neatly inside the oven!`;
+      } else if (!this.ovenDoorClosed && !this.bakeFinished) {
+        this.ovenDoorClosed = true;
+        if (this.ovenTemp === 0) {
+          this.ovenTemp = targetTemp;
+          this.lastBakeTemp = targetTemp;
+        }
+        sound.playOvenDoor(true, true);
+        sound.setOvenHum(this.ovenTemp, true);
+        helpSummary = `${helperDef.name} latched the oven door at ${this.ovenTemp}°C!`;
+      } else if (this.ovenTemp !== targetTemp && !this.bakeFinished) {
+        this.setOvenTemperature(targetTemp);
+        helpSummary = `${helperDef.name} calibrated the oven dial to ${targetTemp}°C!`;
+      } else if (this.panInOven && this.ovenDoorClosed && !this.bakeFinished) {
+        const perfectMin = this.order?.perfectMin ?? 0.55;
+        const perfectMax = this.order?.perfectMax ?? 0.8;
+        if (this.bakeProgress < perfectMin) {
+          this.bakeProgress = Math.min(perfectMin + 0.08, this.bakeProgress + 0.28);
+          this.ovenMeterPos = 0.5;
+          sound.playOvenPerfectChime();
+          helpSummary = `${helperDef.name} boosted oven airflow — almost Golden!`;
+        } else if (this.bakeProgress <= perfectMax + 0.05) {
+          this.ovenMeterPos = 0.5;
+          this.pullCakeOutOfOven();
+          helpSummary = `${helperDef.name} pulled it right on the Golden Crust mark!`;
+        } else {
+          this.pullCakeOutOfOven();
+          helpSummary = `${helperDef.name} pulled the pan out before it burned!`;
+        }
+      } else {
+        helpSummary = `${helperDef.name}: Baked and resting — tap Decorate!`;
+      }
+    } else if (this.phase === 'DECORATE' && this.order) {
+      if (helperActor) {
+        helperActor.targetX = 645;
+        helperActor.station = 'bakery';
+      }
+      const { coveragePct } = this.computeFrostingCoverage();
+      const placedCounts = this.getPlacedToppingsCounts();
+      const neededTopping = this.order.toppings.find((req) => (placedCounts[req.id] ?? 0) < req.count);
+      const needsInscription =
+        Boolean(this.order.requestedInscription) &&
+        (!this.inscription ||
+          this.inscription.text.trim().toLowerCase() !==
+            this.order.requestedInscription!.trim().toLowerCase());
+
+      if (coveragePct < 65) {
+        this.selectedFrosting = this.order.frostingId;
+        this.applyBaseFrosting();
+        helpSummary = `${helperDef.name} smoothed on the ${FROSTINGS[this.order.frostingId].name} coat!`;
+      } else if (neededTopping) {
+        const recipe = this.getCurrentRecipe();
+        const zones = getPastryDecorZones(recipe);
+        const deficit = Math.min(2, neededTopping.count - (placedCounts[neededTopping.id] ?? 0));
+        for (let i = 0; i < deficit; i++) {
+          const z = zones[(this.placedToppings.length + i) % zones.length];
+          const angle = (this.placedToppings.length + i) * 2.1;
+          const dist = Math.min(z.rx, z.ry) * (zones.length > 1 ? 0.26 : 0.44);
+          const lx = z.lx + Math.cos(angle) * dist;
+          const ly = z.ly + Math.sin(angle) * dist;
+          const cos = Math.cos(this.isTrayDecorItem() ? 0 : this.turntableAngle);
+          const sin = Math.sin(this.isTrayDecorItem() ? 0 : this.turntableAngle);
+          const sx = TURNTABLE_CENTER.x + lx * cos - ly * sin;
+          const sy = TURNTABLE_CENTER.y + lx * sin + ly * cos;
+          this.placeToppingAtScreenPoint(neededTopping.id, sx, sy);
+        }
+        helpSummary = `${helperDef.name} arranged ${deficit} ${TOPPINGS[neededTopping.id].name} neatly!`;
+      } else if (needsInscription && this.order.requestedInscription) {
+        this.selectedInkId =
+          this.selectedFrosting === 'chocolate' ? 'white_icing' : 'chocolate';
+        this.setCakeInscription(this.order.requestedInscription);
+        helpSummary = `${helperDef.name} piped "${this.order.requestedInscription}" cleanly!`;
+      } else {
+        this.spawnSparkleBurst(TURNTABLE_CENTER.x, TURNTABLE_CENTER.y, 16, '#FCD34D');
+        sound.playOvenPerfectChime();
+        helpSummary = `${helperDef.name}: Looks five-star ready — tap Serve!`;
+      }
+    } else {
+      return;
+    }
+
+    const totalLevels = activeRoles.reduce((sum, r) => sum + this.getStaffLevel(r), 0);
+    this.staffAssistCooldownSec = Math.max(3.5, 9 - totalLevels * 0.65);
+    this.lastAssistDisplaySec = Math.ceil(this.staffAssistCooldownSec);
+    this.staffTipNotice = helpSummary;
+    this.staffTipTimer = 3.5;
+    this.showTempHint(helpSummary);
+
+    this.save = this.withUpdatedDailyReport(this.save, (r) => ({
+      staffAssistsUsed: r.staffAssistsUsed + 1,
+    }));
+    this.onSaveChange(this.save);
+    voice.speakStaff(helperDef.gender, `Got it, Chef! ${helpSummary.replace(helperDef.name + ' ', 'I ')}`, helperDef.voicePitchOffset);
     this.emitSnapshot(true);
   }
 
   public replayActiveDialogue(): void {
     if (!this.activeDialogue) return;
     sound.unlock();
+    voice.unlock();
     if (this.activeDialogue.role === 'chef') {
       voice.speakChef(this.activeDialogue.text);
+    } else if (this.activeDialogue.role === 'staff') {
+      const matched = STAFF_ROLE_ORDER.find((r) =>
+        this.activeDialogue?.speaker.startsWith(STAFF_ROSTER[r].name)
+      );
+      const def = matched ? STAFF_ROSTER[matched] : STAFF_ROSTER.salesman;
+      voice.speakStaff(def.gender, this.activeDialogue.text, def.voicePitchOffset);
     } else if (this.order) {
       voice.speakCustomer(this.order.customer, this.activeDialogue.text, this.activeDialogue.mood === 'urgent');
     }
@@ -553,6 +1205,7 @@ export class BakingGameEngine {
     this.draggingTopping = null;
     if (paused) {
       sound.setOvenHum(0, false);
+      voice.stop();
     } else if (
       this.phase === 'BAKE' &&
       this.panInOven &&
@@ -560,7 +1213,7 @@ export class BakingGameEngine {
       this.ovenTemp > 0 &&
       !this.bakeFinished
     ) {
-      sound.setOvenHum(this.ovenTemp, false);
+      sound.setOvenHum(this.ovenTemp, true);
     }
     this.emitSnapshot(true);
   }
@@ -568,7 +1221,17 @@ export class BakingGameEngine {
   public restartCurrentOrder(): void {
     const stage = this.order?.stageLevel ?? this.selectedStageLevel;
     sound.setOvenHum(0, true);
+    voice.stop();
     this.isPaused = false;
+    this.activeDialogue = null;
+    this.dialogueTimer = 0;
+    this.queuedChefReply = null;
+    this.activeOops = null;
+    this.staffTipNotice = null;
+    this.staffTipTimer = 0;
+    this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     if (this.gameMode === 'endless') {
       this.startEndlessRush();
     } else {
@@ -586,14 +1249,20 @@ export class BakingGameEngine {
     this.activeDrag = null;
     this.draggingTopping = null;
     this.pointerDown = false;
+    this.activeDialogue = null;
+    this.dialogueTimer = 0;
     this.queuedChefReply = null;
+    this.activeOops = null;
+    this.incomingCall = null;
+    this.pendingRetryCall = null;
+    this.phoneRetryTimer = 0;
     this.nextPhoneCallTimer = 18;
     this.updateViewportCamera();
     this.emitSnapshot(true);
   }
 
   public acceptOrderAndStartPrep(): void {
-    if (!this.order) return;
+    if (!this.order || this.phase !== 'ORDER') return;
     sound.playClick();
     this.phase = 'PREP_MIX';
     this.updateViewportCamera();
@@ -605,6 +1274,18 @@ export class BakingGameEngine {
     this.eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
     this.pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
     this.customHint = '';
+    this.grabMiniGamePending = true;
+    this.grabBonusCoins = 0;
+    this.activeOops = null;
+    this.oopsTriggeredThisOrder = false;
+    this.oopsRecoveryCoins = 0;
+
+    const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
+    if (headChef) {
+      headChef.targetX = 645;
+      headChef.station = 'bakery';
+      headChef.carryingPetTreat = false;
+    }
 
     const recipe = RECIPES[this.order.recipeId];
     const reply = this.order.isPhoneDelivery
@@ -615,6 +1296,7 @@ export class BakingGameEngine {
   }
 
   public advanceToPour(): void {
+    if (this.phase !== 'PREP_MIX') return;
     sound.playClick();
     this.phase = 'POUR';
     this.updateViewportCamera();
@@ -637,6 +1319,7 @@ export class BakingGameEngine {
   }
 
   public advanceToBake(): void {
+    if (this.phase !== 'POUR') return;
     sound.playClick();
     sound.setOvenHum(0, false);
     this.phase = 'BAKE';
@@ -652,6 +1335,15 @@ export class BakingGameEngine {
     this.bakeTimerSec = 0;
     this.lastTickSecond = -1;
     this.perfectChimePlayed = false;
+    this.ovenMeterPos = 0.2;
+    this.ovenMeterDir = 1;
+    this.goldenCrustEarned = false;
+    this.ovenPullFeedback = 'none';
+    const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
+    if (headChef) {
+      headChef.targetX = 780;
+      headChef.station = 'oven';
+    }
     const panHome = this.isPortrait ? { x: 650, y: 632 } : { x: 215, y: 525 };
     this.ovenPan = {
       kind: 'pan',
@@ -670,7 +1362,7 @@ export class BakingGameEngine {
   public setOvenTemperature(temp: 0 | 160 | 180 | 200): void {
     if (this.phase !== 'BAKE') return;
     if (this.bakeFinished) {
-      // Clicking a temperature while the cake is resting on the rack puts it right back in at that temp!
+      // Clicking a temperature while resting on the rack sets that temp and slides pan back in (door stays open until closed!)
       if (temp > 0) {
         this.lastBakeTemp = temp;
         this.putCakeBackInOven();
@@ -682,14 +1374,26 @@ export class BakingGameEngine {
       this.lastBakeTemp = temp;
     }
     sound.playDialClick();
-    sound.setOvenHum(this.ovenTemp, this.ovenDoorClosed);
+    // Safety interlock: oven NEVER hums or starts heating until the oven door is physically closed!
+    if (this.ovenDoorClosed && this.panInOven && this.ovenTemp > 0) {
+      sound.setOvenHum(this.ovenTemp, true);
+    } else {
+      sound.setOvenHum(0, false);
+      if (temp > 0 && !this.ovenDoorClosed) {
+        this.showTempHint(
+          this.panInOven
+            ? `Dial set to ${temp}°C — close the oven door to start baking!`
+            : `Dial set to ${temp}°C — slide the pan inside & close the oven door to start!`
+        );
+      }
+    }
     this.emitSnapshot(true);
   }
 
   public toggleOvenDoor(): void {
     if (this.phase !== 'BAKE') return;
     if (this.panInOven && this.ovenDoorClosed && this.bakeProgress > 0.05) {
-      // Pull cake out of the oven!
+      // Pull pastry out of the oven!
       this.pullCakeOutOfOven();
       return;
     }
@@ -698,10 +1402,19 @@ export class BakingGameEngine {
       sound.playClick();
       return;
     }
-    const wasHot = this.ovenTemp > 0;
-    this.ovenDoorClosed = !this.ovenDoorClosed;
-    sound.playOvenDoor(this.ovenDoorClosed, wasHot);
-    sound.setOvenHum(this.ovenTemp, this.ovenDoorClosed);
+    const nextClosed = !this.ovenDoorClosed;
+    this.ovenDoorClosed = nextClosed;
+    const isNowHeating = nextClosed && this.panInOven && this.ovenTemp > 0;
+    sound.playOvenDoor(nextClosed, isNowHeating);
+    sound.setOvenHum(isNowHeating ? this.ovenTemp : 0, nextClosed);
+    if (nextClosed && this.panInOven) {
+      if (this.ovenTemp === 0) {
+        const target = this.order?.targetTemp ?? this.getCurrentRecipe().targetTemp;
+        this.showTempHint(`Door latched! Now set the oven dial to ${target}°C to start baking.`);
+      } else {
+        this.showTempHint(`Door closed — baking started at ${this.ovenTemp}°C!`);
+      }
+    }
     this.emitSnapshot(true);
   }
 
@@ -724,27 +1437,47 @@ export class BakingGameEngine {
     sound.playOvenDing();
 
     const status = this.getBakeStatus();
-    if (status === 'Perfect') {
-      this.spawnSparkleBurst(rackPos.x, rackPos.y - 20, 22, '#FCD34D');
-    } else if (status === 'Burnt') {
+    const halfW = this.getOvenSweetHalfWidth();
+    const inGreenMeter =
+      this.ovenMeterPos >= 0.5 - halfW && this.ovenMeterPos <= 0.5 + halfW;
+
+    if (inGreenMeter && this.bakeProgress >= 0.42 && this.bakeProgress <= 0.96) {
+      this.goldenCrustEarned = true;
+      this.ovenPullFeedback = 'golden_crust';
+      sound.playGoldenCrustFanfare();
+      this.spawnSparkleBurst(rackPos.x, rackPos.y - 24, 28, '#FCD34D');
+      this.showTempHint('GOLDEN CRUST! Stopped right in the green timing zone (+12 bonus coins)!');
+    } else if (status === 'Burnt' || this.bakeProgress > 0.96) {
+      this.goldenCrustEarned = false;
+      this.ovenPullFeedback = 'slightly_burnt';
       this.spawnSmoke(rackPos.x, rackPos.y - 30, 14);
+      this.showTempHint('Slightly charred! Toss & Bake Fresh or watch the green sweet-spot meter!');
+    } else if (status === 'Raw' || status === 'Underbaked' || this.ovenMeterPos < 0.5 - halfW) {
+      this.goldenCrustEarned = false;
+      this.ovenPullFeedback = 'slightly_raw';
+      this.showTempHint('Slightly raw! Tap Bake More to pop it back in & hit the green zone.');
+    } else {
+      this.goldenCrustEarned = false;
+      this.ovenPullFeedback = 'slightly_burnt';
+      if (status === 'Perfect') {
+        this.spawnSparkleBurst(rackPos.x, rackPos.y - 20, 18, '#FCD34D');
+      }
     }
     this.emitSnapshot(true);
   }
 
   public putCakeBackInOven(): void {
     if (this.phase !== 'BAKE' || !this.bakeFinished) return;
-    // Slide pan right back onto the oven rack and resume baking from exact progress (unlimited times!)
+    // Slide pan back onto the oven rack with door OPEN — player must close door to resume baking!
     this.bakeFinished = false;
     this.panInOven = true;
-    this.ovenDoorClosed = true;
+    this.ovenDoorClosed = false;
     this.ovenTemp = this.lastBakeTemp || this.order?.targetTemp || 180;
     this.ovenPan.x = OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2;
     this.ovenPan.y = OVEN_CHAMBER.y + OVEN_CHAMBER.h - 46;
     sound.playRackClink();
-    sound.playOvenDoor(true, true);
-    sound.setOvenHum(this.ovenTemp, true);
-    this.showTempHint('Back in the oven! Pull it out right inside the green Perfect zone.');
+    sound.setOvenHum(0, false);
+    this.showTempHint('Pan back on rack! Close the oven door to resume baking.');
     this.emitSnapshot(true);
   }
 
@@ -793,6 +1526,7 @@ export class BakingGameEngine {
   }
 
   public advanceToDecorate(): void {
+    if (this.phase !== 'BAKE') return;
     sound.setOvenHum(0, true);
     sound.playClick();
     this.phase = 'DECORATE';
@@ -809,9 +1543,28 @@ export class BakingGameEngine {
     this.frostingDots = [];
     this.frostingStrokeSizes = [];
     this.placedToppings = [];
+    this.inscription = null;
+    this.selectedInkId = this.selectedFrosting === 'chocolate' ? 'white_icing' : 'chocolate';
     this.decorUndoStack = [];
     this.lastPipeLocal = null;
     this.emitSnapshot(true);
+  }
+
+  private isTrayDecorItem(): boolean {
+    const kind = getPastryVisualKind(this.getCurrentRecipe());
+    return kind === 'cookies' || kind === 'croissants' || kind === 'cupcakes';
+  }
+
+  private screenToDecorLocal(sx: number, sy: number): { lx: number; ly: number } {
+    const dx = sx - TURNTABLE_CENTER.x;
+    const dy = sy - TURNTABLE_CENTER.y;
+    const angle = this.isTrayDecorItem() ? 0 : -this.turntableAngle;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return {
+      lx: dx * cos - dy * sin,
+      ly: dx * sin + dy * cos,
+    };
   }
 
   public setSelectedFrosting(id: FrostingId): void {
@@ -829,6 +1582,67 @@ export class BakingGameEngine {
     this.emitSnapshot(true);
   }
 
+  public selectWriteTool(): void {
+    this.activeTool = 'write';
+    this.selectedTopping = null;
+    sound.playClick();
+    this.emitSnapshot(true);
+  }
+
+  public setInscriptionInk(inkId: InscriptionInkId): void {
+    this.selectedInkId = inkId;
+    this.activeTool = 'write';
+    if (this.inscription) {
+      const ink = INSCRIPTION_INKS[inkId];
+      this.inscription = {
+        ...this.inscription,
+        inkId,
+        color: ink.color,
+        highlight: ink.highlight,
+        shadow: ink.shadow,
+      };
+    }
+    sound.playClick();
+    this.emitSnapshot(true);
+  }
+
+  public setCakeInscription(rawText: string): void {
+    if (this.phase !== 'DECORATE') return;
+    const clean = rawText.trim().slice(0, 26);
+    if (!clean) {
+      this.clearCakeInscription();
+      return;
+    }
+    const ink = INSCRIPTION_INKS[this.selectedInkId] ?? INSCRIPTION_INKS.chocolate;
+    const wasEmpty = !this.inscription;
+    this.inscription = {
+      text: clean,
+      inkId: ink.id,
+      color: ink.color,
+      highlight: ink.highlight,
+      shadow: ink.shadow,
+    };
+    if (wasEmpty) {
+      this.decorUndoStack.push('inscription');
+    }
+    sound.playPipeFrosting();
+    this.spawnSparkleBurst(TURNTABLE_CENTER.x, TURNTABLE_CENTER.y, 12, ink.highlight);
+    this.emitSnapshot(true);
+  }
+
+  public clearCakeInscription(): void {
+    if (!this.inscription) return;
+    this.inscription = null;
+    for (let i = this.decorUndoStack.length - 1; i >= 0; i--) {
+      if (this.decorUndoStack[i] === 'inscription') {
+        this.decorUndoStack.splice(i, 1);
+        break;
+      }
+    }
+    sound.playClick();
+    this.emitSnapshot(true);
+  }
+
   public setPipeBrushSize(size: 'wide' | 'fine'): void {
     this.pipeBrushSize = size;
     this.activeTool = 'pipe';
@@ -840,27 +1654,77 @@ export class BakingGameEngine {
   public applyBaseFrosting(): void {
     if (this.phase !== 'DECORATE') return;
     const f = FROSTINGS[this.selectedFrosting];
+    const recipe = this.getCurrentRecipe();
+    const kind = getPastryVisualKind(recipe);
+    const zones = getPastryDecorZones(recipe);
     let added = 0;
-    // Lay down a lush spiral buttercream base coat across the cake
-    const maxR = TURNTABLE_CENTER.cakeRadius - 22;
-    const totalPoints = 115;
-    for (let i = 0; i < totalPoints; i++) {
-      const t = i / (totalPoints - 1);
-      const r = t * maxR;
-      const a = t * Math.PI * 11;
-      const lx = Math.cos(a) * r;
-      const ly = Math.sin(a) * r;
-      this.frostingDots.push({
-        lx,
-        ly,
-        color: f.color,
-        highlight: f.highlight,
-        shadow: f.shadow,
-        radius: 23,
-        frostingId: f.id,
-      });
-      added++;
+
+    if (kind === 'croissants') {
+      // Pipe realistic diagonal pastry glaze ribbons across each of the 4 croissants!
+      for (const z of zones) {
+        const steps = 18;
+        const rot = z.rot ?? 0;
+        for (let i = 0; i < steps; i++) {
+          const u = i / (steps - 1) - 0.5;
+          const bx = u * (z.rx * 1.42);
+          const by = Math.sin(i * 1.5) * (z.ry * 0.44);
+          const lx = z.lx + bx * Math.cos(rot) - by * Math.sin(rot);
+          const ly = z.ly + bx * Math.sin(rot) + by * Math.cos(rot);
+          this.frostingDots.push({
+            lx,
+            ly,
+            color: f.color,
+            highlight: f.highlight,
+            shadow: f.shadow,
+            radius: 10,
+            frostingId: f.id,
+          });
+          added++;
+        }
+      }
+    } else if (kind === 'cookies' || kind === 'cupcakes') {
+      // Pipe a neat spiral royal-icing coat or whipped buttercream rosette on EACH cookie / cupcake!
+      for (const z of zones) {
+        const maxR = Math.max(12, z.rx - 13);
+        const totalPoints = 22;
+        for (let i = 0; i < totalPoints; i++) {
+          const t = i / (totalPoints - 1);
+          const r = t * maxR;
+          const a = t * Math.PI * 5.6;
+          this.frostingDots.push({
+            lx: z.lx + Math.cos(a) * r,
+            ly: z.ly + Math.sin(a) * r,
+            color: f.color,
+            highlight: f.highlight,
+            shadow: f.shadow,
+            radius: kind === 'cookies' ? 14 : 15.5,
+            frostingId: f.id,
+          });
+          added++;
+        }
+      }
+    } else {
+      // Lush buttercream / glaze spiral across single Cake, Tart, or Pudding
+      const z = zones[0];
+      const maxR = Math.max(58, z.rx - 20);
+      const totalPoints = 115;
+      for (let i = 0; i < totalPoints; i++) {
+        const t = i / (totalPoints - 1);
+        const r = t * maxR;
+        const a = t * Math.PI * 11;
+        this.frostingDots.push({
+          lx: z.lx + Math.cos(a) * r,
+          ly: z.ly + Math.sin(a) * r,
+          color: f.color,
+          highlight: f.highlight,
+          shadow: f.shadow,
+          radius: kind === 'pudding' ? 19 : 23,
+          frostingId: f.id,
+        });
+        added++;
+      }
     }
+
     this.frostingStrokeSizes.push(added);
     this.decorUndoStack.push('stroke');
     sound.playAutoFrost();
@@ -869,12 +1733,24 @@ export class BakingGameEngine {
   }
 
   public toggleTurntableSpin(): void {
+    if (this.isTrayDecorItem()) {
+      this.turntableSpinning = false;
+      this.turntableAngle = 0;
+      this.emitSnapshot(true);
+      return;
+    }
     this.turntableSpinning = !this.turntableSpinning;
     sound.playClick();
     this.emitSnapshot(true);
   }
 
   public setTurntableSpeed(speed: number): void {
+    if (this.isTrayDecorItem()) {
+      this.turntableSpinning = false;
+      this.turntableAngle = 0;
+      this.emitSnapshot(true);
+      return;
+    }
     this.turntableSpeed = speed;
     this.turntableSpinning = speed > 0;
     sound.playClick();
@@ -887,10 +1763,25 @@ export class BakingGameEngine {
     sound.playClick();
     if (last === 'topping') {
       this.placedToppings.pop();
+    } else if (last === 'inscription') {
+      this.inscription = null;
     } else if (last === 'stroke') {
       const count = this.frostingStrokeSizes.pop() ?? 0;
       if (count > 0) {
         this.frostingDots.splice(Math.max(0, this.frostingDots.length - count), count);
+      }
+    }
+    this.emitSnapshot(true);
+  }
+
+  public undoLastTopping(): void {
+    if (this.placedToppings.length === 0) return;
+    sound.playClick();
+    this.placedToppings.pop();
+    for (let i = this.decorUndoStack.length - 1; i >= 0; i--) {
+      if (this.decorUndoStack[i] === 'topping') {
+        this.decorUndoStack.splice(i, 1);
+        break;
       }
     }
     this.emitSnapshot(true);
@@ -901,12 +1792,13 @@ export class BakingGameEngine {
     this.frostingDots = [];
     this.frostingStrokeSizes = [];
     this.placedToppings = [];
+    this.inscription = null;
     this.decorUndoStack = [];
     this.emitSnapshot(true);
   }
 
   public serveCake(): void {
-    if (!this.order) return;
+    if (!this.order || this.phase !== 'DECORATE') return;
     this.phase = 'SERVE';
     this.updateViewportCamera();
     this.pointerDown = false;
@@ -1035,10 +1927,47 @@ export class BakingGameEngine {
 
     const completedVip = Boolean(this.order.isVip && score.stars >= 3 && score.bakingStatus !== 'Burnt');
 
+    // Secret Recipe discovery tracking
+    const nextSecrets = [...(this.save.discoveredSecretRecipes ?? [])];
+    if (
+      score.secretRecipeDiscovered &&
+      !nextSecrets.includes(score.secretRecipeDiscovered.id)
+    ) {
+      nextSecrets.push(score.secretRecipeDiscovered.id);
+      score.secretRecipeDiscovered.isFirstDiscovery = true;
+    }
+
+    // Build & store funny Customer Review on the Reviews Wall (keep latest 30)
+    const recipeDef = RECIPES[this.order.recipeId];
+    const now = new Date();
+    const dateLabel = now.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const newReview: CustomerReviewEntry = {
+      id: `rev-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      customerName: this.order.customer.name,
+      customerTitle: this.order.customer.title,
+      recipeId: this.order.recipeId,
+      recipeName: recipeDef.name,
+      stars: score.stars,
+      comment: buildShortReviewComment(
+        score.stars,
+        recipeDef.name,
+        this.placedToppings.length,
+        Boolean(score.goldenCrustBonus),
+        score.secretRecipeDiscovered?.title
+      ),
+      dateLabel,
+      goldenCrust: Boolean(score.goldenCrustBonus),
+      secretRecipeTitle: score.secretRecipeDiscovered?.title,
+    };
+    const nextReviews = [newReview, ...(this.save.customerReviews ?? [])].slice(0, 30);
+
+    const prevRecipeBakes = this.save.recipeBakeCounts?.[this.order.recipeId] ?? 0;
+
     const updatedSave: SaveData = {
       ...this.save,
       ...dailyProgress,
       coins: this.save.coins + score.coinsEarned,
+      totalCoinsEarned: (this.save.totalCoinsEarned ?? this.save.coins) + score.coinsEarned,
       xp: nextXp,
       level: nextLevel,
       highestStageUnlocked: nextHighestStage,
@@ -1062,6 +1991,10 @@ export class BakingGameEngine {
         ...(this.save.recipeHighScores ?? {}),
         [this.order.recipeId]: Math.max(prevRecipeHigh, score.totalPct),
       },
+      recipeBakeCounts: {
+        ...(this.save.recipeBakeCounts ?? {}),
+        [this.order.recipeId]: prevRecipeBakes + 1,
+      },
       ordersServed: this.save.ordersServed + 1,
       currentStreak: nextStreak,
       bestStreak: Math.max(this.save.bestStreak, nextStreak),
@@ -1076,12 +2009,26 @@ export class BakingGameEngine {
         [this.order.recipeId]: Math.max(prevBestStars, score.stars),
       },
       tutorialCompleted: this.save.tutorialCompleted || this.order.stageLevel === 1,
+      customerReviews: nextReviews,
+      discoveredSecretRecipes: nextSecrets,
+      goldenCrustCount:
+        (this.save.goldenCrustCount ?? 0) + (score.goldenCrustBonus ? 1 : 0),
     };
+    const finalUpdatedSave = this.withUpdatedDailyReport(updatedSave, (r) => ({
+      ordersServed: r.ordersServed + 1,
+      perfectOrders: r.perfectOrders + (isPerfectOrder ? 1 : 0),
+      vipOrders: r.vipOrders + (completedVip ? 1 : 0),
+      coinsEarned: r.coinsEarned + score.coinsEarned,
+    }));
     this.isPaused = false;
-    this.save = updatedSave;
-    this.onSaveChange(updatedSave);
+    this.save = finalUpdatedSave;
+    this.onSaveChange(finalUpdatedSave);
 
-    if (score.vipDoubleCoins) {
+    if (score.secretRecipeDiscovered) {
+      sound.playSecretUnlock();
+      this.spawnServeCelebration();
+      this.spawnSparkleBurst(325, 320, 32, '#A78BFA');
+    } else if (score.vipDoubleCoins) {
       sound.playVipFanfare();
       this.spawnServeCelebration();
       this.spawnSparkleBurst(325, 340, 28, '#FCD34D');
@@ -1210,21 +2157,72 @@ export class BakingGameEngine {
     }
   }
 
-  private speakCustomerOrder(order: CustomerOrder): void {
+  private buildCustomerOrderLine(order: CustomerOrder): string {
     const recipe = RECIPES[order.recipeId];
     const frosting = FROSTINGS[order.frostingId];
     const toppingsText = order.toppings
       .map((t) => `${t.count} ${TOPPINGS[t.id].name.toLowerCase()}`)
       .join(' and ');
-    const text = order.isPhoneDelivery
-      ? `Hello Bakery! This is ${order.customer.name} calling for urgent express delivery! Please send a ${recipe.name} with ${frosting.name} frosting and ${toppingsText} right away!`
-      : `Hello Chef! I'd love a ${recipe.name} with ${frosting.name} frosting and ${toppingsText}, please!`;
+
+    const photoNote = order.hasReferencePhoto
+      ? order.isPhoneDelivery
+        ? ' I just sent a reference photo to your number — please make it just like the picture.'
+        : ' Look at this photo on my phone — can you make it just like this?'
+      : '';
+    const writeNote = order.requestedInscription
+      ? ` And please write "${order.requestedInscription}" on top!`
+      : '';
+
+    if (order.isPhoneDelivery) {
+      return `Hi! This is ${order.customer.name}. I'd like to order ${recipe.name} with ${frosting.name} frosting and ${toppingsText}.${photoNote}${writeNote}`;
+    }
+    return `Hello! I'd love ${recipe.name} with ${frosting.name} frosting and ${toppingsText}, please.${photoNote}${writeNote}`;
+  }
+
+  private speakPhoneCallConversation(order: CustomerOrder): void {
+    const chefGreeting = 'Hello! Fafa Bakery here, how can I help you?';
+    const customerReply = this.buildCustomerOrderLine(order);
+
+    voice.speakChefThenCustomer(
+      chefGreeting,
+      order.customer,
+      customerReply,
+      true,
+      () => {
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: 'Chef Fafa (Phone)',
+          role: 'chef',
+          text: chefGreeting,
+          mood: 'happy',
+        };
+        this.dialogueTimer = 3.5;
+        this.forceEmit = true;
+      },
+      () => {
+        if (this.order?.id !== order.id) return;
+        this.activeDialogue = {
+          id: this.dialogueIdCounter++,
+          speaker: `${order.customer.name} (Phone)`,
+          role: 'phone',
+          text: customerReply,
+          mood: 'urgent',
+        };
+        this.dialogueTimer = 6.2;
+        this.forceEmit = true;
+      }
+    );
+  }
+
+  private speakCustomerOrder(order: CustomerOrder): void {
+    voice.unlock();
+    const text = this.buildCustomerOrderLine(order);
     this.sayDialogue(
       order.isPhoneDelivery ? `${order.customer.name} (Phone)` : order.customer.name,
       order.isPhoneDelivery ? 'phone' : 'customer',
       text,
       order.isPhoneDelivery ? 'urgent' : 'neutral',
-      5.5
+      5.8
     );
   }
 
@@ -1404,6 +2402,7 @@ export class BakingGameEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
@@ -1514,6 +2513,8 @@ export class BakingGameEngine {
 
   private handlePointerDown = (e: PointerEvent): void => {
     sound.unlock();
+    voice.unlock();
+    if (this.isPaused || this.grabMiniGamePending) return;
     const pt = this.clientToVirtual(e.clientX, e.clientY);
     this.pointerX = pt.x;
     this.pointerY = pt.y;
@@ -1608,14 +2609,14 @@ export class BakingGameEngine {
         }
       }
 
-      // 2. Tap on cake: either place selected topping OR pipe frosting!
-      const dist = Math.hypot(pt.x - TURNTABLE_CENTER.x, pt.y - TURNTABLE_CENTER.y);
-      if (dist <= TURNTABLE_CENTER.cakeRadius - 4) {
+      // 2. Tap on pastry: either place selected topping OR pipe frosting!
+      const recipe = this.getCurrentRecipe();
+      const { lx, ly } = this.screenToDecorLocal(pt.x, pt.y);
+      if (isLocalPointOnPastry(recipe, lx, ly, 8)) {
         if (this.activeTool === 'topping' && this.selectedTopping) {
           this.placeToppingAtScreenPoint(this.selectedTopping, pt.x, pt.y);
           this.lastScatterPt = { x: pt.x, y: pt.y };
-        } else {
-          this.activeTool = 'pipe';
+        } else if (this.activeTool === 'pipe') {
           this.currentStrokeCount = 0;
           this.lastPipeLocal = null;
           this.pipeAtScreenPoint(pt.x, pt.y);
@@ -1625,6 +2626,7 @@ export class BakingGameEngine {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.isPaused || this.grabMiniGamePending) return;
     const pt = this.clientToVirtual(e.clientX, e.clientY);
     const dx = pt.x - this.pointerX;
     const dy = pt.y - this.pointerY;
@@ -1671,14 +2673,38 @@ export class BakingGameEngine {
               : this.save.upgrades.mixerLevel === 2
               ? 1.4
               : 1.85;
+          const assistantLv = this.getStaffLevel('assistant_baker');
+          const staffMixMult =
+            assistantLv === 1 ? 1.25 : assistantLv === 2 ? 1.5 : assistantLv >= 3 ? 1.8 : 1.0;
           const levelMixMult = this.order?.mixEffortMult ?? 1.0;
-          const effort = (circularBoost + linearFallback) * 0.14 * mixerMult * levelMixMult;
+          const effort =
+            (circularBoost + linearFallback) * 0.14 * mixerMult * staffMixMult * levelMixMult;
 
           if (effort > 0.08 && this.smoothness < 100) {
             const wasComplete = this.smoothness >= 100;
             this.smoothness = Math.min(100, this.smoothness + effort);
             this.batterSpinVel = Math.max(-10, Math.min(10, this.batterSpinVel + deltaA * 6));
             sound.playWhisk(Math.min(1, linearMove / 22));
+
+            // Occasional funny recoverable Whisk Splash Oops moment!
+            if (
+              !this.oopsTriggeredThisOrder &&
+              !this.activeOops &&
+              this.smoothness > 34 &&
+              this.smoothness < 82 &&
+              Math.random() < 0.012
+            ) {
+              this.oopsTriggeredThisOrder = true;
+              this.activeOops = {
+                id: 'whisk_splash',
+                title: 'Oops! Whisk Splash!',
+                subtitle: 'A giggle-worthy blob of batter hopped onto the counter!',
+                buttonLabel: 'Quick Wipe (+8c)',
+              };
+              sound.playOopsSplash();
+              this.spawnSplash(BOWL_CENTER.x, BOWL_CENTER.y - 30, '#FFF6D8', 18);
+              this.forceEmit = true;
+            }
 
             // Tactile batter splash droplets
             if (Math.random() < 0.45) {
@@ -1724,9 +2750,10 @@ export class BakingGameEngine {
         this.activeTool === 'topping' &&
         (this.selectedTopping === 'sprinkles' || this.selectedTopping === 'choco_chips')
       ) {
-        // Smooth drag-to-scatter sprinkles & chocolate chips on touch screens!
-        const distFromCenter = Math.hypot(pt.x - TURNTABLE_CENTER.x, pt.y - TURNTABLE_CENTER.y);
-        if (distFromCenter <= TURNTABLE_CENTER.cakeRadius - 8) {
+        // Smooth drag-to-scatter sprinkles & chocolate chips across exact pastry silhouettes!
+        const recipe = this.getCurrentRecipe();
+        const { lx, ly } = this.screenToDecorLocal(pt.x, pt.y);
+        if (isLocalPointOnPastry(recipe, lx, ly, 4)) {
           const moved = this.lastScatterPt
             ? Math.hypot(pt.x - this.lastScatterPt.x, pt.y - this.lastScatterPt.y)
             : 999;
@@ -1770,15 +2797,15 @@ export class BakingGameEngine {
         this.bakeFinished = false;
         sound.playRackClink();
         this.spawnSparkleBurst(OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2, OVEN_CHAMBER.y + 150, 10, '#FDE68A');
+        this.showTempHint('Pan is inside! Now close the oven door to start baking.');
         this.emitSnapshot(true);
       }
       this.activeDrag = null;
     } else if (this.phase === 'DECORATE') {
       if (this.draggingTopping) {
-        const dx = this.draggingTopping.x - TURNTABLE_CENTER.x;
-        const dy = this.draggingTopping.y - TURNTABLE_CENTER.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= TURNTABLE_CENTER.cakeRadius - 4) {
+        const recipe = this.getCurrentRecipe();
+        const { lx, ly } = this.screenToDecorLocal(this.draggingTopping.x, this.draggingTopping.y);
+        if (isLocalPointOnPastry(recipe, lx, ly, 10)) {
           this.placeToppingAtScreenPoint(
             this.draggingTopping.id,
             this.draggingTopping.x,
@@ -1798,12 +2825,7 @@ export class BakingGameEngine {
   };
 
   private placeToppingAtScreenPoint(id: ToppingId, sx: number, sy: number): void {
-    const dx = sx - TURNTABLE_CENTER.x;
-    const dy = sy - TURNTABLE_CENTER.y;
-    const cos = Math.cos(-this.turntableAngle);
-    const sin = Math.sin(-this.turntableAngle);
-    const lx = dx * cos - dy * sin;
-    const ly = dx * sin + dy * cos;
+    const { lx, ly } = this.screenToDecorLocal(sx, sy);
 
     this.placedToppings.push({
       id,
@@ -1942,21 +2964,12 @@ export class BakingGameEngine {
   }
 
   private pipeAtScreenPoint(px: number, py: number): void {
-    let dx = px - TURNTABLE_CENTER.x;
-    let dy = py - TURNTABLE_CENTER.y;
-    const dist = Math.hypot(dx, dy);
-    const maxR = TURNTABLE_CENTER.cakeRadius - 10;
-    if (dist > TURNTABLE_CENTER.cakeRadius + 18) return;
-    if (dist > maxR) {
-      const clampScale = maxR / dist;
-      dx *= clampScale;
-      dy *= clampScale;
+    const recipe = this.getCurrentRecipe();
+    const { lx, ly } = this.screenToDecorLocal(px, py);
+    if (!isLocalPointOnPastry(recipe, lx, ly, 6)) {
+      this.lastPipeLocal = null;
+      return;
     }
-
-    const cos = Math.cos(-this.turntableAngle);
-    const sin = Math.sin(-this.turntableAngle);
-    const lx = dx * cos - dy * sin;
-    const ly = dx * sin + dy * cos;
 
     const f = FROSTINGS[this.selectedFrosting];
     const spacing = this.pipeBrushSize === 'wide' ? 7 : 5.5;
@@ -1976,13 +2989,31 @@ export class BakingGameEngine {
       const t = i / steps;
       const nx = this.lastPipeLocal.lx + (lx - this.lastPipeLocal.lx) * t;
       const ny = this.lastPipeLocal.ly + (ly - this.lastPipeLocal.ly) * t;
-      if (Math.hypot(nx, ny) <= maxR) {
+      if (isLocalPointOnPastry(recipe, nx, ny, 4)) {
         this.addFrostingDot(nx, ny, f);
       }
     }
     this.lastPipeLocal = { lx, ly };
     if (this.currentStrokeCount % 5 === 0) {
       this.spawnSparkleBurst(px, py, 3, f.highlight);
+    }
+    // Occasional funny recoverable Icing Slip Oops moment!
+    if (
+      !this.oopsTriggeredThisOrder &&
+      !this.activeOops &&
+      this.frostingDots.length > 26 &&
+      Math.random() < 0.012
+    ) {
+      this.oopsTriggeredThisOrder = true;
+      this.activeOops = {
+        id: 'icing_slip',
+        title: 'Oops! Icing Slip!',
+        subtitle: 'Your piping bag hiccuped a silly frosting wobble—easy fix!',
+        buttonLabel: 'Smooth It Out (+8c)',
+      };
+      sound.playOopsSplash();
+      this.spawnSplash(px, py, f.color, 14);
+      this.forceEmit = true;
     }
     sound.playPipeFrosting();
   }
@@ -1991,13 +3022,26 @@ export class BakingGameEngine {
     if (this.frostingDots.length > 1800) {
       this.frostingDots.shift();
     }
+    const kind = getPastryVisualKind(this.getCurrentRecipe());
+    const baseRadius =
+      kind === 'croissants'
+        ? this.pipeBrushSize === 'wide'
+          ? 12
+          : 8
+        : kind === 'cookies' || kind === 'cupcakes'
+        ? this.pipeBrushSize === 'wide'
+          ? 16
+          : 10
+        : this.pipeBrushSize === 'wide'
+        ? 22
+        : 13;
     this.frostingDots.push({
       lx,
       ly,
       color: f.color,
       highlight: f.highlight,
       shadow: f.shadow,
-      radius: this.pipeBrushSize === 'wide' ? 22 : 13,
+      radius: baseRadius,
       frostingId: f.id,
     });
     this.currentStrokeCount++;
@@ -2057,32 +3101,236 @@ export class BakingGameEngine {
       }
     }
 
-    // Urgent Delivery Phone Call scheduler while in HUB
+    // Urgent Delivery Phone Call scheduler, ring timeout auto-disconnect & 1-second customer callback retry!
     if (this.phase === 'HUB') {
-      if (!this.incomingCall) {
+      if (!this.incomingCall && this.pendingRetryCall) {
+        this.phoneRetryTimer -= dt;
+        if (this.phoneRetryTimer <= 0) {
+          const retry = this.pendingRetryCall;
+          this.pendingRetryCall = null;
+          this.incomingCall = {
+            ...retry,
+            id: `call-${Date.now()}`,
+            ringTimeLeftSec: retry.ringMaxSec,
+          };
+          this.phoneRingCount = 1;
+          this.phoneRingRepeatTimer = 4.6;
+          this.lastCallRingDisplaySec = retry.ringMaxSec;
+          sound.playPhoneRing();
+          this.emitSnapshot(true);
+        }
+      } else if (!this.incomingCall) {
         this.nextPhoneCallTimer -= dt;
         if (this.nextPhoneCallTimer <= 0) {
           this.triggerIncomingPhoneCall();
           this.nextPhoneCallTimer = 38;
         }
-      } else if (this.phoneRingCount < 2) {
-        this.phoneRingRepeatTimer -= dt;
-        if (this.phoneRingRepeatTimer <= 0) {
-          this.phoneRingCount++;
-          this.phoneRingRepeatTimer = 6.5;
-          sound.playPhoneRing();
+      } else {
+        this.incomingCall.ringTimeLeftSec = Math.max(0, this.incomingCall.ringTimeLeftSec - dt);
+        const wholeSec = Math.ceil(this.incomingCall.ringTimeLeftSec);
+        if (wholeSec !== this.lastCallRingDisplaySec) {
+          this.lastCallRingDisplaySec = wholeSec;
+          this.forceEmit = true;
         }
+        if (this.incomingCall.ringTimeLeftSec <= 0) {
+          const missed = this.incomingCall;
+          this.incomingCall = null;
+          sound.playClick();
+          const attempts = missed.attemptNumber ?? 1;
+          if (attempts < 3) {
+            this.pendingRetryCall = {
+              ...missed,
+              attemptNumber: attempts + 1,
+              ringTimeLeftSec: missed.ringMaxSec,
+            };
+            this.phoneRetryTimer = 1.0;
+            this.staffTipNotice = `Missed call from ${missed.customer.name} — calling back in 1s...`;
+            this.staffTipTimer = 1.4;
+          } else {
+            this.pendingRetryCall = null;
+            this.nextPhoneCallTimer = 34;
+            this.staffTipNotice = `Missed call from ${missed.customer.name} (went to voicemail).`;
+            this.staffTipTimer = 3.2;
+          }
+          this.emitSnapshot(true);
+        } else if (this.phoneRingCount < 3) {
+          this.phoneRingRepeatTimer -= dt;
+          if (this.phoneRingRepeatTimer <= 0) {
+            this.phoneRingCount++;
+            this.phoneRingRepeatTimer = 4.6;
+            sound.playPhoneRing();
+          }
+        }
+      }
+    }
+
+    // All-rounder staff assist cooldown
+    if (this.staffAssistCooldownSec > 0) {
+      this.staffAssistCooldownSec = Math.max(0, this.staffAssistCooldownSec - dt);
+      const assistSec = Math.ceil(this.staffAssistCooldownSec);
+      if (assistSec !== this.lastAssistDisplaySec) {
+        this.lastAssistDisplaySec = assistSec;
+        this.forceEmit = true;
+      }
+    }
+
+    // Staff tip notification auto-clear
+    if (this.staffTipTimer > 0) {
+      this.staffTipTimer -= dt;
+      if (this.staffTipTimer <= 0) {
+        this.staffTipNotice = null;
+        this.forceEmit = true;
+      }
+    }
+
+    // Separate Pet Treats Counter: spawn cute pet customers & drain patience gently
+    const salesmanLv = this.getStaffLevel('salesman');
+    const salesmanPatienceMult =
+      salesmanLv === 1 ? 0.85 : salesmanLv === 2 ? 0.72 : salesmanLv >= 3 ? 0.6 : 1.0;
+
+    if (!this.grabMiniGamePending) {
+      this.petSpawnTimer -= dt;
+      if (this.petSpawnTimer <= 0) {
+        if (this.petOrders.length < 3) {
+          this.petOrders.push(generatePetOrder(this.save.unlockedPetRecipes ?? []));
+          this.forceEmit = true;
+        }
+        this.petSpawnTimer = this.shiftEvent === 'rush_hour' ? 10 : 14;
+      }
+
+      for (let i = this.petOrders.length - 1; i >= 0; i--) {
+        const p = this.petOrders[i];
+        p.patienceSec -= dt * 0.65 * salesmanPatienceMult;
+        if (p.patienceSec <= 0) {
+          this.petOrders.splice(i, 1);
+          this.forceEmit = true;
+        }
+      }
+
+      // Hired Pet Counter Attendant auto-preps & serves waiting pet orders!
+      const petAttLv = this.getStaffLevel('pet_attendant');
+      const petAttActor = this.kitchenActors.find((a) => a.id === 'pet_attendant');
+      if (petAttLv > 0 && this.petOrders.length > 0) {
+        const frontPet = this.petOrders[0];
+        const autoRate = petAttLv === 1 ? 15 : petAttLv === 2 ? 25 : 38;
+        frontPet.prepProgress = Math.min(100, frontPet.prepProgress + autoRate * dt);
+        if (petAttActor) {
+          petAttActor.targetX = 1126;
+          petAttActor.targetY = 448;
+          petAttActor.station = 'pet_counter';
+          petAttActor.carryingPetTreat = frontPet.prepProgress > 30;
+        }
+        if (frontPet.prepProgress >= 100) {
+          this.completePetOrder(frontPet.id, 'pet_attendant');
+        }
+      } else if (petAttActor) {
+        petAttActor.carryingPetTreat = false;
+      }
+
+      // Chef Auto-Helps Pets toggle + cross-trained backup staff assist at the Pet Counter!
+      const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
+      const otherActiveStaff = this.getActiveStaffRoles().filter((r) => r !== 'pet_attendant');
+      if (
+        petAttLv === 0 &&
+        this.petOrders.length > 0 &&
+        (this.save.chefAutoHelpPets || otherActiveStaff.length > 0)
+      ) {
+        const frontPet = this.petOrders[0];
+        if (headChef && this.save.chefAutoHelpPets) {
+          this.chefAutoPetBusy = true;
+          headChef.targetX = 1104;
+          headChef.targetY = 448;
+          headChef.station = 'pet_counter';
+          const isFrontOfHouse =
+            this.phase === 'HUB' || this.phase === 'ORDER' || this.phase === 'SERVE';
+          if (Math.abs(headChef.x - headChef.targetX) < 28) {
+            headChef.carryingPetTreat = true;
+            const teamBoost = otherActiveStaff.length > 0 ? 7 : 0;
+            const assistRate = (isFrontOfHouse ? 22 : 11) + teamBoost;
+            frontPet.prepProgress = Math.min(100, frontPet.prepProgress + assistRate * dt);
+            if (frontPet.prepProgress >= 100) {
+              this.completePetOrder(frontPet.id, 'chef');
+              this.chefAutoPetBusy = false;
+            }
+          }
+        } else if (otherActiveStaff.length > 0) {
+          // Cross-trained staff gently chip in even while Chef stays on Manual Focus
+          frontPet.prepProgress = Math.min(100, frontPet.prepProgress + 9 * dt);
+          if (frontPet.prepProgress >= 100) {
+            this.completePetOrder(frontPet.id, 'pet_attendant');
+          }
+        }
+      } else if (headChef && this.chefAutoPetBusy) {
+        this.chefAutoPetBusy = false;
+        headChef.carryingPetTreat = false;
+        headChef.targetX = this.phase === 'BAKE' ? 780 : 645;
+        headChef.station = this.phase === 'BAKE' ? 'oven' : 'bakery';
+      } else if (headChef && !this.chefAutoPetBusy) {
+        // Keep Head Chef smoothly positioned at the current active station
+        if (this.phase === 'BAKE') {
+          headChef.targetX = 780;
+          headChef.station = 'oven';
+        } else if (this.phase === 'ORDER' || this.phase === 'SERVE') {
+          headChef.targetX = 560;
+          headChef.station = 'front_counter';
+        } else {
+          headChef.targetX = 645;
+          headChef.station = 'bakery';
+        }
+      }
+
+      // Lively patrolling animation for hired staff between their stations
+      const patrolSlot = Math.floor(this.time / 5.5) % 3;
+      const salesmanActor = this.kitchenActors.find((a) => a.id === 'salesman');
+      if (salesmanActor) {
+        salesmanActor.targetX = patrolSlot === 0 ? 445 : patrolSlot === 1 ? 520 : 480;
+        salesmanActor.station = 'front_counter';
+      }
+      const bakerActor = this.kitchenActors.find((a) => a.id === 'assistant_baker');
+      if (bakerActor) {
+        bakerActor.targetX = patrolSlot === 1 ? 810 : 715;
+        bakerActor.station = patrolSlot === 1 ? 'oven' : 'bakery';
+      }
+      const managerActor = this.kitchenActors.find((a) => a.id === 'shift_manager');
+      if (managerActor) {
+        managerActor.targetX = patrolSlot === 0 ? 550 : patrolSlot === 1 ? 865 : 995;
+        managerActor.station =
+          patrolSlot === 0 ? 'front_counter' : patrolSlot === 1 ? 'oven' : 'pet_counter';
+      }
+    }
+
+    // Smooth animated walking for Head Chef & all hired Staff between stations!
+    for (const actor of this.kitchenActors) {
+      const dx = actor.targetX - actor.x;
+      const dy = actor.targetY - actor.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 3) {
+        const spd = actor.id === 'head_chef' ? 230 : 185;
+        const step = Math.min(dist, spd * dt);
+        actor.x += (dx / dist) * step;
+        actor.y += (dy / dist) * step;
+        actor.facing = dx >= 0 ? 1 : -1;
+        actor.walking = true;
+      } else {
+        actor.x = actor.targetX;
+        actor.y = actor.targetY;
+        actor.walking = false;
       }
     }
 
     // Active Rush Timer countdown on Level 4+ & Urgent Delivery orders + impatient voice callouts
     const inActiveCookingPhase =
-      this.phase === 'PREP_MIX' ||
-      this.phase === 'POUR' ||
-      this.phase === 'BAKE' ||
-      this.phase === 'DECORATE';
+      (this.phase === 'PREP_MIX' ||
+        this.phase === 'POUR' ||
+        this.phase === 'BAKE' ||
+        this.phase === 'DECORATE') &&
+      !this.grabMiniGamePending;
     if (inActiveCookingPhase && this.rushTimeLeftSec !== null && this.rushTimeLeftSec > 0) {
-      this.rushTimeLeftSec = Math.max(0, this.rushTimeLeftSec - dt);
+      const rushSpeedMult = this.shiftEvent === 'rush_hour' ? 1.24 : 1.0;
+      this.rushTimeLeftSec = Math.max(
+        0,
+        this.rushTimeLeftSec - dt * rushSpeedMult * salesmanPatienceMult
+      );
       if (this.rushTimeLeftSec === 0 && this.gameMode === 'endless') {
         this.handleEndlessTimeout();
         return;
@@ -2245,10 +3493,39 @@ export class BakingGameEngine {
 
         const perfectCenter = 0.68;
         const levelSpeedMult = this.order?.bakeSpeedMult ?? 1.0;
-        const ratePerSec = (perfectCenter / recipe.bakeDurationSec) * tempFactor * levelSpeedMult;
+        const warmLampMult = this.shiftEvent === 'warm_lamp' ? 0.72 : 1.0;
+        // Assistant Baker speeds up pre-heating/baking up to the perfect zone (never rushes burning!)
+        const assistantLv = this.getStaffLevel('assistant_baker');
+        const perfMinCheck = this.order?.perfectMin ?? 0.56;
+        const assistantBakeMult =
+          this.bakeProgress < perfMinCheck && assistantLv > 0
+            ? 1 + assistantLv * 0.14
+            : 1.0;
+        const ratePerSec =
+          (perfectCenter / recipe.bakeDurationSec) *
+          tempFactor *
+          levelSpeedMult *
+          warmLampMult *
+          assistantBakeMult;
         const prevProgress = this.bakeProgress;
         this.bakeProgress = Math.min(1.3, this.bakeProgress + ratePerSec * dt);
         this.bakeTimerSec += dt;
+
+        // Oscillate the Perfect Bake Timing Bar needle inside the oven!
+        const meterSpeed =
+          this.shiftEvent === 'warm_lamp'
+            ? 0.78
+            : this.shiftEvent === 'rush_hour'
+            ? 1.38
+            : 1.12;
+        this.ovenMeterPos += this.ovenMeterDir * meterSpeed * dt;
+        if (this.ovenMeterPos >= 0.96) {
+          this.ovenMeterPos = 0.96;
+          this.ovenMeterDir = -1;
+        } else if (this.ovenMeterPos <= 0.04) {
+          this.ovenMeterPos = 0.04;
+          this.ovenMeterDir = 1;
+        }
 
         // Tick sound once per second
         const wholeSec = Math.floor(this.bakeTimerSec);
@@ -2293,7 +3570,7 @@ export class BakingGameEngine {
 
     // Update Turntable rotation & continuous piping while holding pointer stationary on spinning stand!
     if (this.phase === 'DECORATE') {
-      if (this.turntableSpinning) {
+      if (this.turntableSpinning && !this.isTrayDecorItem()) {
         this.turntableAngle = (this.turntableAngle + this.turntableSpeed * dt) % (Math.PI * 2);
         // Holding the piping bag still over a spinning turntable creates effortless smooth circular rings!
         if (this.pointerDown && !this.draggingTopping && this.activeTool === 'pipe') {
@@ -2378,6 +3655,9 @@ export class BakingGameEngine {
       counterStyleId: this.save.counterStyleId ?? 'warm_oak',
       lightingAccentId: this.save.lightingAccentId ?? 'none',
       feverActive: this.comboStreak >= 5,
+      shiftEvent: this.shiftEvent,
+      petOrders: this.petOrders,
+      kitchenActors: this.kitchenActors,
       incomingCallRinging: Boolean(this.incomingCall),
       waitingCustomers: this.waitingCustomers,
       order: this.order,
@@ -2410,6 +3690,7 @@ export class BakingGameEngine {
       selectedTopping: this.selectedTopping,
       frostingDots: this.frostingDots,
       placedToppings: this.placedToppings,
+      inscription: this.inscription,
       draggingTopping: this.draggingTopping,
       pointerX: this.pointerX,
       pointerY: this.pointerY,
@@ -2447,14 +3728,28 @@ export class BakingGameEngine {
       const cx = Math.floor(d.lx / cellSize);
       const cy = Math.floor(d.ly / cellSize);
       visited.add(`${cx},${cy}`);
-      if (d.radius >= 20) {
+      if (d.radius >= 15) {
         visited.add(`${cx + 1},${cy}`);
         visited.add(`${cx},${cy + 1}`);
       }
       if (!wanted || d.frostingId === wanted) matchingDots++;
     }
 
-    const coveragePct = Math.min(100, Math.round((visited.size / 46) * 100));
+    const kind = getPastryVisualKind(this.getCurrentRecipe());
+    const targetCells =
+      kind === 'croissants'
+        ? 24
+        : kind === 'pudding'
+        ? 26
+        : kind === 'cookies'
+        ? 30
+        : kind === 'cupcakes'
+        ? 32
+        : kind === 'tart'
+        ? 40
+        : 46;
+
+    const coveragePct = Math.min(100, Math.round((visited.size / targetCells) * 100));
     const matchingRatio = matchingDots / this.frostingDots.length;
     return { coveragePct, matchingRatio };
   }
@@ -2497,13 +3792,33 @@ export class BakingGameEngine {
       bakingPct = Math.max(5, Math.round(100 - over * 240));
     }
 
+    // Golden Crust Timing Bar bonus (+6% bake accuracy boost & +12 coins)
+    if (this.goldenCrustEarned) {
+      bakingPct = Math.min(100, bakingPct + 6);
+    }
+
     // 3. Frosting Coverage & Color Match (stricter at higher levels & VIP orders)
     const { coveragePct, matchingRatio } = this.computeFrostingCoverage();
     const frostingColorMatch = matchingRatio >= order.frostingMatchThreshold;
     const frostingPct = Math.round(coveragePct * (frostingColorMatch ? 1.0 : 0.52));
 
+    // Determine dominant frosting placed for Secret Recipe detection
+    const frostCounts: Partial<Record<FrostingId, number>> = {};
+    for (const d of this.frostingDots) {
+      frostCounts[d.frostingId] = (frostCounts[d.frostingId] ?? 0) + 1;
+    }
+    let dominantFrosting: FrostingId = this.selectedFrosting;
+    let bestFCount = -1;
+    for (const [fid, cnt] of Object.entries(frostCounts)) {
+      if ((cnt ?? 0) > bestFCount) {
+        bestFCount = cnt ?? 0;
+        dominantFrosting = fid as FrostingId;
+      }
+    }
+
     // 4. Toppings Match (Level 5+ enforces Exact Toppings precision)
     const placedCounts = this.getPlacedToppingsCounts();
+    const matchedSecret = detectSecretRecipe(order.recipeId, dominantFrosting, placedCounts);
     let totalRequested = 0;
     let totalMatched = 0;
     const requestedMap = new Map<ToppingId, number>();
@@ -2528,6 +3843,18 @@ export class BakingGameEngine {
       totalRequested > 0 ? Math.round((totalMatched / totalRequested) * 100) : 100;
     const toppingsPct = Math.max(0, rawToppingsPct - wrongToppingsPenalty);
 
+    // Custom Written Inscription Match ("Happy Birthday", "Happy Anniversary", etc.) & Reference Photo Match!
+    const normalizeMsg = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const inscriptionRequested = order.requestedInscription;
+    const playerMsg = this.inscription?.text ?? '';
+    const inscriptionMatched = Boolean(
+      inscriptionRequested &&
+        playerMsg.trim().length > 0 &&
+        (normalizeMsg(playerMsg) === normalizeMsg(inscriptionRequested) ||
+          normalizeMsg(playerMsg).includes(normalizeMsg(inscriptionRequested)))
+    );
+    const inscriptionScoreBoost = inscriptionRequested ? (inscriptionMatched ? 5 : -4) : playerMsg ? 2 : 0;
+
     // Rush Timer bonus (Level 4+)
     const hasRush = order.rushTimerSec !== null;
     const beatRushTimer = hasRush && (this.rushTimeLeftSec ?? 0) > 0;
@@ -2537,7 +3864,7 @@ export class BakingGameEngine {
     const rawTotal = Math.round(
       mixingPct * 0.22 + bakingPct * 0.34 + frostingPct * 0.24 + toppingsPct * 0.2
     );
-    const totalPct = Math.min(100, rawTotal + speedScoreBoost);
+    const totalPct = Math.max(0, Math.min(100, rawTotal + speedScoreBoost + inscriptionScoreBoost));
 
     const baseStars =
       bakingStatus === 'Burnt'
@@ -2564,8 +3891,46 @@ export class BakingGameEngine {
       festivalPct > 0 && stars >= 3 ? Math.max(4, Math.round((baseEarned * festivalPct) / 100)) : 0;
     const expressBonusCoins =
       order.isPhoneDelivery && stars >= 3 ? (order.expressBonusCoins ?? 28) : 0;
-    const subtotalCoins =
-      baseEarned + streakBonus + speedBonusCoins + festivalBonusCoins + expressBonusCoins;
+
+    // Add-on Bonuses: Golden Crust, Ingredient Grab, Rush Hour 2x Tips, Oops Recovery, Secret Recipe, Inscription & Photo Match, Staff!
+    const goldenCrustCoins = this.goldenCrustEarned ? 12 : 0;
+    const grabBonusCoins = this.grabBonusCoins;
+    const oopsRecoveryCoins = this.oopsRecoveryCoins;
+    const secretBonusCoins = matchedSecret ? matchedSecret.bonusCoins : 0;
+    const inscriptionBonusCoins = inscriptionMatched ? 15 : 0;
+    const photoMatchBonusCoins =
+      order.hasReferencePhoto &&
+      frostingColorMatch &&
+      frostingPct >= 70 &&
+      toppingsPct >= 80 &&
+      (!inscriptionRequested || inscriptionMatched)
+        ? 18
+        : 0;
+    const salesmanLv = this.getStaffLevel('salesman');
+    const salesmanAutoTip =
+      salesmanLv === 1 ? 8 : salesmanLv === 2 ? 15 : salesmanLv >= 3 ? 24 : 0;
+    const rushHourBonusCoins =
+      this.shiftEvent === 'rush_hour' && stars >= 3 ? Math.round(baseEarned * 0.55) : 0;
+    const managerLv = this.getStaffLevel('shift_manager');
+    const managerMult =
+      managerLv === 1 ? 1.15 : managerLv === 2 ? 1.3 : managerLv >= 3 ? 1.45 : 1.0;
+
+    const subtotalCoins = Math.round(
+      (baseEarned +
+        streakBonus +
+        speedBonusCoins +
+        festivalBonusCoins +
+        expressBonusCoins +
+        goldenCrustCoins +
+        grabBonusCoins +
+        oopsRecoveryCoins +
+        secretBonusCoins +
+        inscriptionBonusCoins +
+        photoMatchBonusCoins +
+        salesmanAutoTip +
+        rushHourBonusCoins) *
+        managerMult
+    );
     const coinsEarned = vipBonusEarned ? subtotalCoins * 2 : subtotalCoins;
     const xpEarned = Math.max(
       12,
@@ -2784,16 +4149,42 @@ export class BakingGameEngine {
       customerReaction,
       chefComment,
       betterLuckMessage,
+      inscriptionRequested,
+      inscriptionMatched,
+      inscriptionBonusCoins,
+      photoMatchBonusCoins,
       vipBonusStar: vipBonusEarned,
       vipDoubleCoins: vipBonusEarned,
       comboMultiplier: 1,
       feverActive: false,
+      goldenCrustBonus: this.goldenCrustEarned,
+      goldenCrustCoins,
+      ovenFeedbackLabel:
+        this.ovenPullFeedback === 'golden_crust'
+          ? 'Golden Crust!'
+          : this.ovenPullFeedback === 'slightly_raw'
+          ? 'Slightly Raw'
+          : this.ovenPullFeedback === 'slightly_burnt'
+          ? 'Slightly Charred'
+          : undefined,
+      grabBonusCoins,
+      rushHourBonusCoins,
+      oopsRecoveryCoins,
+      secretRecipeDiscovered: matchedSecret
+        ? {
+            id: matchedSecret.id,
+            title: matchedSecret.title,
+            bonusCoins: matchedSecret.bonusCoins,
+            isFirstDiscovery: !(this.save.discoveredSecretRecipes ?? []).includes(matchedSecret.id),
+          }
+        : null,
     };
   }
 
   private getHintText(): string {
     if (this.customHint) return this.customHint;
     const recipe = this.getCurrentRecipe();
+    const noun = getPastryShortNoun(recipe).toLowerCase();
     switch (this.phase) {
       case 'PREP_MIX': {
         const allAdded = recipe.ingredients.every((id) => this.ingredientsAdded.includes(id));
@@ -2803,29 +4194,31 @@ export class BakingGameEngine {
         if (this.smoothness < 100) {
           return 'Grab the Whisk and drag in circular motions inside the bowl to mix!';
         }
-        return 'Batter is silky smooth! Click Pour Into Mold to continue.';
+        return `Batter is silky smooth! Tap Pour Into ${recipe.moldLabel} to continue.`;
       }
       case 'POUR':
         return this.pourProgress >= 95
-          ? 'Mold is filled nicely! Ready for the oven.'
-          : 'Drag the mixing bowl over the baking mold and hold to pour batter.';
+          ? `${recipe.moldLabel} is filled nicely! Ready for the oven.`
+          : `Drag the mixing bowl over the ${recipe.moldLabel.toLowerCase()} and hold to fill.`;
       case 'BAKE':
         if (this.bakeFinished) {
-          return `Baked (${this.getBakeStatus()})! Move to Decorate, or tap Bake More to put it back in the oven.`;
+          return `Baked (${this.getBakeStatus()})! Move to Decorate ${getPastryShortNoun(recipe)}, or tap Bake More.`;
         }
         if (!this.panInOven) {
-          return 'Drag the filled baking pan onto the metal oven rack.';
+          return `Drag the ${recipe.moldLabel.toLowerCase()} onto the oven wire rack.`;
         }
         if (!this.ovenDoorClosed) {
-          return 'Click the brass oven handle to close the oven door.';
+          return 'Close the oven door first — the oven will not start until the door is closed!';
         }
         if (this.ovenTemp === 0) {
           const target = this.order?.targetTemp ?? recipe.targetTemp;
-          return `Turn the temperature dial to ${target}°C to start baking!`;
+          return `Door closed! Set the temperature dial to ${target}°C to start baking!`;
         }
-        return 'Watch the cake rise and pull it out the moment it enters the green PERFECT zone!';
+        return `Watch the ${noun} bake and pull out the moment it enters the green PERFECT zone!`;
       case 'DECORATE':
-        return 'Hold & drag over the spinning cake to pipe frosting, then drag toppings from the tray!';
+        return this.order?.requestedInscription
+          ? `Frost the ${noun}, add toppings, and use Write to pipe "${this.order.requestedInscription}"!`
+          : `Pipe icing onto the ${noun} and garnish with the requested toppings!`;
       default:
         return '';
     }
@@ -2866,7 +4259,10 @@ export class BakingGameEngine {
       lightingAccentId: this.save.lightingAccentId ?? 'none',
       waitingCustomersCount: this.waitingCustomers.length,
       activeDialogue: this.activeDialogue,
-      incomingCall: this.incomingCall,
+      incomingCall: this.incomingCall ? { ...this.incomingCall } : null,
+      grabMiniGamePending: this.grabMiniGamePending,
+      shiftEvent: this.shiftEvent,
+      activeOops: this.activeOops,
       ingredientsAdded: [...this.ingredientsAdded],
       allIngredientsAdded,
       whiskActive: this.activeDrag === this.whisk,
@@ -2880,6 +4276,11 @@ export class BakingGameEngine {
       bakeFinished: this.bakeFinished,
       bakeStatus: this.getBakeStatus(),
       bakeTimerSec: this.bakeTimerSec,
+      ovenMeterPos: this.ovenMeterPos,
+      ovenMeterSweetMin: 0.5 - this.getOvenSweetHalfWidth(),
+      ovenMeterSweetMax: 0.5 + this.getOvenSweetHalfWidth(),
+      goldenCrustEarned: this.goldenCrustEarned,
+      ovenPullFeedback: this.ovenPullFeedback,
       activeTool: this.activeTool,
       selectedFrosting: this.selectedFrosting,
       selectedTopping: this.selectedTopping,
@@ -2888,7 +4289,19 @@ export class BakingGameEngine {
       turntableSpeed: this.turntableSpeed,
       frostingCoverage: coveragePct,
       placedToppingsCount: this.getPlacedToppingsCounts(),
+      inscription: this.inscription ? { ...this.inscription } : null,
+      selectedInkId: this.selectedInkId,
       canUndoDecor: this.decorUndoStack.length > 0,
+      canUndoTopping: this.placedToppings.length > 0,
+      petOrders: this.petOrders.map((p) => ({ ...p })),
+      chefStation:
+        this.kitchenActors.find((a) => a.id === 'head_chef')?.station ?? 'bakery',
+      chefMovingToPets: Boolean(
+        this.kitchenActors.find((a) => a.id === 'head_chef')?.station === 'pet_counter'
+      ),
+      staffTipNotice: this.staffTipNotice,
+      activeStaffCount: this.getActiveStaffRoles().length,
+      staffAssistCooldownSec: Math.ceil(this.staffAssistCooldownSec),
       score: this.score,
       hintText: this.getHintText(),
     });

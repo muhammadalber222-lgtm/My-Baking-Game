@@ -243,6 +243,7 @@ class SoundEngine {
   private ovenHumFilter: BiquadFilterNode | null = null;
   private ovenHumNoise: AudioBufferSourceNode | null = null;
   private ovenHumMotor: OscillatorNode | null = null;
+  private ovenHumStopTimer: number | null = null;
 
   constructor() {
     if (typeof document !== 'undefined') {
@@ -256,7 +257,7 @@ class SoundEngine {
             this.ovenHumGain.gain.cancelScheduledValues(now);
             this.ovenHumGain.gain.setTargetAtTime(0.0001, now, 0.08);
           }
-        } else if (this.musicPlaying && !this.musicMuted) {
+        } else if (this.musicPlaying && !this.musicMuted && !this.muted) {
           this.musicMasterGain.gain.cancelScheduledValues(now);
           this.musicMasterGain.gain.setTargetAtTime(0.32, now, 0.28);
         }
@@ -297,7 +298,7 @@ class SoundEngine {
         this.nextStepTime = this.ctx.currentTime + 0.05;
       }
     }
-    if (startImmediately && !this.musicMuted) {
+    if (startImmediately && !this.musicMuted && !this.muted) {
       this.unlock();
       this.startMusic();
     }
@@ -1935,14 +1936,54 @@ class SoundEngine {
     }
   }
 
+  private teardownOvenHumNodes(): void {
+    if (this.ovenHumStopTimer !== null) {
+      window.clearTimeout(this.ovenHumStopTimer);
+      this.ovenHumStopTimer = null;
+    }
+    try {
+      this.ovenHumNoise?.stop();
+      this.ovenHumNoise?.disconnect();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.ovenHumMotor?.stop();
+      this.ovenHumMotor?.disconnect();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.ovenHumFilter?.disconnect();
+      this.ovenHumGain?.disconnect();
+    } catch {
+      // Already disconnected
+    }
+    this.ovenHumNoise = null;
+    this.ovenHumMotor = null;
+    this.ovenHumFilter = null;
+    this.ovenHumGain = null;
+  }
+
   public setOvenHum(temp: 0 | 160 | 180 | 200, doorClosed: boolean): void {
     if (this.muted || temp === 0) {
       if (this.ctx && this.ovenHumGain) {
         const now = this.ctx.currentTime;
         this.ovenHumGain.gain.cancelScheduledValues(now);
-        this.ovenHumGain.gain.setTargetAtTime(0.0001, now, 0.14);
+        this.ovenHumGain.gain.setTargetAtTime(0.0001, now, 0.1);
+        if (this.ovenHumStopTimer === null) {
+          this.ovenHumStopTimer = window.setTimeout(() => {
+            this.teardownOvenHumNodes();
+          }, 340);
+        }
+      } else {
+        this.teardownOvenHumNodes();
       }
       return;
+    }
+    if (this.ovenHumStopTimer !== null) {
+      window.clearTimeout(this.ovenHumStopTimer);
+      this.ovenHumStopTimer = null;
     }
     const s = this.readySfx();
     if (!s || !this.brownNoiseBuffer) return;
@@ -2647,6 +2688,116 @@ class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.052);
     }
+  }
+
+  public playCatchGood(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.09);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playCatchWrong(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(125, now + 0.16);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playOopsSplash(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Playful comical splat/boing wobble
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(360, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(290, now + 0.22);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  public playRecoverChime(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    });
+  }
+
+  public playGoldenCrustFanfare(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    [783.99, 987.77, 1174.66, 1567.98].forEach((freq, i) => {
+      const t = now + i * 0.06;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.17, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  public playSecretUnlock(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((freq, i) => {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    });
   }
 }
 

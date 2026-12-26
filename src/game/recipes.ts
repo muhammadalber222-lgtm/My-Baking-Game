@@ -5,6 +5,7 @@ import {
   FrostingId,
   IngredientDef,
   IngredientId,
+  InscriptionInkId,
   LevelDef,
   RecipeDef,
   RecipeId,
@@ -14,6 +15,70 @@ import {
   VenueId,
 } from './types';
 import { getVenueForLevel } from './worlds';
+
+export interface InscriptionInkDef {
+  id: InscriptionInkId;
+  name: string;
+  color: string;
+  highlight: string;
+  shadow: string;
+}
+
+export const INSCRIPTION_INKS: Record<InscriptionInkId, InscriptionInkDef> = {
+  chocolate: {
+    id: 'chocolate',
+    name: 'Dark Chocolate',
+    color: '#3D1E12',
+    highlight: '#73422D',
+    shadow: '#1D0D07',
+  },
+  white_icing: {
+    id: 'white_icing',
+    name: 'Royal White',
+    color: '#FFFDF8',
+    highlight: '#FFFFFF',
+    shadow: '#C7B8A2',
+  },
+  berry_pink: {
+    id: 'berry_pink',
+    name: 'Berry Rose',
+    color: '#C2255C',
+    highlight: '#F783AC',
+    shadow: '#7E1238',
+  },
+  gold: {
+    id: 'gold',
+    name: 'Gold Shimmer',
+    color: '#C98A24',
+    highlight: '#FCE38A',
+    shadow: '#7C4F0D',
+  },
+  matcha: {
+    id: 'matcha',
+    name: 'Pistachio',
+    color: '#3B7A4A',
+    highlight: '#8CE09C',
+    shadow: '#1F4729',
+  },
+};
+
+export const INSCRIPTION_INK_ORDER: InscriptionInkId[] = [
+  'chocolate',
+  'white_icing',
+  'berry_pink',
+  'gold',
+  'matcha',
+];
+
+export const PRESET_INSCRIPTIONS: string[] = [
+  'Happy Birthday',
+  'Happy Anniversary',
+  'Best Wishes',
+  'Love You',
+  'Congrats!',
+  'Happy Eid',
+  'Thank You',
+];
 
 export const INGREDIENTS: Record<IngredientId, IngredientDef> = {
   flour: {
@@ -1364,6 +1429,9 @@ export function generateCustomerOrder(
   options?: {
     isPhoneDelivery?: boolean;
     frostingOverride?: FrostingId;
+    toppingsOverride?: RequiredTopping[];
+    hasReferencePhotoOverride?: boolean;
+    requestedInscriptionOverride?: string;
     isEndless?: boolean;
     endlessOrderNum?: number;
     forceMysteryVip?: boolean;
@@ -1420,7 +1488,9 @@ export function generateCustomerOrder(
   let toppings: RequiredTopping[];
   let mysteryRequestLabel: string | undefined;
 
-  if (isMysteryVip) {
+  if (options?.toppingsOverride && options.toppingsOverride.length > 0) {
+    toppings = options.toppingsOverride;
+  } else if (isMysteryVip) {
     // VIP Mystery Custom Request: specific frosting + signature topping + extra Rainbow Sprinkles!
     const nonSprinkleToppings = TOPPING_ORDER.filter((t) => t !== 'sprinkles');
     const primaryTopping = nonSprinkleToppings[Math.floor(Math.random() * nonSprinkleToppings.length)];
@@ -1445,6 +1515,29 @@ export function generateCustomerOrder(
       });
   }
 
+  // Reference photo sent to bakery phone or shown at the shop counter
+  const hasReferencePhoto =
+    options?.hasReferencePhotoOverride !== undefined
+      ? options.hasReferencePhotoOverride
+      : isPhoneDelivery
+      ? Math.random() < 0.65
+      : Math.random() < 0.48;
+  const referencePhotoSource: CustomerOrder['referencePhotoSource'] = hasReferencePhoto
+    ? isPhoneDelivery
+      ? 'phone_message'
+      : 'in_shop'
+    : undefined;
+
+  // Custom piped message requests ("Happy Birthday", "Happy Anniversary", etc.)
+  const isCakeLike = recipe.mold === 'round_pan' || recipe.mold === 'tart_tin';
+  const inscriptionChance = isPhoneDelivery ? 0.58 : isCakeLike ? 0.55 : 0.34;
+  const requestedInscription =
+    options?.requestedInscriptionOverride !== undefined
+      ? options.requestedInscriptionOverride
+      : Math.random() < inscriptionChance
+      ? PRESET_INSCRIPTIONS[Math.floor(Math.random() * PRESET_INSCRIPTIONS.length)]
+      : undefined;
+
   const patienceExtraSec = patienceLevel >= 3 ? 30 : patienceLevel === 2 ? 15 : 0;
   // Endless Rush orders always tick faster as orders climb; VIP Mystery orders always include a patience bar for 2x bonus!
   let baseTimer: number | null;
@@ -1464,6 +1557,12 @@ export function generateCustomerOrder(
   if (isMysteryVip) ticketModifiers.push('Mystery VIP (2× Coins + ★)');
   else if (isVip) ticketModifiers.push('VIP Critic (+35% Coins)');
   if (isPhoneDelivery) ticketModifiers.push('Urgent Phone Delivery (2× Bonus)');
+  if (hasReferencePhoto) {
+    ticketModifiers.push(
+      isPhoneDelivery ? 'Sent Reference Photo (+18c)' : 'Showed Reference Photo (+18c)'
+    );
+  }
+  if (requestedInscription) ticketModifiers.push(`Write "${requestedInscription}" (+15c)`);
   if (bakingLabel !== 'Golden Baked') ticketModifiers.push(bakingLabel);
   if (lvl.exactToppingsRule && !isEndless) ticketModifiers.push('Exact Toppings');
   if (rushTimerSec !== null) ticketModifiers.push(`Patience ${rushTimerSec}s`);
@@ -1513,5 +1612,8 @@ export function generateCustomerOrder(
     modifiers: ticketModifiers,
     rewardCoins,
     xpMultiplier: lvl.xpMultiplier * (isVip ? 1.25 : isPhoneDelivery ? 1.25 : 1.0),
+    hasReferencePhoto,
+    referencePhotoSource,
+    requestedInscription,
   };
 }

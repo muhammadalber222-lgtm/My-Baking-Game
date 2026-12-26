@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowRight,
   Award,
+  Camera,
   Check,
   ChefHat,
   Coins,
@@ -12,6 +13,7 @@ import {
   Home,
   MapPin,
   MessageCircle,
+  PenLine,
   RefreshCw,
   RotateCcw,
   Share2,
@@ -24,6 +26,7 @@ import { GAME_SHARE_URL } from '../game/extras';
 import { RECIPES } from '../game/recipes';
 import { CustomerOrder, ScoreBreakdown } from '../game/types';
 import { VENUES } from '../game/worlds';
+import { FafaMascot } from './FafaMascot';
 
 interface ServeSummaryOverlayProps {
   order: CustomerOrder;
@@ -34,6 +37,7 @@ interface ServeSummaryOverlayProps {
   onNextEndlessOrder?: () => void;
   onRetryLevel: () => void;
   onReturnToHub: () => void;
+  onOpenGiftCard?: (recipeName: string) => void;
 }
 
 export function ServeSummaryOverlay({
@@ -45,6 +49,7 @@ export function ServeSummaryOverlay({
   onNextEndlessOrder,
   onRetryLevel,
   onReturnToHub,
+  onOpenGiftCard,
 }: ServeSummaryOverlayProps) {
   const [shareCopied, setShareCopied] = useState(false);
   const recipe = RECIPES[order.recipeId];
@@ -194,8 +199,30 @@ export function ServeSummaryOverlay({
           </div>
         )}
 
-        {/* Special Bonus Banners: VIP 2x + Combo / Fever Mode */}
-        {(score.vipDoubleCoins || (score.comboMultiplier ?? 1) > 1) && (
+        {/* Fafa Mascot Win Celebration Bounce */}
+        {!isEndlessOver && score.stars >= 4 && (
+          <div className="mt-2.5">
+            <FafaMascot
+              compact
+              mood="cheer"
+              tip={
+                score.secretRecipeDiscovered
+                  ? `WHOA! You discovered ${score.secretRecipeDiscovered.title}!`
+                  : score.goldenCrustBonus
+                  ? 'Golden Crust perfection! Look at that warm bakery glow!'
+                  : 'Woohoo! That pastry smells heavenly — keep that streak alive!'
+              }
+            />
+          </div>
+        )}
+
+        {/* Special Bonus Banners: VIP 2x, Combo / Fever, Golden Crust, Calligraphy, Photo Match & Secret Recipe */}
+        {(score.vipDoubleCoins ||
+          (score.comboMultiplier ?? 1) > 1 ||
+          score.goldenCrustBonus ||
+          (score.inscriptionBonusCoins ?? 0) > 0 ||
+          (score.photoMatchBonusCoins ?? 0) > 0 ||
+          Boolean(score.secretRecipeDiscovered)) && (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {score.vipDoubleCoins && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FEF3C7] to-[#FDE68A] border border-[#F59E0B] text-[11px] font-extrabold text-[#92400E]">
@@ -213,6 +240,30 @@ export function ServeSummaryOverlay({
               >
                 <Flame className="w-3.5 h-3.5" />
                 {score.feverActive ? 'FEVER MODE ×3 Coins!' : 'Combo Streak ×2 Coins!'}
+              </span>
+            )}
+            {score.goldenCrustBonus && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-400 text-[11px] font-extrabold text-amber-900">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                Golden Crust +{score.goldenCrustCoins ?? 12}c!
+              </span>
+            )}
+            {(score.inscriptionBonusCoins ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 border border-rose-300 text-[11px] font-extrabold text-rose-900">
+                <PenLine className="w-3.5 h-3.5 text-rose-600" />
+                Calligraphy +{score.inscriptionBonusCoins}c!
+              </span>
+            )}
+            {(score.photoMatchBonusCoins ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-[11px] font-extrabold text-emerald-900">
+                <Camera className="w-3.5 h-3.5 text-emerald-700" />
+                Photo Match +{score.photoMatchBonusCoins}c!
+              </span>
+            )}
+            {score.secretRecipeDiscovered && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600 text-white text-[11px] font-extrabold shadow-sm">
+                <Award className="w-3.5 h-3.5" />
+                Secret Unlocked: {score.secretRecipeDiscovered.title} (+{score.secretRecipeDiscovered.bonusCoins}c)
               </span>
             )}
           </div>
@@ -319,6 +370,24 @@ export function ServeSummaryOverlay({
               <span>+{score.expressBonusCoins} Express</span>
             </div>
           )}
+          {(score.grabBonusCoins ?? 0) > 0 && (
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#047857] font-mono-num">
+              <Zap className="w-3.5 h-3.5" />
+              <span>+{score.grabBonusCoins} Pantry</span>
+            </div>
+          )}
+          {(score.rushHourBonusCoins ?? 0) > 0 && (
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#E11D48] font-mono-num">
+              <Flame className="w-3.5 h-3.5" />
+              <span>+{score.rushHourBonusCoins} Rush</span>
+            </div>
+          )}
+          {(score.oopsRecoveryCoins ?? 0) > 0 && (
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#7C3AED] font-mono-num">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>+{score.oopsRecoveryCoins} Save</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 font-semibold text-[#9A5A3A] font-mono-num">
             <Sparkles className="w-4 h-4 text-[#D94668]" />
             <span>+{score.xpEarned} XP</span>
@@ -354,24 +423,36 @@ export function ServeSummaryOverlay({
           </div>
         )}
 
-        {/* Shareable Score Card Button */}
-        <button
-          type="button"
-          onClick={handleShareScore}
-          className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#4A2E20] bg-[#FFF4DC] hover:bg-[#FDE8BD] border border-[#E5BE74] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
-        >
-          {shareCopied ? (
-            <>
-              <Check className="w-4 h-4 text-[#15803D]" />
-              <span className="text-[#15803D]">Score Card Copied to Clipboard!</span>
-            </>
-          ) : (
-            <>
-              <Share2 className="w-4 h-4 text-[#C85A32]" />
-              <span>Share Score Card</span>
-            </>
+        {/* Shareable Score Card + Gift Cake Card Row */}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleShareScore}
+            className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-[#4A2E20] bg-[#FFF4DC] hover:bg-[#FDE8BD] border border-[#E5BE74] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
+          >
+            {shareCopied ? (
+              <>
+                <Check className="w-4 h-4 text-[#15803D] shrink-0" />
+                <span className="text-[#15803D] truncate">Copied!</span>
+              </>
+            ) : (
+              <>
+                <Share2 className="w-4 h-4 text-[#C85A32] shrink-0" />
+                <span className="truncate">Share Score</span>
+              </>
+            )}
+          </button>
+          {onOpenGiftCard && (
+            <button
+              type="button"
+              onClick={() => onOpenGiftCard(recipe.name)}
+              className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#E11D48] to-[#F59E0B] hover:opacity-95 active:scale-[0.98] rounded-xl transition-all shadow-sm cursor-pointer"
+            >
+              <Gift className="w-4 h-4 shrink-0" />
+              <span className="truncate">Gift Cake Card</span>
+            </button>
           )}
-        </button>
+        </div>
 
         {/* Next Loop Actions — Home, Retry, and Next Level / Next Endless Order */}
         <div className="mt-2.5 flex items-center gap-2">

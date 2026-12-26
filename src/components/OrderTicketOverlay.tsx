@@ -1,7 +1,9 @@
-import { ArrowRight, Coins, Crown, Flame, Sparkles, Truck, Zap } from 'lucide-react';
+import { ArrowRight, Coins, Crown, Flame, PenLine, Sparkles, Truck, Zap } from 'lucide-react';
+import { SHIFT_EVENTS } from '../game/extras';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
 import { CustomerOrder, DifficultyTier } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
+import { ReferencePhotoCard } from './ReferencePhotoCard';
 
 interface OrderTicketOverlayProps {
   order: CustomerOrder;
@@ -29,7 +31,7 @@ export function OrderTicketOverlay({
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-10 modal-enter">
       <div
-        className={`pointer-events-auto w-full max-w-md max-h-[58vh] sm:max-h-none overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
+        className={`pointer-events-auto w-full max-w-md max-h-[70vh] sm:max-h-[88vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
           order.isMysteryVip
             ? 'border-[#F59E0B] ring-2 ring-[#FCD34D]/60'
             : order.isVip
@@ -114,6 +116,25 @@ export function OrderTicketOverlay({
           </div>
         )}
 
+        {/* Shift Event Banner (Rush Hour / Warm Lamp) */}
+        {order.shiftEvent && order.shiftEvent !== 'none' && (
+          <div
+            className={`mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-bold ${
+              order.shiftEvent === 'rush_hour'
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Zap className="w-4 h-4 shrink-0" />
+              <span>{SHIFT_EVENTS[order.shiftEvent].title}</span>
+            </span>
+            <span className="text-[11px] font-semibold opacity-90">
+              {SHIFT_EVENTS[order.shiftEvent].shortLabel}
+            </span>
+          </div>
+        )}
+
         {/* Customer Greeting Quote */}
         <p className="mt-3 text-sm italic text-[#5C4436] leading-relaxed">
           “{order.customer.greeting}”
@@ -123,6 +144,19 @@ export function OrderTicketOverlay({
         {order.modifiers.length > 0 && (
           <div className="mt-2.5 text-xs font-semibold text-[#8C4D32]">
             Order Rules: {order.modifiers.join(' · ')}
+          </div>
+        )}
+
+        {/* Customer Reference Photo (Sent to number or shown in-shop) */}
+        {order.hasReferencePhoto && (
+          <div className="mt-3">
+            <ReferencePhotoCard
+              recipeId={order.recipeId}
+              frostingId={order.frostingId}
+              toppings={order.toppings}
+              inscription={order.requestedInscription}
+              source={order.referencePhotoSource ?? (order.isPhoneDelivery ? 'phone_message' : 'in_shop')}
+            />
           </div>
         )}
 
@@ -168,6 +202,18 @@ export function OrderTicketOverlay({
               </div>
             </div>
           </div>
+
+          {order.requestedInscription && (
+            <div className="pt-2.5 border-t border-[#E6D5C0] flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#7D6352]">
+                <PenLine className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
+                <span>Cake Writing</span>
+              </span>
+              <span className="font-bold text-[#C23658] text-right">
+                “{order.requestedInscription}” (+15c)
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Actions */}

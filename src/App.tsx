@@ -3,15 +3,21 @@ import { AchievementsModal } from './components/AchievementsModal';
 import { AchievementToast } from './components/AchievementToast';
 import { DialogueBanner } from './components/DialogueBanner';
 import { GameHUD } from './components/GameHUD';
+import { GiftCakeModal } from './components/GiftCakeModal';
 import { HubOverlay } from './components/HubOverlay';
+import { IngredientGrabOverlay } from './components/IngredientGrabOverlay';
 import { JukeboxThemeModal } from './components/JukeboxThemeModal';
 import { OrderTicketOverlay } from './components/OrderTicketOverlay';
 import { PauseModal } from './components/PauseModal';
+import { PetCounterModal } from './components/PetCounterModal';
 import { PhoneCallModal } from './components/PhoneCallModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RecipeBookModal } from './components/RecipeBookModal';
+import { ReviewsWallModal } from './components/ReviewsWallModal';
 import { ServeSummaryOverlay } from './components/ServeSummaryOverlay';
 import { SpinWheelModal } from './components/SpinWheelModal';
+import { StaffHireModal } from './components/StaffHireModal';
+import { StatsSummaryModal } from './components/StatsSummaryModal';
 import { TutorialGuide } from './components/TutorialGuide';
 import { sound } from './game/audio';
 import { getDailyStreakRewardCoins, getTodayDateKey } from './game/challenges';
@@ -22,23 +28,31 @@ import {
   SpinWheelSegment,
   evaluateNewAchievements,
 } from './game/extras';
-import { loadSaveData, persistSaveData } from './game/storage';
+import { PET_RECIPES, STAFF_ROSTER } from './game/petsAndStaff';
+import { RECIPES } from './game/recipes';
+import { loadSaveData, persistSaveData, ensureCurrentDailyReport } from './game/storage';
 import {
   AchievementToastItem,
+  AudioMode,
   BakeryThemeId,
   CounterStyleId,
   FestivalId,
   FrostingId,
+  Handedness,
+  InscriptionInkId,
   LightingAccentId,
   MoodTimeId,
   MusicTrackId,
+  PetRecipeId,
   RecipeId,
   SaveData,
+  StaffRoleId,
   ToppingId,
   UISnapshot,
   VenueId,
   WallpaperId,
 } from './game/types';
+import { voice } from './game/voice';
 import { getDiscountedCost } from './game/worlds';
 
 const INITIAL_SNAPSHOT: UISnapshot = {
@@ -96,7 +110,24 @@ const INITIAL_SNAPSHOT: UISnapshot = {
     mint_leaf: 0,
     candle: 0,
   },
+  inscription: null,
+  selectedInkId: 'chocolate',
   canUndoDecor: false,
+  canUndoTopping: false,
+  grabMiniGamePending: false,
+  shiftEvent: 'none',
+  activeOops: null,
+  ovenMeterPos: 0.5,
+  ovenMeterSweetMin: 0.36,
+  ovenMeterSweetMax: 0.64,
+  goldenCrustEarned: false,
+  ovenPullFeedback: 'none',
+  petOrders: [],
+  chefStation: 'front_counter',
+  chefMovingToPets: false,
+  activeStaffCount: 0,
+  staffAssistCooldownSec: 0,
+  staffTipNotice: null,
   score: null,
   hintText: '',
 };
@@ -111,6 +142,11 @@ export default function App() {
   const [showSpinWheel, setShowSpinWheel] = useState(false);
   const [showRecipeBook, setShowRecipeBook] = useState(false);
   const [showAchievements, setShowAchievements] = useState(false);
+  const [showPetCounter, setShowPetCounter] = useState(false);
+  const [showStaffHire, setShowStaffHire] = useState(false);
+  const [showReviewsWall, setShowReviewsWall] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [giftCardRecipe, setGiftCardRecipe] = useState<string | null>(null);
   const [toastQueue, setToastQueue] = useState<AchievementToastItem[]>([]);
   const [forceShowTutorial, setForceShowTutorial] = useState(false);
 
@@ -146,10 +182,11 @@ export default function App() {
     });
   }, []);
 
-  // Automatically unlock Web Audio & gently fade in cozy bakery music on first user gesture
+  // Automatically unlock Web Audio & speech synthesis on first user gesture so voices speak instantly
   useEffect(() => {
     const unlockAudio = () => {
       sound.unlock();
+      voice.unlock();
     };
     window.addEventListener('pointerdown', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
@@ -205,14 +242,48 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isGameplayPhase, snapshot.isPaused]);
 
-  const handleToggleMute = useCallback(() => {
+  const handleSetAudioMode = useCallback(
+    (mode: AudioMode) => {
+      sound.unlock();
+      commitSave((prev) => ({
+        ...prev,
+        audioMode: mode,
+        muted: mode === 'mute',
+        musicMuted: mode !== 'full',
+      }));
+    },
+    [commitSave]
+  );
+
+  const handleCycleAudioMode = useCallback(() => {
     sound.unlock();
-    commitSave((prev) => ({ ...prev, muted: !prev.muted }));
+    commitSave((prev) => {
+      const next: AudioMode =
+        prev.audioMode === 'full'
+          ? 'sfx_only'
+          : prev.audioMode === 'sfx_only'
+          ? 'mute'
+          : 'full';
+      return {
+        ...prev,
+        audioMode: next,
+        muted: next === 'mute',
+        musicMuted: next !== 'full',
+      };
+    });
   }, [commitSave]);
 
   const handleToggleMusic = useCallback(() => {
     sound.unlock();
-    commitSave((prev) => ({ ...prev, musicMuted: !prev.musicMuted }));
+    commitSave((prev) => {
+      const nextMusicMuted = !prev.musicMuted;
+      const nextAudioMode: AudioMode = prev.muted
+        ? 'mute'
+        : nextMusicMuted
+        ? 'sfx_only'
+        : 'full';
+      return { ...prev, musicMuted: nextMusicMuted, audioMode: nextAudioMode };
+    });
   }, [commitSave]);
 
   const handleToggleVoice = useCallback(() => {
@@ -221,12 +292,27 @@ export default function App() {
     commitSave((prev) => ({ ...prev, voiceMuted: !prev.voiceMuted }));
   }, [commitSave]);
 
+  const handleSetHandedness = useCallback(
+    (handedness: Handedness) => {
+      sound.playClick();
+      commitSave((prev) => ({ ...prev, handedness }));
+    },
+    [commitSave]
+  );
+
   const handleSelectTrack = useCallback(
     (trackId: MusicTrackId) => {
       sound.unlock();
+      sound.setMuted(false);
       sound.setMusicMuted(false);
       sound.setTrack(trackId, true);
-      commitSave((prev) => ({ ...prev, musicTrackId: trackId, musicMuted: false }));
+      commitSave((prev) => ({
+        ...prev,
+        musicTrackId: trackId,
+        muted: false,
+        musicMuted: false,
+        audioMode: 'full',
+      }));
     },
     [commitSave]
   );
@@ -333,8 +419,10 @@ export default function App() {
         if (prev.lastSpinDate === todayKey) return prev;
         const nextBoosts = { ...prev.boosts };
         let nextCoins = prev.coins;
+        let gainedCoins = 0;
         if (segment.rewardType === 'coins') {
-          nextCoins += segment.amount;
+          gainedCoins = segment.amount;
+          nextCoins += gainedCoins;
         } else if (segment.rewardType === 'patience') {
           nextBoosts.patienceBoosts += segment.amount;
         } else if (segment.rewardType === 'frosting') {
@@ -342,9 +430,15 @@ export default function App() {
         } else if (segment.rewardType === 'sprinkles') {
           nextBoosts.freeSprinkles += segment.amount;
         }
+        const dailyReport = ensureCurrentDailyReport(prev.dailyReport);
         return {
           ...prev,
           coins: nextCoins,
+          totalCoinsEarned: prev.totalCoinsEarned + gainedCoins,
+          dailyReport: {
+            ...dailyReport,
+            coinsEarned: dailyReport.coinsEarned + gainedCoins,
+          },
           boosts: nextBoosts,
           lastSpinDate: todayKey,
           totalSpins: prev.totalSpins + 1,
@@ -360,16 +454,25 @@ export default function App() {
       const ach = ACHIEVEMENTS.find((a) => a.id === achievementId);
       if (!ach) return;
       commitSave((prev) => {
-        if (
-          !prev.unlockedAchievements.includes(achievementId) ||
-          prev.claimedAchievements.includes(achievementId)
-        ) {
+        const isUnlocked =
+          prev.unlockedAchievements.includes(achievementId) ||
+          ach.getProgress(prev) >= ach.target;
+        if (!isUnlocked || prev.claimedAchievements.includes(achievementId)) {
           return prev;
         }
         sound.playUpgrade();
+        const dailyReport = ensureCurrentDailyReport(prev.dailyReport);
         return {
           ...prev,
           coins: prev.coins + ach.rewardCoins,
+          totalCoinsEarned: prev.totalCoinsEarned + ach.rewardCoins,
+          dailyReport: {
+            ...dailyReport,
+            coinsEarned: dailyReport.coinsEarned + ach.rewardCoins,
+          },
+          unlockedAchievements: prev.unlockedAchievements.includes(achievementId)
+            ? prev.unlockedAchievements
+            : [...prev.unlockedAchievements, achievementId],
           claimedAchievements: [...prev.claimedAchievements, achievementId],
         };
       });
@@ -420,9 +523,15 @@ export default function App() {
       if (prev.dailyBonusClaimedDate === todayKey) return prev;
       const bonus = getDailyStreakRewardCoins(prev.dailyStreakDays);
       sound.playUpgrade();
+      const dailyReport = ensureCurrentDailyReport(prev.dailyReport);
       return {
         ...prev,
         coins: prev.coins + bonus,
+        totalCoinsEarned: prev.totalCoinsEarned + bonus,
+        dailyReport: {
+          ...dailyReport,
+          coinsEarned: dailyReport.coinsEarned + bonus,
+        },
         dailyBonusClaimedDate: todayKey,
         lastPlayDate: todayKey,
       };
@@ -439,15 +548,133 @@ export default function App() {
         return prev;
       }
       sound.playUpgrade();
+      const dailyReport = ensureCurrentDailyReport(prev.dailyReport);
       return {
         ...prev,
         coins: prev.coins + prev.dailyChallenge.rewardCoins,
+        totalCoinsEarned: prev.totalCoinsEarned + prev.dailyChallenge.rewardCoins,
+        dailyReport: {
+          ...dailyReport,
+          coinsEarned: dailyReport.coinsEarned + prev.dailyChallenge.rewardCoins,
+        },
         dailyChallenge: {
           ...prev.dailyChallenge,
           claimed: true,
         },
       };
     });
+  }, [commitSave]);
+
+  const handleClaimWeeklyChallenge = useCallback(() => {
+    sound.unlock();
+    commitSave((prev) => {
+      if (
+        prev.weeklyChallenge.claimed ||
+        prev.weeklyChallenge.progress < prev.weeklyChallenge.target
+      ) {
+        return prev;
+      }
+      sound.playUpgrade();
+      return {
+        ...prev,
+        coins: prev.coins + prev.weeklyChallenge.rewardCoins,
+        totalCoinsEarned: prev.totalCoinsEarned + prev.weeklyChallenge.rewardCoins,
+        weeklyChallenge: {
+          ...prev.weeklyChallenge,
+          claimed: true,
+        },
+      };
+    });
+  }, [commitSave]);
+
+  const handleUnlockPetRecipe = useCallback(
+    (id: PetRecipeId) => {
+      sound.unlock();
+      const recipe = PET_RECIPES[id];
+      if (!recipe) return;
+      commitSave((prev) => {
+        if (prev.unlockedPetRecipes.includes(id) || prev.coins < recipe.unlockCost) return prev;
+        sound.playUpgrade();
+        return {
+          ...prev,
+          coins: prev.coins - recipe.unlockCost,
+          unlockedPetRecipes: [...prev.unlockedPetRecipes, id],
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleHireStaff = useCallback(
+    (roleId: StaffRoleId) => {
+      sound.unlock();
+      const def = STAFF_ROSTER[roleId];
+      if (!def) return;
+      commitSave((prev) => {
+        const current = prev.staff?.[roleId];
+        const totalStars = Object.values(prev.stageStars).reduce((s, n) => s + n, 0);
+        if (current?.hired || prev.coins < def.hireCostCoins || totalStars < def.minStarsRequired) {
+          return prev;
+        }
+        sound.playUpgrade();
+        return {
+          ...prev,
+          coins: prev.coins - def.hireCostCoins,
+          staff: {
+            ...prev.staff,
+            [roleId]: { hired: true, level: 1, active: true },
+          },
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleUpgradeStaff = useCallback(
+    (roleId: StaffRoleId) => {
+      sound.unlock();
+      const def = STAFF_ROSTER[roleId];
+      if (!def) return;
+      commitSave((prev) => {
+        const current = prev.staff?.[roleId];
+        if (!current?.hired || current.level >= 3) return prev;
+        const cost = def.upgradeCosts[current.level - 1] ?? 999;
+        if (prev.coins < cost) return prev;
+        sound.playUpgrade();
+        return {
+          ...prev,
+          coins: prev.coins - cost,
+          staff: {
+            ...prev.staff,
+            [roleId]: { ...current, level: current.level + 1 },
+          },
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleToggleStaffActive = useCallback(
+    (roleId: StaffRoleId) => {
+      sound.playClick();
+      commitSave((prev) => {
+        const current = prev.staff?.[roleId];
+        if (!current?.hired) return prev;
+        return {
+          ...prev,
+          staff: {
+            ...prev.staff,
+            [roleId]: { ...current, active: !current.active },
+          },
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleToggleChefAutoHelp = useCallback(() => {
+    sound.playClick();
+    commitSave((prev) => ({ ...prev, chefAutoHelpPets: !prev.chefAutoHelpPets }));
   }, [commitSave]);
 
   const handleDismissTutorial = useCallback(() => {
@@ -567,6 +794,7 @@ export default function App() {
   }, []);
 
   const handleAnswerPhoneCall = useCallback(() => {
+    voice.unlock();
     engineRef.current?.answerPhoneCall();
   }, []);
 
@@ -574,7 +802,31 @@ export default function App() {
     engineRef.current?.declinePhoneCall();
   }, []);
 
+  const handleReplyBusyPhoneCall = useCallback(
+    (preset: 'call_back_soon' | 'please_call_later') => {
+      voice.unlock();
+      engineRef.current?.replyBusyToPhoneCall(preset);
+    },
+    []
+  );
+
+  const handleTalkToStaff = useCallback((roleId: StaffRoleId) => {
+    voice.unlock();
+    engineRef.current?.talkToStaffMember(roleId);
+  }, []);
+
+  const handleDailyBriefing = useCallback(() => {
+    voice.unlock();
+    engineRef.current?.requestDailyStaffBriefing();
+  }, []);
+
+  const handleRequestStaffHelp = useCallback(() => {
+    voice.unlock();
+    engineRef.current?.requestStaffHelp();
+  }, []);
+
   const handleReplayDialogue = useCallback(() => {
+    voice.unlock();
     engineRef.current?.replayActiveDialogue();
   }, []);
 
@@ -588,6 +840,22 @@ export default function App() {
 
   const handleSelectTopping = useCallback((id: ToppingId) => {
     engineRef.current?.selectToppingTool(id);
+  }, []);
+
+  const handleSelectWriteTool = useCallback(() => {
+    engineRef.current?.selectWriteTool();
+  }, []);
+
+  const handleSetInscriptionInk = useCallback((inkId: InscriptionInkId) => {
+    engineRef.current?.setInscriptionInk(inkId);
+  }, []);
+
+  const handleSetCakeInscription = useCallback((text: string) => {
+    engineRef.current?.setCakeInscription(text);
+  }, []);
+
+  const handleClearCakeInscription = useCallback(() => {
+    engineRef.current?.clearCakeInscription();
   }, []);
 
   const handleSetPipeBrushSize = useCallback((size: 'wide' | 'fine') => {
@@ -610,6 +878,22 @@ export default function App() {
     engineRef.current?.undoDecoration();
   }, []);
 
+  const handleUndoLastTopping = useCallback(() => {
+    engineRef.current?.undoLastTopping();
+  }, []);
+
+  const handleCompleteIngredientGrab = useCallback((caught: number, wrong: number) => {
+    engineRef.current?.completeIngredientGrab(caught, wrong);
+  }, []);
+
+  const handleRecoverOops = useCallback(() => {
+    engineRef.current?.recoverFromOops();
+  }, []);
+
+  const handlePrepPetOrder = useCallback((orderId: string) => {
+    engineRef.current?.prepPetOrder(orderId);
+  }, []);
+
   const handleClearDecor = useCallback(() => {
     engineRef.current?.clearDecorations();
   }, []);
@@ -618,6 +902,8 @@ export default function App() {
     setForceShowTutorial(false);
     engineRef.current?.serveCake();
   }, []);
+
+  const totalStarsEarned = Object.values(save.stageStars).reduce((s, n) => s + n, 0);
 
   const showTutorial =
     (forceShowTutorial || (!save.tutorialCompleted && (snapshot.order?.stageLevel ?? 1) === 1)) &&
@@ -644,6 +930,7 @@ export default function App() {
           selectedRecipeId={snapshot.selectedRecipeId}
           selectedStageLevel={snapshot.selectedStageLevel}
           waitingCustomersCount={snapshot.waitingCustomersCount}
+          petOrdersCount={snapshot.petOrders.length}
           incomingCall={snapshot.incomingCall}
           onSelectRecipe={handleSelectRecipe}
           onSelectStageLevel={handleSelectStageLevel}
@@ -657,7 +944,8 @@ export default function App() {
           onUnlockRecipe={handleUnlockRecipe}
           onClaimDailyBonus={handleClaimDailyBonus}
           onClaimDailyChallenge={handleClaimDailyChallenge}
-          onToggleMute={handleToggleMute}
+          onClaimWeeklyChallenge={handleClaimWeeklyChallenge}
+          onCycleAudioMode={handleCycleAudioMode}
           onToggleVoice={handleToggleVoice}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
           onOpenSpinWheel={() => {
@@ -672,6 +960,26 @@ export default function App() {
             sound.playClick();
             setShowAchievements(true);
           }}
+          onOpenPetCounter={() => {
+            sound.playClick();
+            setShowPetCounter(true);
+          }}
+          onOpenStaffHire={() => {
+            sound.playClick();
+            setShowStaffHire(true);
+          }}
+          onOpenReviewsWall={() => {
+            sound.playClick();
+            setShowReviewsWall(true);
+          }}
+          onOpenStats={() => {
+            sound.playClick();
+            setShowStats(true);
+          }}
+          onOpenGiftCard={() => {
+            sound.playClick();
+            setGiftCardRecipe(RECIPES[snapshot.selectedRecipeId]?.name ?? 'Fafa Special Cake');
+          }}
         />
       )}
 
@@ -681,11 +989,12 @@ export default function App() {
           call={snapshot.incomingCall}
           onAnswer={handleAnswerPhoneCall}
           onDecline={handleDeclinePhoneCall}
+          onReplyBusy={handleReplyBusyPhoneCall}
         />
       )}
 
-      {/* Live Spoken Customer & Polite Chef Dialogue Captions */}
-      {snapshot.phase !== 'HUB' && snapshot.activeDialogue && (
+      {/* Live Spoken Customer, Staff & Polite Chef Dialogue Captions */}
+      {snapshot.activeDialogue && (
         <DialogueBanner
           dialogue={snapshot.activeDialogue}
           onReplay={handleReplayDialogue}
@@ -707,10 +1016,19 @@ export default function App() {
           snapshot={snapshot}
           save={save}
           onOpenPause={handleOpenPause}
-          onToggleMute={handleToggleMute}
-          onToggleMusic={handleToggleMusic}
+          onCycleAudioMode={handleCycleAudioMode}
           onToggleVoice={handleToggleVoice}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
+          onOpenPetCounter={() => {
+            sound.playClick();
+            setShowPetCounter(true);
+          }}
+          onOpenStaffModal={() => {
+            sound.playClick();
+            setShowStaffHire(true);
+          }}
+          onRequestStaffHelp={handleRequestStaffHelp}
+          onRecoverOops={handleRecoverOops}
           onAdvanceToPour={handleAdvanceToPour}
           onAdvanceToBake={handleAdvanceToBake}
           onSetOvenTemp={handleSetOvenTemp}
@@ -721,11 +1039,16 @@ export default function App() {
           onAdvanceToDecorate={handleAdvanceToDecorate}
           onSelectFrosting={handleSelectFrosting}
           onSelectTopping={handleSelectTopping}
+          onSelectWriteTool={handleSelectWriteTool}
+          onSetInscriptionInk={handleSetInscriptionInk}
+          onSetCakeInscription={handleSetCakeInscription}
+          onClearCakeInscription={handleClearCakeInscription}
           onSetPipeBrushSize={handleSetPipeBrushSize}
           onApplyBaseFrosting={handleApplyBaseFrosting}
           onToggleTurntable={handleToggleTurntable}
           onSetTurntableSpeed={handleSetTurntableSpeed}
           onUndoDecor={handleUndoDecor}
+          onUndoLastTopping={handleUndoLastTopping}
           onClearDecor={handleClearDecor}
           onServeCake={handleServeCake}
           onUsePatienceBoost={handleUsePatienceBoost}
@@ -734,8 +1057,17 @@ export default function App() {
         />
       )}
 
+      {/* 5-Second Ingredient Grab Mini-Game before Mixing (kept mounted while paused so progress never resets) */}
+      {snapshot.phase === 'PREP_MIX' && snapshot.grabMiniGamePending && (
+        <IngredientGrabOverlay
+          recipeName={RECIPES[snapshot.order?.recipeId ?? snapshot.selectedRecipeId]?.name ?? 'Pastry'}
+          isPaused={snapshot.isPaused}
+          onComplete={handleCompleteIngredientGrab}
+        />
+      )}
+
       {/* Interactive First-Time Guide for Level 1 (or replayed from Pause) */}
-      {showTutorial && (
+      {showTutorial && !snapshot.grabMiniGamePending && (
         <TutorialGuide snapshot={snapshot} onDismiss={handleDismissTutorial} />
       )}
 
@@ -747,15 +1079,16 @@ export default function App() {
           save={save}
           onResume={handleResumePause}
           onRestart={handleRestartLevel}
-          onToggleMute={handleToggleMute}
-          onToggleMusic={handleToggleMusic}
+          onSetAudioMode={handleSetAudioMode}
+          onSetHandedness={handleSetHandedness}
+          onToggleChefAutoHelp={handleToggleChefAutoHelp}
           onToggleVoice={handleToggleVoice}
           onOpenTutorial={handleOpenTutorialFromPause}
           onReturnToHub={handleReturnToHub}
         />
       )}
 
-      {/* Step 6: Serving, Star Rating, Win/Fail, Shareable Score Card & Rewards */}
+      {/* Step 6: Serving, Star Rating, Win/Fail, Shareable Score Card & Gift Card */}
       {snapshot.phase === 'SERVE' && snapshot.order && snapshot.score && (
         <ServeSummaryOverlay
           order={snapshot.order}
@@ -768,6 +1101,65 @@ export default function App() {
             snapshot.order.isEndless ? handleStartEndless : handleRestartLevel
           }
           onReturnToHub={handleReturnToHub}
+          onOpenGiftCard={(recipeName) => setGiftCardRecipe(recipeName)}
+        />
+      )}
+
+      {/* Dedicated Pet Treats Counter Drawer */}
+      {showPetCounter && (
+        <PetCounterModal
+          save={save}
+          petOrders={snapshot.petOrders}
+          chefMovingToPets={snapshot.chefMovingToPets}
+          onPrepPetOrder={handlePrepPetOrder}
+          onUnlockPetRecipe={handleUnlockPetRecipe}
+          onToggleChefAutoHelp={handleToggleChefAutoHelp}
+          onOpenStaffModal={() => {
+            setShowPetCounter(false);
+            setShowStaffHire(true);
+          }}
+          onClose={() => setShowPetCounter(false)}
+        />
+      )}
+
+      {/* Progressive Staff Hiring, Talk & Daily Team Progress Panel */}
+      {showStaffHire && (
+        <StaffHireModal
+          save={save}
+          totalStars={totalStarsEarned}
+          onHireStaff={handleHireStaff}
+          onUpgradeStaff={handleUpgradeStaff}
+          onToggleStaffActive={handleToggleStaffActive}
+          onToggleChefAutoHelp={handleToggleChefAutoHelp}
+          onTalkToStaff={handleTalkToStaff}
+          onDailyBriefing={handleDailyBriefing}
+          onClose={() => setShowStaffHire(false)}
+        />
+      )}
+
+      {/* Customer Reviews Wall Modal */}
+      {showReviewsWall && (
+        <ReviewsWallModal
+          reviews={save.customerReviews}
+          onClose={() => setShowReviewsWall(false)}
+        />
+      )}
+
+      {/* Bakery Stats & Comfort (Audio Mode + Handedness) Modal */}
+      {showStats && (
+        <StatsSummaryModal
+          save={save}
+          onSetAudioMode={handleSetAudioMode}
+          onSetHandedness={handleSetHandedness}
+          onClose={() => setShowStats(false)}
+        />
+      )}
+
+      {/* Gift Cake Card Composer & Share Modal */}
+      {giftCardRecipe !== null && (
+        <GiftCakeModal
+          defaultRecipeName={giftCardRecipe}
+          onClose={() => setGiftCardRecipe(null)}
         />
       )}
 
@@ -798,12 +1190,15 @@ export default function App() {
         />
       )}
 
-      {/* Golden Recipe Book Collection Modal */}
+      {/* Golden Recipe Book Collection Modal (with Secret Recipes Tab) */}
       {showRecipeBook && (
         <RecipeBookModal
           save={save}
           onBakeRecipe={handleBakeRecipeFromBook}
           onPlayLevel={handlePlayLevelFromBook}
+          onOpenGiftCard={() =>
+            setGiftCardRecipe(RECIPES[snapshot.selectedRecipeId]?.name ?? 'Fafa Special Cake')
+          }
           onClose={() => setShowRecipeBook(false)}
         />
       )}

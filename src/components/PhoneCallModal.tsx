@@ -1,45 +1,95 @@
-import React from 'react';
-import { Coins, PhoneCall, PhoneOff, Truck } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Coins,
+  MessageSquareText,
+  PenLine,
+  PhoneCall,
+  PhoneOff,
+  Timer,
+  Truck,
+} from 'lucide-react';
 import { FROSTINGS, RECIPES } from '../game/recipes';
 import { IncomingPhoneOrder } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
+import { ReferencePhotoCard } from './ReferencePhotoCard';
 
 interface Props {
   call: IncomingPhoneOrder | null;
   onAnswer: () => void;
+  onReplyBusy: (preset: 'call_back_soon' | 'please_call_later') => void;
   onDecline: () => void;
 }
 
-export const PhoneCallModal: React.FC<Props> = ({ call, onAnswer, onDecline }) => {
+export const PhoneCallModal: React.FC<Props> = ({
+  call,
+  onAnswer,
+  onReplyBusy,
+  onDecline,
+}) => {
+  const [showBusyMessages, setShowBusyMessages] = useState(false);
+
   if (!call) return null;
 
   const recipe = RECIPES[call.recipeId];
   const frosting = FROSTINGS[call.frostingId];
+  const ringLeft = Math.max(0, Math.ceil(call.ringTimeLeftSec));
+  const ringPct = Math.max(
+    0,
+    Math.min(100, (call.ringTimeLeftSec / Math.max(1, call.ringMaxSec)) * 100)
+  );
+  const attemptNum = call.attemptNumber ?? 1;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1E1008]/60 backdrop-blur-sm safe-area-pad">
-      <div className="w-full max-w-sm rounded-3xl bg-[#FFFDF9] border-2 border-[#E6A948] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-sm max-h-[92vh] rounded-3xl bg-[#FFFDF9] border-2 border-[#E6A948] shadow-2xl overflow-hidden flex flex-col">
         {/* Animated Urgent Call Header */}
-        <div className="bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C] px-4 py-3.5 text-white flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center animate-bounce shrink-0">
-            <PhoneCall className="w-6 h-6 text-white" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-black/20 px-2 py-0.5 rounded-full">
-              <Truck className="w-3 h-3" /> Urgent Express Delivery Call
+        <div className="bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C] px-4 py-3 text-white shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center animate-bounce shrink-0">
+              <PhoneCall className="w-5 h-5 text-white" />
             </div>
-            <h3 className="font-display text-lg font-extrabold leading-tight truncate mt-0.5">
-              {call.customer.name} is calling!
-            </h3>
-            <p className="text-[11px] text-white/90 truncate">{call.customer.title}</p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-black/20 px-2 py-0.5 rounded-full truncate">
+                  <Truck className="w-3 h-3 shrink-0" />
+                  {attemptNum > 1 ? `Calling Again (#${attemptNum})` : 'Express Delivery Call'}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono-num font-extrabold bg-black/25 px-2 py-0.5 rounded-full shrink-0">
+                  <Timer className="w-3 h-3" />
+                  {ringLeft}s
+                </span>
+              </div>
+              <h3 className="font-display text-lg font-extrabold leading-tight truncate mt-0.5">
+                {call.customer.name} is calling!
+              </h3>
+              <p className="text-[11px] text-white/90 truncate">{call.customer.title}</p>
+            </div>
+          </div>
+
+          {/* Ring Timeout Countdown Bar */}
+          <div className="mt-2.5 h-1.5 w-full rounded-full bg-black/25 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-amber-200 transition-all duration-300"
+              style={{ width: `${ringPct}%` }}
+            />
           </div>
         </div>
 
         {/* Call Details */}
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto flex-1">
           <p className="text-xs sm:text-sm font-medium text-[#5A3A28] bg-[#FFF5E6] border border-[#F0D5B0] rounded-2xl p-3 leading-snug">
             &ldquo;{call.urgentNote}&rdquo;
           </p>
+
+          {call.hasReferencePhoto && (
+            <ReferencePhotoCard
+              recipeId={call.recipeId}
+              frostingId={call.frostingId}
+              toppings={call.toppings}
+              inscription={call.requestedInscription}
+              source="phone_message"
+            />
+          )}
 
           <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#FAF2E8] border border-[#EAD4BA]">
             <div className="w-12 h-12 rounded-xl bg-white border border-[#EAD4BA] flex items-center justify-center shrink-0">
@@ -49,11 +99,17 @@ export const PhoneCallModal: React.FC<Props> = ({ call, onAnswer, onDecline }) =
               <div className="text-sm font-extrabold text-[#3B2317] truncate">{recipe.name}</div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7A5038] mt-0.5">
                 <span
-                  className="inline-block w-3 h-3 rounded-full border border-black/15"
+                  className="inline-block w-3 h-3 rounded-full border border-black/15 shrink-0"
                   style={{ backgroundColor: frosting.color }}
                 />
-                <span>{frosting.name} Frosting</span>
+                <span className="truncate">{frosting.name} Frosting</span>
               </div>
+              {call.requestedInscription && (
+                <div className="flex items-center gap-1 text-[11px] font-bold text-[#C23658] mt-0.5 truncate">
+                  <PenLine className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Write: &ldquo;{call.requestedInscription}&rdquo;</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -65,12 +121,41 @@ export const PhoneCallModal: React.FC<Props> = ({ call, onAnswer, onDecline }) =
             </span>
           </div>
 
-          {/* Touch-friendly Action Buttons */}
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
+          {/* Quick Busy Message Options */}
+          {showBusyMessages && (
+            <div className="rounded-2xl bg-[#FFF7EC] border border-[#E6C59C] p-2.5 space-y-2">
+              <div className="text-[11px] font-extrabold text-[#7A4B2B] px-1">
+                Send a polite quick message (no penalty):
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBusyMessages(false);
+                  onReplyBusy('call_back_soon');
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
+              >
+                &ldquo;We&apos;re busy right now — we&apos;ll call you back soon!&rdquo;
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBusyMessages(false);
+                  onReplyBusy('please_call_later');
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
+              >
+                &ldquo;Handling a rush — please call us back in a few minutes!&rdquo;
+              </button>
+            </div>
+          )}
+
+          {/* Touch-friendly Action Buttons: Decline, Busy Message, Answer */}
+          <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               type="button"
               onClick={onDecline}
-              className="min-h-[48px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#F4E6D6] hover:bg-[#EAD4BE] text-[#6B442C] font-bold text-sm transition active:scale-95"
+              className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#F4E6D6] hover:bg-[#EAD4BE] text-[#6B442C] font-bold text-sm transition active:scale-95 cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
               Decline
@@ -78,12 +163,25 @@ export const PhoneCallModal: React.FC<Props> = ({ call, onAnswer, onDecline }) =
             <button
               type="button"
               onClick={onAnswer}
-              className="min-h-[48px] flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#16A34A] to-[#15803D] hover:brightness-105 text-white font-extrabold text-sm shadow-md transition active:scale-95"
+              className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#16A34A] to-[#15803D] hover:brightness-105 text-white font-extrabold text-sm shadow-md transition active:scale-95 cursor-pointer"
             >
               <PhoneCall className="w-4 h-4" />
               Answer Order
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBusyMessages((v) => !v)}
+            className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#FFF3DF] hover:bg-[#FDE6C4] border border-[#E5BE84] text-[#7A441B] font-extrabold text-xs sm:text-sm transition active:scale-[0.98] cursor-pointer"
+          >
+            <MessageSquareText className="w-4 h-4 shrink-0" />
+            <span>
+              {showBusyMessages
+                ? 'Hide Quick Busy Replies'
+                : 'Message: Busy, Call Back Later'}
+            </span>
+          </button>
         </div>
       </div>
     </div>

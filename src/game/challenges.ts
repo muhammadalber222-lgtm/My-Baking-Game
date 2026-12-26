@@ -1,4 +1,10 @@
-import { CustomerOrder, DailyChallengeState, SaveData, ScoreBreakdown } from './types';
+import {
+  CustomerOrder,
+  DailyChallengeState,
+  SaveData,
+  ScoreBreakdown,
+  WeeklyChallengeState,
+} from './types';
 
 export interface DailyChallengeTemplate {
   id: string;
@@ -7,6 +13,15 @@ export interface DailyChallengeTemplate {
   target: number;
   rewardCoins: number;
   metric: 'orders_served' | 'perfect_bakes' | 'high_scores' | 'toppings_placed';
+}
+
+export interface WeeklyChallengeTemplate {
+  id: string;
+  title: string;
+  description: string;
+  target: number;
+  rewardCoins: number;
+  metric: 'orders_served' | 'vip_orders' | 'golden_crust' | 'high_scores';
 }
 
 const DAILY_TEMPLATES: DailyChallengeTemplate[] = [
@@ -52,6 +67,41 @@ const DAILY_TEMPLATES: DailyChallengeTemplate[] = [
   },
 ];
 
+const WEEKLY_TEMPLATES: WeeklyChallengeTemplate[] = [
+  {
+    id: 'weekly_serve_15',
+    title: 'Grand Patisserie Week',
+    description: 'Serve 15 orders across Fafa Bakery this week',
+    target: 15,
+    rewardCoins: 260,
+    metric: 'orders_served',
+  },
+  {
+    id: 'weekly_vip_3',
+    title: 'VIP Hospitality Week',
+    description: 'Complete 3 VIP or Mystery Customer orders this week',
+    target: 3,
+    rewardCoins: 300,
+    metric: 'vip_orders',
+  },
+  {
+    id: 'weekly_golden_5',
+    title: 'Golden Crust Master',
+    description: 'Hit the oven Golden Crust sweet spot 5 times this week',
+    target: 5,
+    rewardCoins: 280,
+    metric: 'golden_crust',
+  },
+  {
+    id: 'weekly_stars_10',
+    title: 'Five-Star Showcase',
+    description: 'Earn 4+ stars on 10 customer orders this week',
+    target: 10,
+    rewardCoins: 290,
+    metric: 'high_scores',
+  },
+];
+
 export function getTodayDateKey(now = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -65,6 +115,16 @@ export function getYesterdayDateKey(now = new Date()): string {
   return getTodayDateKey(prev);
 }
 
+/** ISO-style calendar week key (YYYY-Www), resets every Monday */
+export function getCurrentWeekKey(now = new Date()): string {
+  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
 export function getDailyTemplateForDate(dateKey: string): DailyChallengeTemplate {
   let hash = 0;
   for (let i = 0; i < dateKey.length; i++) {
@@ -73,10 +133,32 @@ export function getDailyTemplateForDate(dateKey: string): DailyChallengeTemplate
   return DAILY_TEMPLATES[hash % DAILY_TEMPLATES.length];
 }
 
+export function getWeeklyTemplateForWeek(weekKey: string): WeeklyChallengeTemplate {
+  let hash = 0;
+  for (let i = 0; i < weekKey.length; i++) {
+    hash = (hash * 37 + weekKey.charCodeAt(i)) % 9973;
+  }
+  return WEEKLY_TEMPLATES[hash % WEEKLY_TEMPLATES.length];
+}
+
 export function createDailyChallengeForDate(dateKey: string): DailyChallengeState {
   const tpl = getDailyTemplateForDate(dateKey);
   return {
     dateKey,
+    challengeId: tpl.id,
+    title: tpl.title,
+    description: tpl.description,
+    progress: 0,
+    target: tpl.target,
+    rewardCoins: tpl.rewardCoins,
+    claimed: false,
+  };
+}
+
+export function createWeeklyChallengeForWeek(weekKey: string): WeeklyChallengeState {
+  const tpl = getWeeklyTemplateForWeek(weekKey);
+  return {
+    weekKey,
     challengeId: tpl.id,
     title: tpl.title,
     description: tpl.description,
@@ -97,18 +179,29 @@ export function ensureCurrentDailyChallenge(
   return createDailyChallengeForDate(todayKey);
 }
 
+export function ensureCurrentWeeklyChallenge(
+  existing: WeeklyChallengeState | undefined,
+  weekKey = getCurrentWeekKey()
+): WeeklyChallengeState {
+  if (existing && existing.weekKey === weekKey && existing.target > 0) {
+    return existing;
+  }
+  return createWeeklyChallengeForWeek(weekKey);
+}
+
 export function getDailyStreakRewardCoins(streakDays: number): number {
   return Math.min(100, 25 + Math.max(0, streakDays - 1) * 10);
 }
 
 export function applyOrderToDailyProgress(
   save: SaveData,
-  _order: CustomerOrder,
+  order: CustomerOrder,
   score: ScoreBreakdown,
   toppingsPlacedCount: number
-): Pick<SaveData, 'dailyChallenge' | 'dailyStreakDays' | 'lastPlayDate'> {
+): Pick<SaveData, 'dailyChallenge' | 'weeklyChallenge' | 'dailyStreakDays' | 'lastPlayDate'> {
   const todayKey = getTodayDateKey();
   const yesterdayKey = getYesterdayDateKey();
+  const weekKey = getCurrentWeekKey();
 
   // Advance daily streak when playing on a new calendar day
   let nextStreakDays = save.dailyStreakDays || 1;
@@ -136,12 +229,30 @@ export function applyOrderToDailyProgress(
 
   const nextProgress = Math.min(current.target, current.progress + delta);
 
+  // Weekly Bakery Challenge progress
+  const currentWeekly = ensureCurrentWeeklyChallenge(save.weeklyChallenge, weekKey);
+  const weeklyTpl = getWeeklyTemplateForWeek(weekKey);
+  let weeklyDelta = 0;
+  if (weeklyTpl.metric === 'orders_served') {
+    weeklyDelta = 1;
+  } else if (weeklyTpl.metric === 'vip_orders') {
+    weeklyDelta = order.isVip && score.stars >= 3 && score.bakingStatus !== 'Burnt' ? 1 : 0;
+  } else if (weeklyTpl.metric === 'golden_crust') {
+    weeklyDelta = score.goldenCrustBonus ? 1 : 0;
+  } else if (weeklyTpl.metric === 'high_scores') {
+    weeklyDelta = score.stars >= 4 ? 1 : 0;
+  }
+
   return {
     dailyStreakDays: nextStreakDays,
     lastPlayDate: todayKey,
     dailyChallenge: {
       ...current,
       progress: nextProgress,
+    },
+    weeklyChallenge: {
+      ...currentWeekly,
+      progress: Math.min(currentWeekly.target, currentWeekly.progress + weeklyDelta),
     },
   };
 }

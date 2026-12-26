@@ -41,6 +41,107 @@ export type LightingAccentId = 'none' | 'fairy_lights' | 'neon_sign' | 'golden_l
 
 export type GameMode = 'career' | 'endless';
 
+export type ShiftEventId = 'none' | 'rush_hour' | 'warm_lamp';
+
+export type AudioMode = 'full' | 'sfx_only' | 'mute';
+
+export type Handedness = 'right' | 'left';
+
+export interface ActiveOopsEvent {
+  id: 'whisk_splash' | 'icing_slip';
+  title: string;
+  subtitle: string;
+  buttonLabel: string;
+}
+
+export interface CustomerReviewEntry {
+  id: string;
+  customerName: string;
+  customerTitle: string;
+  recipeId: RecipeId;
+  recipeName: string;
+  stars: number;
+  comment: string;
+  dateLabel: string;
+  goldenCrust?: boolean;
+  secretRecipeTitle?: string;
+}
+
+export interface WeeklyChallengeState {
+  weekKey: string;
+  challengeId: string;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  rewardCoins: number;
+  claimed: boolean;
+}
+
+export type PetRecipeId =
+  | 'puppy_peanut_biscuits'
+  | 'kitty_tuna_bites'
+  | 'bunny_carrot_muffins'
+  | 'bird_seed_bars'
+  | 'hamster_berry_puffs';
+
+export type PetSpecies = 'puppy' | 'kitten' | 'bunny' | 'bird' | 'hamster';
+
+export interface PetOrder {
+  id: string;
+  petName: string;
+  species: PetSpecies;
+  recipeId: PetRecipeId;
+  patienceSec: number;
+  maxPatienceSec: number;
+  prepProgress: number; // 0..100
+  rewardCoins: number;
+  affectionBonus: number;
+  furColor: string;
+  accentColor: string;
+}
+
+export type StaffRoleId =
+  | 'salesman'
+  | 'pet_attendant'
+  | 'assistant_baker'
+  | 'shift_manager';
+
+export interface HiredStaffState {
+  hired: boolean;
+  level: number; // 1..3
+  active: boolean;
+}
+
+export interface DailyProgressReport {
+  dateKey: string;
+  ordersServed: number;
+  perfectOrders: number;
+  vipOrders: number;
+  petOrdersServed: number;
+  coinsEarned: number;
+  staffAssistsUsed: number;
+  callsAnswered: number;
+  callsRepliedBusy: number;
+}
+
+export interface KitchenActorState {
+  id: 'head_chef' | StaffRoleId;
+  name: string;
+  roleLabel: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: 1 | -1;
+  walking: boolean;
+  carryingPetTreat: boolean;
+  station: 'bakery' | 'oven' | 'pet_counter' | 'front_counter';
+  shirtColor: string;
+  apronColor: string;
+  hatColor: string;
+}
+
 export interface PlayerBoosts {
   patienceBoosts: number;
   freeFrostingCoats: number;
@@ -218,9 +319,19 @@ export interface WaitingCustomer {
 export interface DialogueMessage {
   id: number;
   speaker: string;
-  role: 'customer' | 'chef' | 'phone';
+  role: 'customer' | 'chef' | 'phone' | 'staff';
   text: string;
   mood: 'neutral' | 'happy' | 'urgent' | 'upset';
+}
+
+export type InscriptionInkId = 'chocolate' | 'white_icing' | 'berry_pink' | 'gold' | 'matcha';
+
+export interface CakeInscription {
+  text: string;
+  inkId: InscriptionInkId;
+  color: string;
+  highlight: string;
+  shadow: string;
 }
 
 export interface IncomingPhoneOrder {
@@ -228,10 +339,16 @@ export interface IncomingPhoneOrder {
   customer: CustomerProfile;
   recipeId: RecipeId;
   frostingId: FrostingId;
+  toppings: RequiredTopping[];
   rewardCoins: number;
   bonusCoins: number;
   urgentNote: string;
   stageLevel: number;
+  hasReferencePhoto?: boolean;
+  requestedInscription?: string;
+  ringTimeLeftSec: number;
+  ringMaxSec: number;
+  attemptNumber?: number;
 }
 
 export interface RequiredTopping {
@@ -279,6 +396,7 @@ export interface CustomerOrder {
   isPhoneDelivery?: boolean;
   deliveryAddress?: string;
   expressBonusCoins?: number;
+  shiftEvent?: ShiftEventId;
   recipeId: RecipeId;
   customer: CustomerProfile;
   targetTemp: 160 | 180 | 200;
@@ -295,6 +413,9 @@ export interface CustomerOrder {
   modifiers: string[];
   rewardCoins: number;
   xpMultiplier: number;
+  hasReferencePhoto?: boolean;
+  referencePhotoSource?: 'phone_message' | 'in_shop';
+  requestedInscription?: string;
 }
 
 export interface FrostingDot {
@@ -378,10 +499,27 @@ export interface ScoreBreakdown {
   endlessGameOver?: boolean;
   endlessIsNewRecord?: boolean;
   endlessOrdersTotal?: number;
+  // Add-on Twists & Secrets fields
+  goldenCrustBonus?: boolean;
+  goldenCrustCoins?: number;
+  ovenFeedbackLabel?: string;
+  grabBonusCoins?: number;
+  rushHourBonusCoins?: number;
+  oopsRecoveryCoins?: number;
+  secretRecipeDiscovered?: {
+    id: string;
+    title: string;
+    bonusCoins: number;
+    isFirstDiscovery: boolean;
+  } | null;
   qualityTier: 'great' | 'mid' | 'bad';
   customerReaction: string;
   chefComment: string;
   betterLuckMessage: string | null;
+  inscriptionRequested?: string;
+  inscriptionMatched?: boolean;
+  inscriptionBonusCoins?: number;
+  photoMatchBonusCoins?: number;
 }
 
 export interface SaveData {
@@ -410,6 +548,8 @@ export interface SaveData {
   muted: boolean;
   musicMuted: boolean;
   voiceMuted: boolean;
+  audioMode: AudioMode;
+  handedness: Handedness;
   themeId: BakeryThemeId;
   autoChangeTheme: boolean;
   moodTime: MoodTimeId;
@@ -423,8 +563,10 @@ export interface SaveData {
   musicAutoCycle: boolean;
   recipeStars: Partial<Record<RecipeId, number>>;
   recipeHighScores: Partial<Record<RecipeId, number>>;
+  recipeBakeCounts: Partial<Record<RecipeId, number>>;
   tutorialCompleted: boolean;
   dailyChallenge: DailyChallengeState;
+  weeklyChallenge: WeeklyChallengeState;
   dailyStreakDays: number;
   lastPlayDate: string | null;
   dailyBonusClaimedDate: string | null;
@@ -433,6 +575,18 @@ export interface SaveData {
   boosts: PlayerBoosts;
   unlockedAchievements: string[];
   claimedAchievements: string[];
+  customerReviews: CustomerReviewEntry[];
+  discoveredSecretRecipes: string[];
+  totalCoinsEarned: number;
+  goldenCrustCount: number;
+  oopsRecoveredCount: number;
+  // Pet Food Counter & Staff Management
+  unlockedPetRecipes: PetRecipeId[];
+  petOrdersServed: number;
+  petAffectionPoints: number;
+  staff: Record<StaffRoleId, HiredStaffState>;
+  chefAutoHelpPets: boolean;
+  dailyReport: DailyProgressReport;
 }
 
 export interface DragItem {
@@ -477,6 +631,9 @@ export interface UISnapshot {
   activeDialogue: DialogueMessage | null;
   incomingCall: IncomingPhoneOrder | null;
   // Prep & Mix
+  grabMiniGamePending: boolean;
+  shiftEvent: ShiftEventId;
+  activeOops: ActiveOopsEvent | null;
   ingredientsAdded: IngredientId[];
   allIngredientsAdded: boolean;
   whiskActive: boolean;
@@ -492,8 +649,13 @@ export interface UISnapshot {
   bakeFinished: boolean;
   bakeStatus: 'Waiting' | 'Raw' | 'Underbaked' | 'Perfect' | 'Overbaked' | 'Burnt';
   bakeTimerSec: number;
+  ovenMeterPos: number; // 0..1 oscillating sweet-spot needle
+  ovenMeterSweetMin: number;
+  ovenMeterSweetMax: number;
+  goldenCrustEarned: boolean;
+  ovenPullFeedback: 'none' | 'golden_crust' | 'slightly_raw' | 'slightly_burnt';
   // Decorate
-  activeTool: 'pipe' | 'topping';
+  activeTool: 'pipe' | 'topping' | 'write';
   selectedFrosting: FrostingId;
   selectedTopping: ToppingId | null;
   pipeBrushSize: 'wide' | 'fine';
@@ -501,7 +663,17 @@ export interface UISnapshot {
   turntableSpeed: number;
   frostingCoverage: number; // 0..100
   placedToppingsCount: Record<ToppingId, number>;
+  inscription: CakeInscription | null;
+  selectedInkId: InscriptionInkId;
   canUndoDecor: boolean;
+  canUndoTopping: boolean;
+  // Pet Food Counter & Staff Movement Live State
+  petOrders: PetOrder[];
+  chefStation: 'bakery' | 'oven' | 'pet_counter' | 'front_counter';
+  chefMovingToPets: boolean;
+  staffTipNotice: string | null;
+  activeStaffCount: number;
+  staffAssistCooldownSec: number;
   // Serve
   score: ScoreBreakdown | null;
   // Hint banner text

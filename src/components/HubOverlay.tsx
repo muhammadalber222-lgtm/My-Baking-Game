@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Award,
+  BarChart3,
   BookOpen,
   Calendar,
   Check,
@@ -13,10 +14,12 @@ import {
   Heart,
   Lock,
   MapPin,
+  MessageSquareHeart,
   Mic,
   MicOff,
   Music,
   Palette,
+  PawPrint,
   PhoneCall,
   Play,
   ShoppingBag,
@@ -27,6 +30,7 @@ import {
   Trophy,
   Users,
   Utensils,
+  Volume1,
   Volume2,
   VolumeX,
   X,
@@ -66,6 +70,8 @@ import {
   getDiscountedCost,
   isVenueUnlocked,
 } from '../game/worlds';
+import { STAFF_ROLE_ORDER } from '../game/petsAndStaff';
+import { FafaMascot } from './FafaMascot';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RecipeIcon } from './RecipeIcon';
 
@@ -74,6 +80,7 @@ interface HubOverlayProps {
   selectedRecipeId: RecipeId;
   selectedStageLevel: number;
   waitingCustomersCount: number;
+  petOrdersCount: number;
   incomingCall: IncomingPhoneOrder | null;
   onSelectRecipe: (id: RecipeId) => void;
   onSelectStageLevel: (stageLevel: number) => void;
@@ -90,12 +97,18 @@ interface HubOverlayProps {
   onUnlockRecipe: (id: RecipeId, cost: number) => void;
   onClaimDailyBonus: () => void;
   onClaimDailyChallenge: () => void;
-  onToggleMute: () => void;
+  onClaimWeeklyChallenge: () => void;
+  onCycleAudioMode: () => void;
   onToggleVoice: () => void;
   onOpenJukebox: (tab: 'songs' | 'festivals' | 'themes') => void;
   onOpenSpinWheel: () => void;
   onOpenRecipeBook: () => void;
   onOpenAchievements: () => void;
+  onOpenPetCounter: () => void;
+  onOpenStaffHire: () => void;
+  onOpenReviewsWall: () => void;
+  onOpenStats: () => void;
+  onOpenGiftCard: () => void;
 }
 
 const DIFFICULTY_TEXT_CLASS: Record<DifficultyTier, string> = {
@@ -145,6 +158,7 @@ export function HubOverlay({
   selectedRecipeId,
   selectedStageLevel,
   waitingCustomersCount,
+  petOrdersCount,
   incomingCall,
   onSelectRecipe,
   onSelectStageLevel,
@@ -158,12 +172,18 @@ export function HubOverlay({
   onUnlockRecipe,
   onClaimDailyBonus,
   onClaimDailyChallenge,
-  onToggleMute,
+  onClaimWeeklyChallenge,
+  onCycleAudioMode,
   onToggleVoice,
   onOpenJukebox,
   onOpenSpinWheel,
   onOpenRecipeBook,
   onOpenAchievements,
+  onOpenPetCounter,
+  onOpenStaffHire,
+  onOpenReviewsWall,
+  onOpenStats,
+  onOpenGiftCard,
 }: HubOverlayProps) {
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
   const [shopTab, setShopTab] = useState<'equipment' | 'decorate' | 'flavors'>('equipment');
@@ -176,7 +196,11 @@ export function HubOverlay({
   const dailyChallengeReady =
     !save.dailyChallenge.claimed &&
     save.dailyChallenge.progress >= save.dailyChallenge.target;
-  const hasDailyReward = canClaimDailyBonus || dailyChallengeReady;
+  const weeklyChallengeReady =
+    !save.weeklyChallenge.claimed &&
+    save.weeklyChallenge.progress >= save.weeklyChallenge.target;
+  const hasDailyReward = canClaimDailyBonus || dailyChallengeReady || weeklyChallengeReady;
+  const hiredStaffCount = STAFF_ROLE_ORDER.filter((id) => save.staff?.[id]?.hired).length;
   const unclaimedBadgesCount = save.unlockedAchievements.filter(
     (id) => !save.claimedAchievements.includes(id)
   ).length;
@@ -251,7 +275,7 @@ export function HubOverlay({
             type="button"
             onClick={() => onOpenJukebox('themes')}
             aria-label="Change Wallpapers, Festivals, and Songs"
-            className="min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Palette className="w-4 h-4 text-[#C97B4B]" />
             <span className="hidden lg:inline">{activeTheme.name}</span>
@@ -261,7 +285,7 @@ export function HubOverlay({
             onClick={onToggleVoice}
             aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
             title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
-            className="min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+            className="hidden min-[405px]:flex min-w-[44px] min-h-[44px] items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
           >
             {save.voiceMuted ? (
               <MicOff className="w-4 h-4 text-[#8C6D58]" />
@@ -271,11 +295,24 @@ export function HubOverlay({
           </button>
           <button
             type="button"
-            onClick={onToggleMute}
-            aria-label={save.muted ? 'Unmute sound effects' : 'Mute sound effects'}
-            className="min-w-[42px] min-h-[42px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+            onClick={onCycleAudioMode}
+            aria-label="Cycle Audio Mode (Full, SFX Only, Mute)"
+            title={
+              save.audioMode === 'full'
+                ? 'Audio: Full'
+                : save.audioMode === 'sfx_only'
+                ? 'Audio: SFX Only'
+                : 'Audio: Muted'
+            }
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
           >
-            {save.muted ? <VolumeX className="w-4 h-4 text-[#8C6D58]" /> : <Volume2 className="w-4 h-4 text-[#D94668]" />}
+            {save.audioMode === 'mute' ? (
+              <VolumeX className="w-4 h-4 text-[#8C6D58]" />
+            ) : save.audioMode === 'sfx_only' ? (
+              <Volume1 className="w-4 h-4 text-[#D97706]" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#D94668]" />
+            )}
           </button>
         </div>
       </div>
@@ -302,6 +339,21 @@ export function HubOverlay({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Fafa Mascot Quick Helper Chip */}
+        <div className="mt-2">
+          <FafaMascot
+            compact
+            collapsible
+            tip={
+              petOrdersCount > 0
+                ? `${petOrdersCount} adorable pet${petOrdersCount > 1 ? 's are' : ' is'} waiting at the Pet Treats Counter!`
+                : hiredStaffCount === 0
+                ? 'Hire Leo or Maya in Staff Team to slow patience & auto-prep pet treats!'
+                : 'Stop the oven bar in the green zone for a Golden Crust coin bonus!'
+            }
+          />
         </div>
 
         {/* Active Global Festival & Special Offer Strip */}
@@ -463,8 +515,49 @@ export function HubOverlay({
           </span>
         </button>
 
+        {/* Separate Pet Treats Counter + Progressive Staff Hiring Row */}
+        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onOpenPetCounter}
+            className={`min-h-[46px] flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border-2 text-xs font-extrabold transition-all active:scale-[0.98] cursor-pointer ${
+              petOrdersCount > 0
+                ? 'bg-[#ECFDF5] border-[#10B981] text-[#065F46] shadow-xs'
+                : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1]'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <PawPrint className="w-4 h-4 shrink-0 text-[#059669]" />
+              <span className="truncate">Pet Counter</span>
+            </span>
+            <span
+              className={`font-mono-num text-[11px] px-1.5 py-0.5 rounded-full shrink-0 ${
+                petOrdersCount > 0
+                  ? 'bg-[#10B981] text-white animate-pulse'
+                  : 'bg-white text-[#0F766E]'
+              }`}
+            >
+              {petOrdersCount > 0 ? petOrdersCount : 'Open'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenStaffHire}
+            className="min-h-[46px] flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border-2 bg-[#FFF7ED] border-[#FDBA74] text-[#9A3412] hover:bg-[#FFEDD5] text-xs font-extrabold transition-all active:scale-[0.98] cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Users className="w-4 h-4 shrink-0 text-[#EA580C]" />
+              <span className="truncate">Hire Staff</span>
+            </span>
+            <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded-full bg-white text-[#9A3412] shrink-0">
+              {hiredStaffCount}/4
+            </span>
+          </button>
+        </div>
+
         {/* Clean Uncrowded 2x3 Action Grid — all >=44px touch targets */}
-        <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:gap-2">
+        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onOpenSpinWheel}
@@ -533,6 +626,34 @@ export function HubOverlay({
             <span>
               {unclaimedBadgesCount > 0 ? `Badges (${unclaimedBadgesCount})` : 'Badges'}
             </span>
+          </button>
+        </div>
+
+        {/* Reviews Wall, Stats & Comfort, Gift Cake Card Row */}
+        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onOpenReviewsWall}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+          >
+            <MessageSquareHeart className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
+            <span>Reviews</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenStats}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+            <span>Stats</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenGiftCard}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#9F1239] bg-[#FFF1F2] border border-[#FECDD3] hover:bg-[#FFE4E6] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Gift className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
+            <span>Gift Card</span>
           </button>
         </div>
 
@@ -697,6 +818,81 @@ export function HubOverlay({
                   </>
                 ) : (
                   <span>Bake Orders to Complete</span>
+                )}
+              </button>
+            </div>
+
+            {/* Weekly Bakery Challenge Card (date/week-based reset) */}
+            <div className="mt-3 p-4 bg-gradient-to-br from-[#FFFBEB] to-[#FEF3C7] border border-[#F59E0B]/50 rounded-2xl space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#B45309]">
+                    Weekly Bakery Challenge · {save.weeklyChallenge.weekKey}
+                  </div>
+                  <div className="text-base font-bold text-[#2B1D16] mt-0.5">
+                    {save.weeklyChallenge.title}
+                  </div>
+                  <p className="text-xs text-[#6E5646] mt-0.5">
+                    {save.weeklyChallenge.description}
+                  </p>
+                </div>
+                <span className="font-mono-num text-xs font-black text-[#9A3412] shrink-0">
+                  +{save.weeklyChallenge.rewardCoins}c
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-mono-num">
+                  <span className="text-[#6E5646]">Weekly Progress</span>
+                  <span className="font-bold text-[#2B1D16]">
+                    {save.weeklyChallenge.progress}/{save.weeklyChallenge.target}
+                  </span>
+                </div>
+                <div className="h-2.5 bg-[#FDE68A] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      save.weeklyChallenge.progress >= save.weeklyChallenge.target
+                        ? 'bg-[#1F8A5B]'
+                        : 'bg-[#D97706]'
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (save.weeklyChallenge.progress /
+                            Math.max(1, save.weeklyChallenge.target)) *
+                            100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!weeklyChallengeReady}
+                onClick={onClaimWeeklyChallenge}
+                className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl transition-all ${
+                  save.weeklyChallenge.claimed
+                    ? 'bg-[#E8F5EE] text-[#1F8A5B] border border-[#B7DFC8] cursor-default'
+                    : weeklyChallengeReady
+                    ? 'bg-[#D97706] text-white hover:bg-[#B45309] active:scale-[0.98] shadow-xs cursor-pointer'
+                    : 'bg-[#F3E1B9] text-[#8C6D46] cursor-not-allowed'
+                }`}
+              >
+                {save.weeklyChallenge.claimed ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Weekly Reward Claimed</span>
+                  </>
+                ) : weeklyChallengeReady ? (
+                  <>
+                    <Trophy className="w-4 h-4" />
+                    <span>Claim +{save.weeklyChallenge.rewardCoins} Weekly Coins</span>
+                  </>
+                ) : (
+                  <span>Keep Baking This Week!</span>
                 )}
               </button>
             </div>
