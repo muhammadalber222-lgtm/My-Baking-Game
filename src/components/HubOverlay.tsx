@@ -4,11 +4,13 @@ import {
   BookOpen,
   Calendar,
   Check,
+  CloudRain,
   Coffee,
   Coins,
   Disc,
   Flame,
   Gift,
+  Heart,
   Lock,
   MapPin,
   Mic,
@@ -20,6 +22,9 @@ import {
   ShoppingBag,
   Sparkles,
   Star,
+  Sun,
+  Sunset,
+  Trophy,
   Users,
   Utensils,
   Volume2,
@@ -30,6 +35,12 @@ import {
   getDailyStreakRewardCoins,
   getTodayDateKey,
 } from '../game/challenges';
+import {
+  COSMETIC_ITEMS,
+  CosmeticItemDef,
+  MOOD_TIMES,
+  MOOD_TIME_ORDER,
+} from '../game/extras';
 import {
   CAREER_LEVELS,
   INGREDIENTS,
@@ -43,6 +54,7 @@ import { BAKERY_THEMES, MUSIC_TRACKS } from '../game/themes';
 import {
   DifficultyTier,
   IncomingPhoneOrder,
+  MoodTimeId,
   RecipeId,
   SaveData,
   VenueId,
@@ -67,17 +79,23 @@ interface HubOverlayProps {
   onSelectStageLevel: (stageLevel: number) => void;
   onSelectVenue: (venueId: VenueId) => void;
   onStartOrder: (useSelectedRecipe: boolean, overrideStageLevel?: number) => void;
+  onStartEndless: () => void;
   onTriggerPhoneCall: () => void;
   onBuyUpgrade: (
     key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel',
     cost: number
   ) => void;
+  onBuyOrEquipCosmetic: (item: CosmeticItemDef) => void;
+  onSelectMoodTime: (mood: MoodTimeId) => void;
   onUnlockRecipe: (id: RecipeId, cost: number) => void;
   onClaimDailyBonus: () => void;
   onClaimDailyChallenge: () => void;
   onToggleMute: () => void;
   onToggleVoice: () => void;
   onOpenJukebox: (tab: 'songs' | 'festivals' | 'themes') => void;
+  onOpenSpinWheel: () => void;
+  onOpenRecipeBook: () => void;
+  onOpenAchievements: () => void;
 }
 
 const DIFFICULTY_TEXT_CLASS: Record<DifficultyTier, string> = {
@@ -132,26 +150,36 @@ export function HubOverlay({
   onSelectStageLevel,
   onSelectVenue,
   onStartOrder,
+  onStartEndless,
   onTriggerPhoneCall,
   onBuyUpgrade,
+  onBuyOrEquipCosmetic,
+  onSelectMoodTime,
   onUnlockRecipe,
   onClaimDailyBonus,
   onClaimDailyChallenge,
   onToggleMute,
   onToggleVoice,
   onOpenJukebox,
+  onOpenSpinWheel,
+  onOpenRecipeBook,
+  onOpenAchievements,
 }: HubOverlayProps) {
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
-  const [shopTab, setShopTab] = useState<'equipment' | 'flavors'>('equipment');
+  const [shopTab, setShopTab] = useState<'equipment' | 'decorate' | 'flavors'>('equipment');
   const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
 
   const todayKey = getTodayDateKey();
   const canClaimDailyBonus = save.dailyBonusClaimedDate !== todayKey;
+  const canSpinToday = save.lastSpinDate !== todayKey;
   const dailyBonusCoins = getDailyStreakRewardCoins(save.dailyStreakDays);
   const dailyChallengeReady =
     !save.dailyChallenge.claimed &&
     save.dailyChallenge.progress >= save.dailyChallenge.target;
   const hasDailyReward = canClaimDailyBonus || dailyChallengeReady;
+  const unclaimedBadgesCount = save.unlockedAchievements.filter(
+    (id) => !save.claimedAchievements.includes(id)
+  ).length;
 
   const nextXp = xpForNextLevel(save.level);
   const xpPct = Math.min(100, Math.round((save.xp / nextXp) * 100));
@@ -300,8 +328,39 @@ export function HubOverlay({
           <span className="text-[11px] font-bold text-[#9A5A3A] shrink-0">Switch</span>
         </button>
 
+        {/* Mood / Time-of-Day Atmosphere Toggle */}
+        <div className="mt-2 grid grid-cols-3 gap-1.5" role="group" aria-label="Bakery Mood & Time of Day">
+          {MOOD_TIME_ORDER.map((moodId) => {
+            const mood = MOOD_TIMES[moodId];
+            const active = save.moodTime === moodId;
+            return (
+              <button
+                key={moodId}
+                type="button"
+                onClick={() => onSelectMoodTime(moodId)}
+                className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#2B1D16] text-[#FFFBF5] border-[#2B1D16] shadow-xs'
+                    : 'bg-[#FAF2E6] text-[#6E5646] border-[#E5D3BC] hover:bg-[#F3E5D3]'
+                }`}
+              >
+                {moodId === 'sunny_morning' && (
+                  <Sun className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#FCD34D]' : 'text-[#D97706]'}`} />
+                )}
+                {moodId === 'golden_evening' && (
+                  <Sunset className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#FB923C]' : 'text-[#C2410C]'}`} />
+                )}
+                {moodId === 'cozy_rainy' && (
+                  <CloudRain className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#93C5FD]' : 'text-[#2563EB]'}`} />
+                )}
+                <span className="truncate">{mood.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Career Level Row */}
-        <div className="mt-3 sm:mt-4 flex items-center justify-between gap-2.5 py-2.5 px-3 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl">
+        <div className="mt-2.5 sm:mt-3 flex items-center justify-between gap-2.5 py-2.5 px-3 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs">
               <span className="font-mono-num font-bold text-[#2B1D16]">
@@ -356,7 +415,7 @@ export function HubOverlay({
         </div>
 
         {/* Primary Play CTA + Urgent Delivery Phone Order */}
-        <div className="mt-3 sm:mt-4 flex items-center gap-2">
+        <div className="mt-3 flex items-center gap-2">
           <button
             type="button"
             onClick={() => onStartOrder(true)}
@@ -380,12 +439,48 @@ export function HubOverlay({
           </button>
         </div>
 
-        {/* Clean Uncrowded 3-Column Navigation */}
-        <div className="mt-2.5 grid grid-cols-3 gap-2">
+        {/* Endless Rush Mode CTA (3 Hearts High-Score Mode) */}
+        <button
+          type="button"
+          onClick={onStartEndless}
+          className="mt-2 w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#FFF1F2] via-[#FFF7ED] to-[#FEF3C7] border border-[#F4A6B8] hover:brightness-[0.98] active:scale-[0.985] transition-all shadow-xs cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-0.5 text-[#E11D48] shrink-0">
+              <Heart className="w-4 h-4 fill-current" />
+            </div>
+            <div className="text-left min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold text-[#881337] truncate">
+                Endless Rush Mode
+              </div>
+              <div className="text-[10px] font-semibold text-[#9F1239] truncate">
+                3 Hearts · Faster Orders · High-Score Run
+              </div>
+            </div>
+          </div>
+          <span className="font-mono-num text-[11px] font-extrabold text-[#9A3412] bg-white/85 border border-[#F3D2B3] px-2 py-1 rounded-lg shrink-0">
+            {save.endlessHighScore > 0 ? `Best ${save.endlessHighScore}` : 'PLAY'}
+          </span>
+        </button>
+
+        {/* Clean Uncrowded 2x3 Action Grid — all >=44px touch targets */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onOpenSpinWheel}
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+              canSpinToday
+                ? 'bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B] hover:bg-[#FDE68A]'
+                : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
+            }`}
+          >
+            <Sparkles className={`w-3.5 h-3.5 shrink-0 ${canSpinToday ? 'text-[#D97706]' : 'text-[#9A5A3A]'}`} />
+            <span>{canSpinToday ? 'Spin!' : 'Wheel'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setModal('daily')}
-            className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2.5 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
               hasDailyReward
                 ? 'bg-[#FFF3D6] text-[#9A5A1A] border border-[#E7C070] hover:bg-[#FDE8BA]'
                 : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
@@ -400,18 +495,44 @@ export function HubOverlay({
               setShopTab('equipment');
               setModal('shop');
             }}
-            className="min-h-[44px] flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <ShoppingBag className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
-            <span>Upgrades</span>
+            <span>Shop</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShopTab('decorate');
+              setModal('shop');
+            }}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Palette className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
+            <span>Decorate</span>
           </button>
           <button
             type="button"
-            onClick={() => setModal('recipes')}
-            className="min-h-[44px] flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            onClick={onOpenRecipeBook}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
-            <BookOpen className="w-3.5 h-3.5 text-[#D94668] shrink-0" />
+            <BookOpen className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
             <span>Recipes</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAchievements}
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+              unclaimedBadgesCount > 0
+                ? 'bg-[#ECFDF5] text-[#065F46] border border-[#34D399] hover:bg-[#D1FAE5]'
+                : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
+            }`}
+          >
+            <Trophy className={`w-3.5 h-3.5 shrink-0 ${unclaimedBadgesCount > 0 ? 'text-[#059669]' : 'text-[#9A5A3A]'}`} />
+            <span>
+              {unclaimedBadgesCount > 0 ? `Badges (${unclaimedBadgesCount})` : 'Badges'}
+            </span>
           </button>
         </div>
 
@@ -877,33 +998,43 @@ export function HubOverlay({
               </div>
             )}
 
-            {/* Clean 2-Tab Switcher (keeps mobile uncluttered!) */}
-            <div className="mt-3.5 grid grid-cols-2 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
+            {/* Clean 3-Tab Switcher: Kitchen Gear, Decorate Cosmetics, New Flavors */}
+            <div className="mt-3.5 grid grid-cols-3 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
               <button
                 type="button"
                 onClick={() => setShopTab('equipment')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
+                className={`min-h-[44px] flex items-center justify-center gap-1 py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
                   shopTab === 'equipment'
                     ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                     : 'text-[#6E5646] hover:text-[#2B1D16]'
                 }`}
               >
-                <Sparkles className="w-4 h-4 text-[#D94668]" />
-                <span>Kitchen Gear ({UPGRADES.length})</span>
+                <Sparkles className="w-3.5 h-3.5 text-[#D94668] shrink-0" />
+                <span>Gear</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShopTab('decorate')}
+                className={`min-h-[44px] flex items-center justify-center gap-1 py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
+                  shopTab === 'decorate'
+                    ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
+                    : 'text-[#6E5646] hover:text-[#2B1D16]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
+                <span>Decorate</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShopTab('flavors')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
+                className={`min-h-[44px] flex items-center justify-center gap-1 py-2 px-2 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
                   shopTab === 'flavors'
                     ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
                     : 'text-[#6E5646] hover:text-[#2B1D16]'
                 }`}
               >
-                <BookOpen className="w-4 h-4 text-[#9A5A3A]" />
-                <span>
-                  New Flavors ({lockedRecipes.length})
-                </span>
+                <BookOpen className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
+                <span>Flavors ({lockedRecipes.length})</span>
               </button>
             </div>
 
@@ -1000,7 +1131,112 @@ export function HubOverlay({
               </div>
             )}
 
-            {/* TAB 2: SPECIALTY CAKE FLAVORS TO UNLOCK */}
+            {/* TAB 2: BAKERY CUSTOMIZATION COSMETICS (DECORATE) */}
+            {shopTab === 'decorate' && (
+              <div className="mt-4 space-y-5">
+                {(
+                  [
+                    {
+                      category: 'wallpaper',
+                      heading: 'Wallpapers & Themes',
+                      sub: 'Instantly re-style your bakery walls',
+                    },
+                    {
+                      category: 'counter',
+                      heading: 'Table Cloths & Counter Styles',
+                      sub: 'Dress up your service counter & café tables',
+                    },
+                    {
+                      category: 'lighting',
+                      heading: 'Cute Lighting Accents',
+                      sub: 'Fairy lights, glowing "Fafa Bakery" neon & brass lamps',
+                    },
+                  ] as const
+                ).map((section) => {
+                  const items = COSMETIC_ITEMS.filter((c) => c.category === section.category);
+                  return (
+                    <div key={section.category}>
+                      <div className="mb-2">
+                        <h3 className="text-sm font-bold text-[#2B1D16]">{section.heading}</h3>
+                        <p className="text-[11px] text-[#7D6352]">{section.sub}</p>
+                      </div>
+                      <div className="space-y-2.5">
+                        {items.map((item) => {
+                          const owned = item.cost === 0 || save.ownedCosmetics.includes(item.key);
+                          const equipped =
+                            (item.category === 'wallpaper' && save.wallpaperId === item.valueId) ||
+                            (item.category === 'counter' && save.counterStyleId === item.valueId) ||
+                            (item.category === 'lighting' && save.lightingAccentId === item.valueId);
+                          const discCost =
+                            item.cost > 0 ? getDiscountedCost(item.cost, save.festivalId) : 0;
+                          const canAfford = owned || save.coins >= discCost;
+
+                          return (
+                            <div
+                              key={item.key}
+                              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-2xl border transition-all ${
+                                equipped
+                                  ? 'bg-[#FDF1F4] border-[#D94668]'
+                                  : 'bg-[#FAF3E8] border-[#E5D3BC]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div
+                                  className="w-11 h-11 rounded-xl border-2 border-white shadow-sm shrink-0 overflow-hidden flex"
+                                  aria-hidden="true"
+                                >
+                                  <div className="w-1/2 h-full" style={{ backgroundColor: item.swatchA }} />
+                                  <div className="w-1/2 h-full" style={{ backgroundColor: item.swatchB }} />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-bold text-[#2B1D16] truncate">
+                                    {item.name}
+                                  </div>
+                                  <p className="text-xs text-[#6E5646] leading-snug mt-0.5">
+                                    {item.description}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={equipped || !canAfford}
+                                onClick={() => onBuyOrEquipCosmetic(item)}
+                                className={`min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
+                                  equipped
+                                    ? 'bg-[#E8F5EE] text-[#1F8A5B] border border-[#B7DFC8] cursor-default'
+                                    : owned
+                                    ? 'bg-[#2B1D16] text-white hover:bg-[#422D22] active:scale-[0.98] cursor-pointer'
+                                    : canAfford
+                                    ? 'bg-[#D94668] text-white hover:bg-[#C23658] active:scale-[0.98] shadow-xs cursor-pointer'
+                                    : 'bg-[#E8DBCA] text-[#8C7565] cursor-not-allowed'
+                                }`}
+                              >
+                                {equipped ? (
+                                  <>
+                                    <Check className="w-4 h-4" />
+                                    <span>Equipped</span>
+                                  </>
+                                ) : owned ? (
+                                  <span>Equip</span>
+                                ) : (
+                                  <>
+                                    <Coins className="w-3.5 h-3.5" />
+                                    <span>Buy · {discCost}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* TAB 3: SPECIALTY CAKE FLAVORS TO UNLOCK */}
             {shopTab === 'flavors' && (
               <div className="mt-4 space-y-2.5">
                 {lockedRecipes.length === 0 ? (

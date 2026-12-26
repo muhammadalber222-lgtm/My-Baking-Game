@@ -1,4 +1,4 @@
-import { ArrowRight, Coins, Crown, Flame, Truck } from 'lucide-react';
+import { ArrowRight, Coins, Crown, Flame, Sparkles, Truck, Zap } from 'lucide-react';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
 import { CustomerOrder, DifficultyTier } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
@@ -29,23 +29,36 @@ export function OrderTicketOverlay({
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-10 modal-enter">
       <div
-        className={`pointer-events-auto w-full max-w-md max-h-[56vh] sm:max-h-none overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
-          order.isVip ? 'border-[#D99B26] ring-1 ring-[#E5A024]/35' : 'border-[#DFCBB0]'
+        className={`pointer-events-auto w-full max-w-md max-h-[58vh] sm:max-h-none overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
+          order.isMysteryVip
+            ? 'border-[#F59E0B] ring-2 ring-[#FCD34D]/60'
+            : order.isVip
+            ? 'border-[#D99B26] ring-1 ring-[#E5A024]/35'
+            : 'border-[#DFCBB0]'
         }`}
       >
         {/* Customer Header */}
         <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#EBDCC8]">
           <div>
-            <p className="text-xs font-semibold flex items-center gap-1.5">
-              <span className="text-[#9A5A3A]">Level {order.stageLevel}</span>
-              <span className="text-[#C8B094]" aria-hidden="true">·</span>
-              <span className={DIFF_COLOR[order.difficulty]}>{order.difficulty}</span>
+            <p className="text-xs font-semibold flex flex-wrap items-center gap-1.5">
+              {order.isEndless ? (
+                <span className="inline-flex items-center gap-1 text-[#C23658] font-extrabold">
+                  <Zap className="w-3.5 h-3.5" />
+                  Endless Rush #{order.endlessOrderNum ?? 1}
+                </span>
+              ) : (
+                <>
+                  <span className="text-[#9A5A3A]">Level {order.stageLevel}</span>
+                  <span className="text-[#C8B094]" aria-hidden="true">·</span>
+                  <span className={DIFF_COLOR[order.difficulty]}>{order.difficulty}</span>
+                </>
+              )}
               {order.isVip && (
                 <>
                   <span className="text-[#C8B094]" aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-[#9A6820]">
-                    <Crown className="w-3.5 h-3.5" />
-                    VIP
+                  <span className="inline-flex items-center gap-1 text-[#B45309] font-extrabold">
+                    <Crown className="w-3.5 h-3.5 text-[#D97706]" />
+                    {order.isMysteryVip ? 'Mystery VIP' : 'VIP'}
                   </span>
                 </>
               )}
@@ -55,11 +68,34 @@ export function OrderTicketOverlay({
             </h2>
             <p className="text-xs text-[#7D6352]">{order.customer.title}</p>
           </div>
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-[#9A6820] font-mono-num">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-[#9A6820] font-mono-num shrink-0">
             <Coins className="w-4 h-4 text-[#C98A2E]" />
-            <span>Up to +{order.rewardCoins}</span>
+            <span>{order.isMysteryVip ? `2× (${order.rewardCoins * 2})` : `Up to +${order.rewardCoins}`}</span>
           </div>
         </div>
+
+        {/* Special VIP / Mystery Customer 2x Coins + Bonus Star Banner */}
+        {order.isMysteryVip && (
+          <div className="mt-3 rounded-xl bg-gradient-to-r from-[#FFF7DB] via-[#FEF3C7] to-[#FCE7F3] border border-[#F59E0B] px-3 py-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2 font-extrabold text-[#92400E]">
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#D97706] shrink-0" />
+                <span>Mystery VIP Custom Order!</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[#F59E0B] text-white text-[10px]">
+                2× Coins + ★
+              </span>
+            </div>
+            {order.mysteryRequestLabel && (
+              <p className="text-[11px] font-semibold text-[#78350F] mt-1">
+                Custom Request: {order.mysteryRequestLabel}
+              </p>
+            )}
+            <p className="text-[10px] text-[#92400E]/90 mt-0.5">
+              Serve before customer patience runs out to claim double coins &amp; a bonus star!
+            </p>
+          </div>
+        )}
 
         {/* Urgent Express Phone Delivery Banner */}
         {order.isPhoneDelivery && (
@@ -86,7 +122,7 @@ export function OrderTicketOverlay({
         {/* Level Challenge Rules Summary */}
         {order.modifiers.length > 0 && (
           <div className="mt-2.5 text-xs font-semibold text-[#8C4D32]">
-            Level Rules: {order.modifiers.join(' · ')}
+            Order Rules: {order.modifiers.join(' · ')}
           </div>
         )}
 

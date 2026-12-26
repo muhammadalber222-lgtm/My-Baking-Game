@@ -21,6 +21,10 @@ export type FestivalId =
 
 export type WallpaperId =
   | 'classic_stripe'
+  | 'classic_cream'
+  | 'pastel_pink'
+  | 'cozy_cocoa'
+  | 'mint_fresh'
   | 'floral_rose'
   | 'royal_damask'
   | 'terracotta_tile'
@@ -28,6 +32,27 @@ export type WallpaperId =
   | 'starry_velvet'
   | 'marble_gold'
   | 'warm_brick';
+
+export type MoodTimeId = 'sunny_morning' | 'golden_evening' | 'cozy_rainy';
+
+export type CounterStyleId = 'warm_oak' | 'gingham_rose' | 'royal_velvet' | 'marble_luxe';
+
+export type LightingAccentId = 'none' | 'fairy_lights' | 'neon_sign' | 'golden_lamps';
+
+export type GameMode = 'career' | 'endless';
+
+export interface PlayerBoosts {
+  patienceBoosts: number;
+  freeFrostingCoats: number;
+  freeSprinkles: number;
+}
+
+export interface AchievementToastItem {
+  id: string;
+  title: string;
+  description: string;
+  rewardCoins: number;
+}
 
 export type BakeryThemeId =
   | 'sakura_cafe'
@@ -247,6 +272,10 @@ export interface CustomerOrder {
   venue: VenueId;
   difficulty: DifficultyTier;
   isVip: boolean;
+  isMysteryVip?: boolean;
+  mysteryRequestLabel?: string;
+  isEndless?: boolean;
+  endlessOrderNum?: number;
   isPhoneDelivery?: boolean;
   deliveryAddress?: string;
   expressBonusCoins?: number;
@@ -324,6 +353,10 @@ export interface ScoreBreakdown {
   wrongToppingsPenalty: number;
   totalPct: number;
   stars: number; // 1..5
+  vipBonusStar?: boolean;
+  vipDoubleCoins?: boolean;
+  comboMultiplier: 1 | 2 | 3;
+  feverActive: boolean;
   passedLevel: boolean;
   isNewHighScore: boolean;
   coinsEarned: number;
@@ -336,6 +369,15 @@ export interface ScoreBreakdown {
   unlockedNextStage: number | null;
   unlockedVenue: VenueId | null;
   unlockedRecipeName: string | null;
+  // Endless Rush fields
+  isEndlessRun?: boolean;
+  endlessPointsEarned?: number;
+  endlessRunScore?: number;
+  endlessHeartsLeft?: number;
+  endlessHeartLost?: boolean;
+  endlessGameOver?: boolean;
+  endlessIsNewRecord?: boolean;
+  endlessOrdersTotal?: number;
   qualityTier: 'great' | 'mid' | 'bad';
   customerReaction: string;
   chefComment: string;
@@ -352,6 +394,12 @@ export interface SaveData {
   ordersServed: number;
   currentStreak: number;
   bestStreak: number;
+  noBurnStreak: number;
+  bestNoBurnStreak: number;
+  vipOrdersCompleted: number;
+  feverActivations: number;
+  endlessHighScore: number;
+  endlessBestOrders: number;
   unlockedRecipes: RecipeId[];
   upgrades: {
     mixerLevel: number; // 1..3
@@ -364,17 +412,27 @@ export interface SaveData {
   voiceMuted: boolean;
   themeId: BakeryThemeId;
   autoChangeTheme: boolean;
+  moodTime: MoodTimeId;
   venueId: VenueId;
   festivalId: FestivalId;
   wallpaperId: WallpaperId;
+  counterStyleId: CounterStyleId;
+  lightingAccentId: LightingAccentId;
+  ownedCosmetics: string[];
   musicTrackId: MusicTrackId;
   musicAutoCycle: boolean;
   recipeStars: Partial<Record<RecipeId, number>>;
+  recipeHighScores: Partial<Record<RecipeId, number>>;
   tutorialCompleted: boolean;
   dailyChallenge: DailyChallengeState;
   dailyStreakDays: number;
   lastPlayDate: string | null;
   dailyBonusClaimedDate: string | null;
+  lastSpinDate: string | null;
+  totalSpins: number;
+  boosts: PlayerBoosts;
+  unlockedAchievements: string[];
+  claimedAchievements: string[];
 }
 
 export interface DragItem {
@@ -394,16 +452,27 @@ export interface DragItem {
 
 export interface UISnapshot {
   phase: GamePhase;
+  gameMode: GameMode;
   isPaused: boolean;
   order: CustomerOrder | null;
   selectedRecipeId: RecipeId;
   selectedStageLevel: number;
   rushTimeLeftSec: number | null;
   rushTimerTotalSec: number | null;
+  // Combo / Fever & Endless Rush live state
+  comboStreak: number;
+  comboMultiplier: 1 | 2 | 3;
+  feverActive: boolean;
+  endlessHearts: number;
+  endlessScore: number;
+  endlessOrdersServed: number;
   themeId: BakeryThemeId;
+  moodTime: MoodTimeId;
   venueId: VenueId;
   festivalId: FestivalId;
   wallpaperId: WallpaperId;
+  counterStyleId: CounterStyleId;
+  lightingAccentId: LightingAccentId;
   waitingCustomersCount: number;
   activeDialogue: DialogueMessage | null;
   incomingCall: IncomingPhoneOrder | null;

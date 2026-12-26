@@ -2536,6 +2536,118 @@ class SoundEngine {
     src.start(now, 0, 0.26);
     src.stop(now + 0.26);
   }
+
+  public playVipFanfare(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Sparkling royal golden chime cascade
+    const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      overtone.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      overtone.frequency.setValueAtTime(freq * 2, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.45);
+      osc.connect(g);
+      overtone.connect(g);
+      g.connect(out);
+      osc.start(t);
+      overtone.start(t);
+      osc.stop(t + 0.48);
+      overtone.stop(t + 0.48);
+    });
+  }
+
+  public playFeverActivate(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Warm rising bakery fever chord burst
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    chord.forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.015, t + 0.28);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.17, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.48);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.5);
+    });
+  }
+
+  public playWheelTick(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
+  public playWheelWin(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const melody = [523.25, 659.25, 783.99, 1046.5, 987.77, 1318.51];
+    melody.forEach((freq, i) => {
+      const t = now + i * 0.085;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.19, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.4);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.42);
+    });
+  }
+
+  public playSprinkleBurst(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Crisp crystalline sprinkle scatter pings
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.024;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      const base = 1350 + Math.random() * 900;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.18, t + 0.035);
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.052);
+    }
+  }
 }
 
 export const sound = new SoundEngine();

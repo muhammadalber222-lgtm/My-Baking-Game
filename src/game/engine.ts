@@ -31,6 +31,7 @@ import {
   DragItem,
   FrostingDot,
   FrostingId,
+  GameMode,
   GamePhase,
   IncomingPhoneOrder,
   IngredientId,
@@ -102,6 +103,7 @@ export class BakingGameEngine {
   private forceEmit = true;
 
   private phase: GamePhase = 'HUB';
+  private gameMode: GameMode = 'career';
   private isPaused = false;
   private time = 0;
   private selectedRecipeId: RecipeId = 'vanilla_cupcake';
@@ -110,6 +112,13 @@ export class BakingGameEngine {
   private order: CustomerOrder | null = null;
   private waitingCustomers: WaitingCustomer[] = [];
   private ordersStartedCount = 0;
+
+  // Combo / Fever Mode & Endless Rush state
+  private comboStreak = 0;
+  private endlessHearts = 3;
+  private endlessScore = 0;
+  private endlessOrdersServed = 0;
+  private lastScatterPt: { x: number; y: number } | null = null;
 
   // Spoken dialogue & urgent phone delivery state
   private activeDialogue: DialogueMessage | null = null;
@@ -282,6 +291,7 @@ export class BakingGameEngine {
   public startNewOrder(useSelectedRecipe = false, overrideStageLevel?: number): void {
     sound.unlock();
     sound.playClick();
+    this.gameMode = 'career';
 
     // Rotate café theme background turn-by-turn automatically when Auto-Change is enabled!
     if (this.ordersStartedCount > 0 && this.save.autoChangeTheme) {
@@ -329,7 +339,118 @@ export class BakingGameEngine {
     this.score = null;
     this.particles = [];
     this.updateViewportCamera();
+    if (this.order.isMysteryVip) {
+      sound.playVipFanfare();
+      this.spawnSparkleBurst(325, 290, 22, '#FCD34D');
+    }
     this.speakCustomerOrder(this.order);
+    this.emitSnapshot(true);
+  }
+
+  public startEndlessRush(): void {
+    sound.unlock();
+    sound.playFeverActivate();
+    this.gameMode = 'endless';
+    this.endlessHearts = 3;
+    this.endlessScore = 0;
+    this.endlessOrdersServed = 0;
+    this.comboStreak = 0;
+    this.nextEndlessOrder();
+  }
+
+  public nextEndlessOrder(): void {
+    if (this.endlessHearts <= 0) {
+      this.startEndlessRush();
+      return;
+    }
+    this.gameMode = 'endless';
+    const nextUp = this.popNextWaitingCustomer();
+    this.isPaused = false;
+    this.incomingCall = null;
+    this.impatientWarnedHalf = false;
+    this.impatientWarnedLow = false;
+    this.burntWarned = false;
+    this.queuedChefReply = null;
+
+    const orderNum = this.endlessOrdersServed + 1;
+    this.order = generateCustomerOrder(
+      this.save.unlockedRecipes,
+      null,
+      this.save.upgrades.ovenLevel,
+      Math.min(45, this.save.highestStageUnlocked),
+      nextUp?.customer,
+      this.save.upgrades.patienceLevel ?? 1,
+      { isEndless: true, endlessOrderNum: orderNum }
+    );
+    this.selectedRecipeId = this.order.recipeId;
+    this.rushTimeLeftSec = this.order.rushTimerSec;
+    this.phase = 'ORDER';
+    this.score = null;
+    this.particles = [];
+    this.updateViewportCamera();
+    if (this.order.isMysteryVip) {
+      sound.playVipFanfare();
+      this.spawnSparkleBurst(325, 290, 22, '#FCD34D');
+    }
+    this.speakCustomerOrder(this.order);
+    this.emitSnapshot(true);
+  }
+
+  public usePatienceBoost(): void {
+    const boosts = this.save.boosts;
+    if (!boosts || boosts.patienceBoosts <= 0 || this.rushTimeLeftSec === null) return;
+    this.rushTimeLeftSec += 20;
+    this.impatientWarnedHalf = false;
+    this.impatientWarnedLow = false;
+    const updated: SaveData = {
+      ...this.save,
+      boosts: { ...boosts, patienceBoosts: boosts.patienceBoosts - 1 },
+    };
+    this.save = updated;
+    this.onSaveChange(updated);
+    sound.playOvenPerfectChime();
+    this.showTempHint('+20s Patience Boost activated! Take a calm breath, Chef.');
+    this.emitSnapshot(true);
+  }
+
+  public useFreeFrostingBoost(): void {
+    const boosts = this.save.boosts;
+    if (this.phase !== 'DECORATE' || !boosts || boosts.freeFrostingCoats <= 0) return;
+    if (this.order) {
+      this.selectedFrosting = this.order.frostingId;
+    }
+    this.applyBaseFrosting();
+    const updated: SaveData = {
+      ...this.save,
+      boosts: { ...boosts, freeFrostingCoats: boosts.freeFrostingCoats - 1 },
+    };
+    this.save = updated;
+    this.onSaveChange(updated);
+    this.showTempHint('Free Royal Frosting Coat applied cleanly!');
+    this.emitSnapshot(true);
+  }
+
+  public useFreeSprinklesBoost(): void {
+    const boosts = this.save.boosts;
+    if (this.phase !== 'DECORATE' || !boosts || boosts.freeSprinkles <= 0) return;
+    const count = 3;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.4;
+      const r = TURNTABLE_CENTER.cakeRadius * 0.46;
+      this.placeToppingAtScreenPoint(
+        'sprinkles',
+        TURNTABLE_CENTER.x + Math.cos(a) * r,
+        TURNTABLE_CENTER.y + Math.sin(a) * r
+      );
+    }
+    sound.playSprinkleBurst();
+    const updated: SaveData = {
+      ...this.save,
+      boosts: { ...boosts, freeSprinkles: boosts.freeSprinkles - 1 },
+    };
+    this.save = updated;
+    this.onSaveChange(updated);
+    this.showTempHint('Free Rainbow Sprinkles showered on top!');
     this.emitSnapshot(true);
   }
 
@@ -448,7 +569,11 @@ export class BakingGameEngine {
     const stage = this.order?.stageLevel ?? this.selectedStageLevel;
     sound.setOvenHum(0, true);
     this.isPaused = false;
-    this.startNewOrder(true, stage);
+    if (this.gameMode === 'endless') {
+      this.startEndlessRush();
+    } else {
+      this.startNewOrder(true, stage);
+    }
   }
 
   public returnToHub(): void {
@@ -456,6 +581,7 @@ export class BakingGameEngine {
     voice.stop();
     sound.playClick();
     this.isPaused = false;
+    this.gameMode = 'career';
     this.phase = 'HUB';
     this.activeDrag = null;
     this.draggingTopping = null;
@@ -785,9 +911,62 @@ export class BakingGameEngine {
     this.updateViewportCamera();
     this.pointerDown = false;
     this.draggingTopping = null;
+    this.lastScatterPt = null;
 
     const score = this.evaluateOrder();
     this.score = score;
+
+    // Combo / Fever Mode tracking (3 consecutive perfect = x2, 5+ = x3 Fever Mode!)
+    const isPerfectOrder = score.stars >= 4 && score.bakingStatus !== 'Burnt';
+    const prevCombo = this.comboStreak;
+    if (isPerfectOrder) {
+      this.comboStreak += 1;
+    } else {
+      this.comboStreak = 0;
+    }
+    const comboMult = this.comboStreak >= 5 ? 3 : this.comboStreak >= 3 ? 2 : 1;
+    const feverActive = this.comboStreak >= 5;
+    const justEnteredComboOrFever =
+      (prevCombo < 3 && this.comboStreak >= 3) || (prevCombo < 5 && this.comboStreak >= 5);
+    const feverActivatedNow = prevCombo < 5 && this.comboStreak >= 5;
+
+    if (comboMult > 1) {
+      score.comboMultiplier = comboMult;
+      score.feverActive = feverActive;
+      score.coinsEarned = Math.round(score.coinsEarned * comboMult);
+    }
+
+    // No-burn streak tracking
+    const nextNoBurnStreak =
+      score.bakingStatus === 'Burnt' ? 0 : isPerfectOrder ? (this.save.noBurnStreak ?? 0) + 1 : this.save.noBurnStreak ?? 0;
+
+    // Endless Rush Mode scoring & heart loss
+    let nextEndlessHigh = this.save.endlessHighScore ?? 0;
+    let nextEndlessBestOrders = this.save.endlessBestOrders ?? 0;
+    if (this.gameMode === 'endless') {
+      const passedEndless = score.stars >= 3 && score.bakingStatus !== 'Burnt';
+      if (passedEndless) {
+        this.endlessOrdersServed += 1;
+        const pointsGained =
+          Math.round(score.totalPct * comboMult) +
+          (score.vipDoubleCoins ? 160 : 0) +
+          (score.beatRushTimer ? 40 : 0);
+        this.endlessScore += pointsGained;
+        score.endlessPointsEarned = pointsGained;
+      } else {
+        this.endlessHearts = Math.max(0, this.endlessHearts - 1);
+        score.endlessHeartLost = true;
+      }
+      score.endlessGameOver = this.endlessHearts <= 0;
+      score.endlessRunScore = this.endlessScore;
+      score.endlessOrdersTotal = this.endlessOrdersServed;
+      score.endlessHeartsLeft = this.endlessHearts;
+      if (this.endlessScore > nextEndlessHigh) {
+        nextEndlessHigh = this.endlessScore;
+        score.isNewHighScore = true;
+      }
+      nextEndlessBestOrders = Math.max(nextEndlessBestOrders, this.endlessOrdersServed);
+    }
 
     // Update persistent save data
     let nextXp = this.save.xp + score.xpEarned;
@@ -802,9 +981,12 @@ export class BakingGameEngine {
 
     const nextStreak = score.stars >= 4 ? this.save.currentStreak + 1 : 0;
     const prevBestStars = this.save.recipeStars[this.order.recipeId] ?? 0;
+    const prevRecipeHigh = this.save.recipeHighScores?.[this.order.recipeId] ?? 0;
     const prevStageStars = this.save.stageStars[this.order.stageLevel] ?? 0;
     const prevHighScore = this.save.highScores[this.order.stageLevel] ?? 0;
-    score.isNewHighScore = score.totalPct > prevHighScore;
+    if (this.gameMode !== 'endless') {
+      score.isNewHighScore = score.totalPct > prevHighScore;
+    }
 
     let nextHighestStage = this.save.highestStageUnlocked;
     let unlockedNextStage: number | null = null;
@@ -813,7 +995,11 @@ export class BakingGameEngine {
     let nextUnlockedRecipes = [...this.save.unlockedRecipes];
     let nextVenueId = this.save.venueId;
 
-    if (score.stars >= 3 && this.order.stageLevel >= this.save.highestStageUnlocked) {
+    if (
+      this.gameMode === 'career' &&
+      score.stars >= 3 &&
+      this.order.stageLevel >= this.save.highestStageUnlocked
+    ) {
       nextHighestStage = Math.min(45, this.order.stageLevel + 1);
       if (nextHighestStage > this.save.highestStageUnlocked) {
         unlockedNextStage = nextHighestStage;
@@ -847,6 +1033,8 @@ export class BakingGameEngine {
       this.placedToppings.length
     );
 
+    const completedVip = Boolean(this.order.isVip && score.stars >= 3 && score.bakingStatus !== 'Burnt');
+
     const updatedSave: SaveData = {
       ...this.save,
       ...dailyProgress,
@@ -856,17 +1044,33 @@ export class BakingGameEngine {
       highestStageUnlocked: nextHighestStage,
       venueId: nextVenueId,
       unlockedRecipes: nextUnlockedRecipes,
-      stageStars: {
-        ...this.save.stageStars,
-        [this.order.stageLevel]: Math.max(prevStageStars, score.stars),
-      },
-      highScores: {
-        ...this.save.highScores,
-        [this.order.stageLevel]: Math.max(prevHighScore, score.totalPct),
+      stageStars:
+        this.gameMode === 'career'
+          ? {
+              ...this.save.stageStars,
+              [this.order.stageLevel]: Math.max(prevStageStars, score.stars),
+            }
+          : this.save.stageStars,
+      highScores:
+        this.gameMode === 'career'
+          ? {
+              ...this.save.highScores,
+              [this.order.stageLevel]: Math.max(prevHighScore, score.totalPct),
+            }
+          : this.save.highScores,
+      recipeHighScores: {
+        ...(this.save.recipeHighScores ?? {}),
+        [this.order.recipeId]: Math.max(prevRecipeHigh, score.totalPct),
       },
       ordersServed: this.save.ordersServed + 1,
       currentStreak: nextStreak,
       bestStreak: Math.max(this.save.bestStreak, nextStreak),
+      noBurnStreak: nextNoBurnStreak,
+      bestNoBurnStreak: Math.max(this.save.bestNoBurnStreak ?? 0, nextNoBurnStreak),
+      vipOrdersCompleted: (this.save.vipOrdersCompleted ?? 0) + (completedVip ? 1 : 0),
+      feverActivations: (this.save.feverActivations ?? 0) + (feverActivatedNow ? 1 : 0),
+      endlessHighScore: nextEndlessHigh,
+      endlessBestOrders: nextEndlessBestOrders,
       recipeStars: {
         ...this.save.recipeStars,
         [this.order.recipeId]: Math.max(prevBestStars, score.stars),
@@ -877,11 +1081,20 @@ export class BakingGameEngine {
     this.save = updatedSave;
     this.onSaveChange(updatedSave);
 
-    sound.playServeFanfare(score.stars);
-    if (score.stars >= 4) {
+    if (score.vipDoubleCoins) {
+      sound.playVipFanfare();
       this.spawnServeCelebration();
-    } else if (score.bakingStatus === 'Burnt') {
-      this.spawnSmoke(325, 510, 18);
+      this.spawnSparkleBurst(325, 340, 28, '#FCD34D');
+    } else if (justEnteredComboOrFever) {
+      sound.playFeverActivate();
+      this.spawnServeCelebration();
+    } else {
+      sound.playServeFanfare(score.stars);
+      if (score.stars >= 4) {
+        this.spawnServeCelebration();
+      } else if (score.bakingStatus === 'Burnt') {
+        this.spawnSmoke(325, 510, 18);
+      }
     }
 
     // Customer speaks their tasting reaction aloud, followed by a warm polite Chef reply!
@@ -902,6 +1115,71 @@ export class BakingGameEngine {
         : `I am so sorry about that, ${this.order.customer.name}! Let me bake a fresh golden batch on the house next time!`;
     this.queuedChefReply = { text: chefServeReply, delaySec: 3.4, mood: 'happy' };
 
+    this.emitSnapshot(true);
+  }
+
+  private handleEndlessTimeout(): void {
+    if (!this.order || this.gameMode !== 'endless') return;
+    sound.setOvenHum(0, true);
+    this.phase = 'SERVE';
+    this.updateViewportCamera();
+    this.pointerDown = false;
+    this.activeDrag = null;
+    this.draggingTopping = null;
+    this.comboStreak = 0;
+    this.endlessHearts = Math.max(0, this.endlessHearts - 1);
+
+    const isGameOver = this.endlessHearts <= 0;
+    const nextEndlessHigh = Math.max(this.save.endlessHighScore ?? 0, this.endlessScore);
+    const nextEndlessBestOrders = Math.max(this.save.endlessBestOrders ?? 0, this.endlessOrdersServed);
+
+    this.score = {
+      mixingPct: Math.round(this.smoothness),
+      bakingPct: 0,
+      bakingStatus: 'Raw',
+      frostingPct: 0,
+      frostingColorMatch: false,
+      toppingsPct: 0,
+      wrongToppingsPenalty: 0,
+      totalPct: 0,
+      stars: 1,
+      passedLevel: false,
+      isNewHighScore: this.endlessScore > (this.save.endlessHighScore ?? 0),
+      coinsEarned: 0,
+      speedBonusCoins: 0,
+      festivalBonusCoins: 0,
+      expressBonusCoins: 0,
+      beatRushTimer: false,
+      xpEarned: 5,
+      leveledUp: false,
+      unlockedNextStage: null,
+      unlockedVenue: null,
+      unlockedRecipeName: null,
+      qualityTier: 'bad',
+      customerReaction: `Oh no! I ran out of time waiting for my order and had to dash!`,
+      chefComment: isGameOver
+        ? 'All 3 hearts used! What a thrilling Endless Rush — try again to top your best score!'
+        : `Time ran out! You lost 1 heart (${this.endlessHearts} left). Keep moving fast!`,
+      betterLuckMessage: 'Tip: Use your Spin Wheel +20s Patience Boosts whenever the rush gets intense!',
+      comboMultiplier: 1,
+      feverActive: false,
+      endlessGameOver: isGameOver,
+      endlessHeartLost: true,
+      endlessPointsEarned: 0,
+      endlessRunScore: this.endlessScore,
+      endlessOrdersTotal: this.endlessOrdersServed,
+      endlessHeartsLeft: this.endlessHearts,
+    };
+
+    const updatedSave: SaveData = {
+      ...this.save,
+      endlessHighScore: nextEndlessHigh,
+      endlessBestOrders: nextEndlessBestOrders,
+      currentStreak: 0,
+    };
+    this.save = updatedSave;
+    this.onSaveChange(updatedSave);
+    sound.playServeFanfare(1);
     this.emitSnapshot(true);
   }
 
@@ -1335,6 +1613,7 @@ export class BakingGameEngine {
       if (dist <= TURNTABLE_CENTER.cakeRadius - 4) {
         if (this.activeTool === 'topping' && this.selectedTopping) {
           this.placeToppingAtScreenPoint(this.selectedTopping, pt.x, pt.y);
+          this.lastScatterPt = { x: pt.x, y: pt.y };
         } else {
           this.activeTool = 'pipe';
           this.currentStrokeCount = 0;
@@ -1441,6 +1720,21 @@ export class BakingGameEngine {
         this.draggingTopping.y = pt.y;
       } else if (this.activeTool === 'pipe') {
         this.pipeAtScreenPoint(pt.x, pt.y);
+      } else if (
+        this.activeTool === 'topping' &&
+        (this.selectedTopping === 'sprinkles' || this.selectedTopping === 'choco_chips')
+      ) {
+        // Smooth drag-to-scatter sprinkles & chocolate chips on touch screens!
+        const distFromCenter = Math.hypot(pt.x - TURNTABLE_CENTER.x, pt.y - TURNTABLE_CENTER.y);
+        if (distFromCenter <= TURNTABLE_CENTER.cakeRadius - 8) {
+          const moved = this.lastScatterPt
+            ? Math.hypot(pt.x - this.lastScatterPt.x, pt.y - this.lastScatterPt.y)
+            : 999;
+          if (moved >= 38) {
+            this.placeToppingAtScreenPoint(this.selectedTopping, pt.x, pt.y);
+            this.lastScatterPt = { x: pt.x, y: pt.y };
+          }
+        }
       }
     }
   };
@@ -1499,6 +1793,7 @@ export class BakingGameEngine {
         this.lastPipeLocal = null;
         this.emitSnapshot(true);
       }
+      this.lastScatterPt = null;
     }
   };
 
@@ -1519,8 +1814,35 @@ export class BakingGameEngine {
       seed: Math.random(),
     });
     this.decorUndoStack.push('topping');
-    sound.playToppingPop();
-    this.spawnSparkleBurst(sx, sy, 9, '#FFF8EE');
+    if (id === 'sprinkles' || id === 'choco_chips') {
+      sound.playSprinkleBurst();
+      const palette =
+        id === 'sprinkles'
+          ? ['#F43F5E', '#F59E0B', '#10B981', '#3B82F6', '#EC4899']
+          : ['#5D3525', '#84503B', '#D9A066'];
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 45 + Math.random() * 95;
+        this.particles.push({
+          x: sx + (Math.random() - 0.5) * 18,
+          y: sy + (Math.random() - 0.5) * 18,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 35,
+          size: 4 + Math.random() * 4,
+          color: palette[i % palette.length],
+          alpha: 1,
+          life: 0,
+          maxLife: 0.55 + Math.random() * 0.25,
+          gravity: 160,
+          shape: i % 2 === 0 ? 'confetti' : 'sparkle',
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 10,
+        });
+      }
+    } else {
+      sound.playToppingPop();
+      this.spawnSparkleBurst(sx, sy, 9, '#FFF8EE');
+    }
     this.emitSnapshot(true);
   }
 
@@ -1659,6 +1981,9 @@ export class BakingGameEngine {
       }
     }
     this.lastPipeLocal = { lx, ly };
+    if (this.currentStrokeCount % 5 === 0) {
+      this.spawnSparkleBurst(px, py, 3, f.highlight);
+    }
     sound.playPipeFrosting();
   }
 
@@ -1758,6 +2083,10 @@ export class BakingGameEngine {
       this.phase === 'DECORATE';
     if (inActiveCookingPhase && this.rushTimeLeftSec !== null && this.rushTimeLeftSec > 0) {
       this.rushTimeLeftSec = Math.max(0, this.rushTimeLeftSec - dt);
+      if (this.rushTimeLeftSec === 0 && this.gameMode === 'endless') {
+        this.handleEndlessTimeout();
+        return;
+      }
       const total = this.order?.rushTimerSec ?? 60;
       const ratio = this.rushTimeLeftSec / total;
       if (this.order && ratio < 0.45 && !this.impatientWarnedHalf) {
@@ -1792,6 +2121,25 @@ export class BakingGameEngine {
           mood: 'happy',
         };
       }
+    }
+
+    // Fever Mode warm golden floating sparkles
+    if (this.comboStreak >= 5 && Math.random() < dt * 7) {
+      this.particles.push({
+        x: 120 + Math.random() * (VIRTUAL_W - 240),
+        y: VIRTUAL_H - 30,
+        vx: (Math.random() - 0.5) * 40,
+        vy: -70 - Math.random() * 65,
+        size: 5 + Math.random() * 5,
+        color: Math.random() < 0.5 ? '#FCD34D' : '#F59E0B',
+        alpha: 0.9,
+        life: 0,
+        maxLife: 1.5,
+        gravity: -10,
+        shape: 'sparkle',
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 4,
+      });
     }
 
     // Update Prep & Mix animations
@@ -2026,6 +2374,10 @@ export class BakingGameEngine {
       venueId: this.save.venueId,
       festivalId: this.save.festivalId,
       wallpaperId: this.save.wallpaperId,
+      moodTime: this.save.moodTime ?? 'sunny_morning',
+      counterStyleId: this.save.counterStyleId ?? 'warm_oak',
+      lightingAccentId: this.save.lightingAccentId ?? 'none',
+      feverActive: this.comboStreak >= 5,
       incomingCallRinging: Boolean(this.incomingCall),
       waitingCustomers: this.waitingCustomers,
       order: this.order,
@@ -2187,7 +2539,7 @@ export class BakingGameEngine {
     );
     const totalPct = Math.min(100, rawTotal + speedScoreBoost);
 
-    const stars =
+    const baseStars =
       bakingStatus === 'Burnt'
         ? Math.min(2, Math.max(1, Math.round(totalPct / 30)))
         : totalPct >= 92
@@ -2200,6 +2552,10 @@ export class BakingGameEngine {
         ? 2
         : 1;
 
+    // VIP Mystery Customer completed before patience runs out -> +1 Bonus Star & 2x Coins!
+    const vipBonusEarned = Boolean(order.isMysteryVip && beatRushTimer && baseStars >= 3);
+    const stars = vipBonusEarned ? Math.min(5, baseStars + 1) : baseStars;
+
     const streakBonus = stars >= 4 ? Math.min(30, this.save.currentStreak * 5) : 0;
     const speedBonusCoins = beatRushTimer && stars >= 3 ? Math.round(10 + order.stageLevel * 3) : 0;
     const baseEarned = Math.max(8, Math.round(order.rewardCoins * (0.35 + (stars / 5) * 0.85)));
@@ -2208,11 +2564,12 @@ export class BakingGameEngine {
       festivalPct > 0 && stars >= 3 ? Math.max(4, Math.round((baseEarned * festivalPct) / 100)) : 0;
     const expressBonusCoins =
       order.isPhoneDelivery && stars >= 3 ? (order.expressBonusCoins ?? 28) : 0;
-    const coinsEarned =
+    const subtotalCoins =
       baseEarned + streakBonus + speedBonusCoins + festivalBonusCoins + expressBonusCoins;
+    const coinsEarned = vipBonusEarned ? subtotalCoins * 2 : subtotalCoins;
     const xpEarned = Math.max(
       12,
-      Math.round(recipe.baseXp * order.xpMultiplier * (0.5 + stars * 0.18))
+      Math.round(recipe.baseXp * order.xpMultiplier * (0.5 + stars * 0.18) * (vipBonusEarned ? 1.5 : 1))
     );
 
     const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
@@ -2427,6 +2784,10 @@ export class BakingGameEngine {
       customerReaction,
       chefComment,
       betterLuckMessage,
+      vipBonusStar: vipBonusEarned,
+      vipDoubleCoins: vipBonusEarned,
+      comboMultiplier: 1,
+      feverActive: false,
     };
   }
 
@@ -2479,18 +2840,30 @@ export class BakingGameEngine {
     const allIngredientsAdded = recipe.ingredients.every((id) => this.ingredientsAdded.includes(id));
     const { coveragePct } = this.computeFrostingCoverage();
 
+    const comboMultiplier = this.comboStreak >= 5 ? 3 : this.comboStreak >= 3 ? 2 : 1;
+
     this.onSnapshot({
       phase: this.phase,
+      gameMode: this.gameMode,
       isPaused: this.isPaused,
       order: this.order,
       selectedRecipeId: this.selectedRecipeId,
       selectedStageLevel: this.selectedStageLevel,
       rushTimeLeftSec: this.rushTimeLeftSec !== null ? Math.ceil(this.rushTimeLeftSec) : null,
       rushTimerTotalSec: this.order?.rushTimerSec ?? null,
+      comboStreak: this.comboStreak,
+      comboMultiplier,
+      feverActive: this.comboStreak >= 5,
+      endlessHearts: this.endlessHearts,
+      endlessScore: this.endlessScore,
+      endlessOrdersServed: this.endlessOrdersServed,
       themeId: this.save.themeId,
       venueId: this.save.venueId,
       festivalId: this.save.festivalId,
       wallpaperId: this.save.wallpaperId,
+      moodTime: this.save.moodTime ?? 'sunny_morning',
+      counterStyleId: this.save.counterStyleId ?? 'warm_oak',
+      lightingAccentId: this.save.lightingAccentId ?? 'none',
       waitingCustomersCount: this.waitingCustomers.length,
       activeDialogue: this.activeDialogue,
       incomingCall: this.incomingCall,

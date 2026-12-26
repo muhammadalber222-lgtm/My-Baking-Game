@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AchievementsModal } from './components/AchievementsModal';
+import { AchievementToast } from './components/AchievementToast';
 import { DialogueBanner } from './components/DialogueBanner';
 import { GameHUD } from './components/GameHUD';
 import { HubOverlay } from './components/HubOverlay';
@@ -7,16 +9,28 @@ import { OrderTicketOverlay } from './components/OrderTicketOverlay';
 import { PauseModal } from './components/PauseModal';
 import { PhoneCallModal } from './components/PhoneCallModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { RecipeBookModal } from './components/RecipeBookModal';
 import { ServeSummaryOverlay } from './components/ServeSummaryOverlay';
+import { SpinWheelModal } from './components/SpinWheelModal';
 import { TutorialGuide } from './components/TutorialGuide';
 import { sound } from './game/audio';
 import { getDailyStreakRewardCoins, getTodayDateKey } from './game/challenges';
 import { BakingGameEngine } from './game/engine';
+import {
+  ACHIEVEMENTS,
+  CosmeticItemDef,
+  SpinWheelSegment,
+  evaluateNewAchievements,
+} from './game/extras';
 import { loadSaveData, persistSaveData } from './game/storage';
 import {
+  AchievementToastItem,
   BakeryThemeId,
+  CounterStyleId,
   FestivalId,
   FrostingId,
+  LightingAccentId,
+  MoodTimeId,
   MusicTrackId,
   RecipeId,
   SaveData,
@@ -25,19 +39,30 @@ import {
   VenueId,
   WallpaperId,
 } from './game/types';
+import { getDiscountedCost } from './game/worlds';
 
 const INITIAL_SNAPSHOT: UISnapshot = {
   phase: 'HUB',
   isPaused: false,
+  gameMode: 'career',
   order: null,
   selectedRecipeId: 'vanilla_cupcake',
   selectedStageLevel: 1,
   rushTimeLeftSec: null,
   rushTimerTotalSec: null,
+  comboStreak: 0,
+  comboMultiplier: 1,
+  feverActive: false,
+  endlessHearts: 3,
+  endlessScore: 0,
+  endlessOrdersServed: 0,
   themeId: 'sakura_cafe',
   venueId: 'bakery_shop',
   festivalId: 'christmas',
-  wallpaperId: 'classic_stripe',
+  wallpaperId: 'classic_cream',
+  moodTime: 'sunny_morning',
+  counterStyleId: 'warm_oak',
+  lightingAccentId: 'none',
   waitingCustomersCount: 6,
   activeDialogue: null,
   incomingCall: null,
@@ -83,19 +108,41 @@ export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [snapshot, setSnapshot] = useState<UISnapshot>(INITIAL_SNAPSHOT);
   const [jukeboxTab, setJukeboxTab] = useState<'none' | 'songs' | 'festivals' | 'themes'>('none');
+  const [showSpinWheel, setShowSpinWheel] = useState(false);
+  const [showRecipeBook, setShowRecipeBook] = useState(false);
+  const [showAchievements, setShowAchievements] = useState(false);
+  const [toastQueue, setToastQueue] = useState<AchievementToastItem[]>([]);
   const [forceShowTutorial, setForceShowTutorial] = useState(false);
 
+  // Auto-dismiss front achievement toast after 4.5s
+  useEffect(() => {
+    if (toastQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setToastQueue((prev) => prev.slice(1));
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [toastQueue]);
+
   const handleSaveFromEngine = useCallback((nextSave: SaveData) => {
-    persistSaveData(nextSave);
-    setSave(nextSave);
+    const { nextSave: evaluated, newlyUnlocked } = evaluateNewAchievements(nextSave);
+    persistSaveData(evaluated);
+    setSave(evaluated);
+    if (newlyUnlocked.length > 0) {
+      engineRef.current?.updateSave(evaluated);
+      setToastQueue((prev) => [...prev, ...newlyUnlocked]);
+    }
   }, []);
 
   const commitSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
-      const next = updater(prev);
-      persistSaveData(next);
-      engineRef.current?.updateSave(next);
-      return next;
+      const updated = updater(prev);
+      const { nextSave: evaluated, newlyUnlocked } = evaluateNewAchievements(updated);
+      persistSaveData(evaluated);
+      engineRef.current?.updateSave(evaluated);
+      if (newlyUnlocked.length > 0) {
+        setToastQueue((q) => [...q, ...newlyUnlocked]);
+      }
+      return evaluated;
     });
   }, []);
 
@@ -230,6 +277,106 @@ export default function App() {
     [commitSave]
   );
 
+  const handleSelectMoodTime = useCallback(
+    (moodTime: MoodTimeId) => {
+      sound.playClick();
+      commitSave((prev) => ({ ...prev, moodTime }));
+    },
+    [commitSave]
+  );
+
+  const handleBuyOrEquipCosmetic = useCallback(
+    (item: CosmeticItemDef) => {
+      sound.unlock();
+      commitSave((prev) => {
+        const alreadyOwned = item.cost === 0 || prev.ownedCosmetics.includes(item.key);
+        const discCost = item.cost > 0 ? getDiscountedCost(item.cost, prev.festivalId) : 0;
+        if (!alreadyOwned && prev.coins < discCost) return prev;
+
+        const nextOwned = alreadyOwned
+          ? prev.ownedCosmetics
+          : [...prev.ownedCosmetics, item.key];
+        const nextCoins = alreadyOwned ? prev.coins : prev.coins - discCost;
+
+        if (alreadyOwned) {
+          sound.playClick();
+        } else {
+          sound.playUpgrade();
+        }
+
+        return {
+          ...prev,
+          coins: nextCoins,
+          ownedCosmetics: nextOwned,
+          wallpaperId:
+            item.category === 'wallpaper'
+              ? (item.valueId as WallpaperId)
+              : prev.wallpaperId,
+          counterStyleId:
+            item.category === 'counter'
+              ? (item.valueId as CounterStyleId)
+              : prev.counterStyleId,
+          lightingAccentId:
+            item.category === 'lighting'
+              ? (item.valueId as LightingAccentId)
+              : prev.lightingAccentId,
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleClaimSpin = useCallback(
+    (segment: SpinWheelSegment, todayKey: string) => {
+      sound.unlock();
+      commitSave((prev) => {
+        if (prev.lastSpinDate === todayKey) return prev;
+        const nextBoosts = { ...prev.boosts };
+        let nextCoins = prev.coins;
+        if (segment.rewardType === 'coins') {
+          nextCoins += segment.amount;
+        } else if (segment.rewardType === 'patience') {
+          nextBoosts.patienceBoosts += segment.amount;
+        } else if (segment.rewardType === 'frosting') {
+          nextBoosts.freeFrostingCoats += segment.amount;
+        } else if (segment.rewardType === 'sprinkles') {
+          nextBoosts.freeSprinkles += segment.amount;
+        }
+        return {
+          ...prev,
+          coins: nextCoins,
+          boosts: nextBoosts,
+          lastSpinDate: todayKey,
+          totalSpins: prev.totalSpins + 1,
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleClaimAchievement = useCallback(
+    (achievementId: string) => {
+      sound.unlock();
+      const ach = ACHIEVEMENTS.find((a) => a.id === achievementId);
+      if (!ach) return;
+      commitSave((prev) => {
+        if (
+          !prev.unlockedAchievements.includes(achievementId) ||
+          prev.claimedAchievements.includes(achievementId)
+        ) {
+          return prev;
+        }
+        sound.playUpgrade();
+        return {
+          ...prev,
+          coins: prev.coins + ach.rewardCoins,
+          claimedAchievements: [...prev.claimedAchievements, achievementId],
+        };
+      });
+    },
+    [commitSave]
+  );
+
   const handleBuyUpgrade = useCallback(
     (key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel', cost: number) => {
       sound.unlock();
@@ -323,6 +470,39 @@ export default function App() {
     },
     []
   );
+
+  const handleStartEndless = useCallback(() => {
+    sound.unlock();
+    engineRef.current?.startEndlessRush();
+  }, []);
+
+  const handleNextEndlessOrder = useCallback(() => {
+    engineRef.current?.nextEndlessOrder();
+  }, []);
+
+  const handleBakeRecipeFromBook = useCallback((recipeId: RecipeId) => {
+    setShowRecipeBook(false);
+    engineRef.current?.setSelectedRecipe(recipeId);
+    engineRef.current?.startNewOrder(true);
+  }, []);
+
+  const handlePlayLevelFromBook = useCallback((stageLevel: number) => {
+    setShowRecipeBook(false);
+    engineRef.current?.setSelectedStageLevel(stageLevel);
+    engineRef.current?.startNewOrder(false, stageLevel);
+  }, []);
+
+  const handleUsePatienceBoost = useCallback(() => {
+    engineRef.current?.usePatienceBoost();
+  }, []);
+
+  const handleUseFreeFrostingBoost = useCallback(() => {
+    engineRef.current?.useFreeFrostingBoost();
+  }, []);
+
+  const handleUseFreeSprinklesBoost = useCallback(() => {
+    engineRef.current?.useFreeSprinklesBoost();
+  }, []);
 
   const handleOpenPause = useCallback(() => {
     sound.playClick();
@@ -469,14 +649,29 @@ export default function App() {
           onSelectStageLevel={handleSelectStageLevel}
           onSelectVenue={handleSelectVenue}
           onStartOrder={handleStartOrder}
+          onStartEndless={handleStartEndless}
           onTriggerPhoneCall={handleTriggerPhoneCall}
           onBuyUpgrade={handleBuyUpgrade}
+          onBuyOrEquipCosmetic={handleBuyOrEquipCosmetic}
+          onSelectMoodTime={handleSelectMoodTime}
           onUnlockRecipe={handleUnlockRecipe}
           onClaimDailyBonus={handleClaimDailyBonus}
           onClaimDailyChallenge={handleClaimDailyChallenge}
           onToggleMute={handleToggleMute}
           onToggleVoice={handleToggleVoice}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
+          onOpenSpinWheel={() => {
+            sound.playClick();
+            setShowSpinWheel(true);
+          }}
+          onOpenRecipeBook={() => {
+            sound.playClick();
+            setShowRecipeBook(true);
+          }}
+          onOpenAchievements={() => {
+            sound.playClick();
+            setShowAchievements(true);
+          }}
         />
       )}
 
@@ -533,6 +728,9 @@ export default function App() {
           onUndoDecor={handleUndoDecor}
           onClearDecor={handleClearDecor}
           onServeCake={handleServeCake}
+          onUsePatienceBoost={handleUsePatienceBoost}
+          onUseFreeFrostingBoost={handleUseFreeFrostingBoost}
+          onUseFreeSprinklesBoost={handleUseFreeSprinklesBoost}
         />
       )}
 
@@ -557,14 +755,18 @@ export default function App() {
         />
       )}
 
-      {/* Step 6: Serving, Star Rating, Win/Fail & Rewards */}
+      {/* Step 6: Serving, Star Rating, Win/Fail, Shareable Score Card & Rewards */}
       {snapshot.phase === 'SERVE' && snapshot.order && snapshot.score && (
         <ServeSummaryOverlay
           order={snapshot.order}
           score={snapshot.score}
           bakerLevel={save.level}
+          endlessHighScore={save.endlessHighScore}
           onNextCustomer={(nextStage) => handleStartOrder(false, nextStage)}
-          onRetryLevel={handleRestartLevel}
+          onNextEndlessOrder={handleNextEndlessOrder}
+          onRetryLevel={
+            snapshot.order.isEndless ? handleStartEndless : handleRestartLevel
+          }
           onReturnToHub={handleReturnToHub}
         />
       )}
@@ -586,6 +788,43 @@ export default function App() {
           onClose={() => setJukeboxTab('none')}
         />
       )}
+
+      {/* Daily Spin Wheel Modal */}
+      {showSpinWheel && (
+        <SpinWheelModal
+          save={save}
+          onClaimSpin={handleClaimSpin}
+          onClose={() => setShowSpinWheel(false)}
+        />
+      )}
+
+      {/* Golden Recipe Book Collection Modal */}
+      {showRecipeBook && (
+        <RecipeBookModal
+          save={save}
+          onBakeRecipe={handleBakeRecipeFromBook}
+          onPlayLevel={handlePlayLevelFromBook}
+          onClose={() => setShowRecipeBook(false)}
+        />
+      )}
+
+      {/* Baker Badges / Achievements Modal */}
+      {showAchievements && (
+        <AchievementsModal
+          save={save}
+          onClaimAchievement={handleClaimAchievement}
+          onClose={() => setShowAchievements(false)}
+        />
+      )}
+
+      {/* Floating Achievement Unlocked Toast */}
+      <AchievementToast
+        toast={toastQueue[0] ?? null}
+        onOpenAchievements={() => {
+          setToastQueue((q) => q.slice(1));
+          setShowAchievements(true);
+        }}
+      />
 
       {/* Subtle Offline Connectivity Indicator when offline */}
       <OfflineIndicator />

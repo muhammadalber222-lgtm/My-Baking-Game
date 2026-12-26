@@ -5,7 +5,9 @@ import {
   ChevronUp,
   Clock,
   Coins,
+  Crown,
   Flame,
+  Heart,
   Mic,
   MicOff,
   Music,
@@ -54,6 +56,9 @@ interface GameHUDProps {
   onUndoDecor: () => void;
   onClearDecor: () => void;
   onServeCake: () => void;
+  onUsePatienceBoost: () => void;
+  onUseFreeFrostingBoost: () => void;
+  onUseFreeSprinklesBoost: () => void;
 }
 
 const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }> = {
@@ -90,6 +95,9 @@ export function GameHUD({
   onUndoDecor,
   onClearDecor,
   onServeCake,
+  onUsePatienceBoost,
+  onUseFreeFrostingBoost,
+  onUseFreeSprinklesBoost,
 }: GameHUDProps) {
   // Collapse order slip by default on phones so the canvas stays wide open
   const [ticketExpanded, setTicketExpanded] = useState(
@@ -126,13 +134,42 @@ export function GameHUD({
             <span className="sm:hidden">{PHASE_LABELS[snapshot.phase].short}</span>
             <span className="hidden sm:inline">{PHASE_LABELS[snapshot.phase].full}</span>
           </span>
+          {snapshot.gameMode === 'endless' && (
+            <div className="flex items-center gap-0.5 pl-1 border-l border-[#E5D3BC] shrink-0">
+              {[0, 1, 2].map((h) => (
+                <Heart
+                  key={h}
+                  className={`w-3.5 h-3.5 ${
+                    h < snapshot.endlessHearts
+                      ? 'fill-[#E11D48] text-[#E11D48]'
+                      : 'text-[#E5D3BC]'
+                  }`}
+                />
+              ))}
+              <span className="ml-1 font-mono-num text-[11px] font-bold text-[#9F1239] hidden min-[420px]:inline">
+                {snapshot.endlessScore}
+              </span>
+            </div>
+          )}
+          {snapshot.comboMultiplier > 1 && (
+            <span
+              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] sm:text-xs font-extrabold shrink-0 ${
+                snapshot.feverActive
+                  ? 'bg-gradient-to-r from-[#EA580C] to-[#F59E0B] text-white animate-pulse'
+                  : 'bg-[#FFF3DF] text-[#B45309] border border-[#F59E0B]'
+              }`}
+            >
+              <Flame className="w-3 h-3" />
+              {snapshot.feverActive ? '×3 FEVER' : '×2'}
+            </span>
+          )}
         </div>
 
         {/* Right Customer Patience / Rush Timer, Coins, Music/Themes, Voice & Audio Mute */}
         <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3.5 py-1 sm:py-1.5 shadow-sm shrink-0">
           {snapshot.rushTimeLeftSec !== null && (
             <>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <div
                   className={`flex items-center gap-1 text-xs sm:text-sm font-semibold font-mono-num whitespace-nowrap ${
                     snapshot.rushTimeLeftSec === 0
@@ -148,6 +185,16 @@ export function GameHUD({
                     {String(snapshot.rushTimeLeftSec % 60).padStart(2, '0')}
                   </span>
                 </div>
+                {(save.boosts?.patienceBoosts ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={onUsePatienceBoost}
+                    title="Use +20s Patience Boost"
+                    className="px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-[10px] font-extrabold hover:bg-[#D1FAE5] cursor-pointer"
+                  >
+                    +20s
+                  </button>
+                )}
                 {patiencePct !== null && (
                   <div
                     className="hidden md:block w-14 h-2 bg-[#EBDCC8] rounded-full overflow-hidden"
@@ -250,6 +297,12 @@ export function GameHUD({
             </button>
             {ticketExpanded && (
               <div className="p-2.5 sm:p-3 space-y-1.5 text-xs text-[#5C4436]">
+                {order.isMysteryVip && (
+                  <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B] rounded px-1.5 py-0.5">
+                    <Crown className="w-3 h-3 text-[#D97706] shrink-0" />
+                    <span>VIP Mystery · 2× Coins + ★</span>
+                  </div>
+                )}
                 {order.isPhoneDelivery && (
                   <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded px-1.5 py-0.5">
                     Urgent Express Phone Delivery
@@ -564,7 +617,27 @@ export function GameHUD({
               </div>
 
               <div className="flex items-center gap-1">
-                {activeMobileDecorTab === 'frosting' && (
+                {activeMobileDecorTab === 'frosting' && (save.boosts?.freeFrostingCoats ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={onUseFreeFrostingBoost}
+                    title="Use Free Frosting Coat Boost"
+                    className="min-h-[40px] flex items-center gap-1 px-2 py-1.5 text-[11px] font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Free×{save.boosts.freeFrostingCoats}</span>
+                  </button>
+                ) : activeMobileDecorTab === 'toppings' && (save.boosts?.freeSprinkles ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={onUseFreeSprinklesBoost}
+                    title="Use Free Rainbow Sprinkles Boost"
+                    className="min-h-[40px] flex items-center gap-1 px-2 py-1.5 text-[11px] font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Sprink×{save.boosts.freeSprinkles}</span>
+                  </button>
+                ) : activeMobileDecorTab === 'frosting' ? (
                   <button
                     type="button"
                     onClick={onApplyBaseFrosting}
@@ -574,7 +647,7 @@ export function GameHUD({
                     <Sparkles className="w-3.5 h-3.5 text-[#D94668]" />
                     <span>Coat</span>
                   </button>
-                )}
+                ) : null}
                 <button
                   type="button"
                   onClick={onToggleTurntable}
@@ -710,6 +783,26 @@ export function GameHUD({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
+                  {(save.boosts?.freeFrostingCoats ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={onUseFreeFrostingBoost}
+                      className="flex items-center gap-1 px-2.5 py-2 text-xs font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] hover:bg-[#DDD6FE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Free Frost ({save.boosts.freeFrostingCoats})</span>
+                    </button>
+                  )}
+                  {(save.boosts?.freeSprinkles ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={onUseFreeSprinklesBoost}
+                      className="flex items-center gap-1 px-2.5 py-2 text-xs font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] hover:bg-[#FED7AA] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Free Sprinkles ({save.boosts.freeSprinkles})</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onApplyBaseFrosting}

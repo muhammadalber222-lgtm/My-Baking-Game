@@ -1361,9 +1361,18 @@ export function generateCustomerOrder(
   stageLevel = 1,
   customerOverride?: CustomerProfile,
   patienceLevel = 1,
-  options?: { isPhoneDelivery?: boolean; frostingOverride?: FrostingId }
+  options?: {
+    isPhoneDelivery?: boolean;
+    frostingOverride?: FrostingId;
+    isEndless?: boolean;
+    endlessOrderNum?: number;
+    forceMysteryVip?: boolean;
+  }
 ): CustomerOrder {
-  const lvl = getLevelDef(stageLevel);
+  const isEndless = Boolean(options?.isEndless);
+  const endlessOrderNum = Math.max(1, options?.endlessOrderNum ?? 1);
+  const effectiveStage = isEndless ? Math.min(45, Math.max(1, Math.floor((endlessOrderNum - 1) * 1.6) + 1)) : stageLevel;
+  const lvl = getLevelDef(effectiveStage);
   const recipePool = unlockedRecipes.length > 0 ? unlockedRecipes : (['vanilla_cupcake'] as RecipeId[]);
   const recipeId =
     preferredRecipeId && recipePool.includes(preferredRecipeId)
@@ -1372,12 +1381,14 @@ export function generateCustomerOrder(
   const recipe = RECIPES[recipeId];
 
   const isPhoneDelivery = Boolean(options?.isPhoneDelivery);
-  const isVip = !isPhoneDelivery && Math.random() < lvl.vipChance;
+  const mysteryVipChance = isPhoneDelivery ? 0 : isEndless ? 0.24 : stageLevel === 1 ? 0.16 : Math.min(0.32, 0.18 + stageLevel * 0.005);
+  const isMysteryVip = Boolean(options?.forceMysteryVip) || (!isPhoneDelivery && Math.random() < mysteryVipChance);
+  const isVip = isMysteryVip || (!isPhoneDelivery && Math.random() < lvl.vipChance);
   const customer = isVip
     ? VIP_CUSTOMERS[Math.floor(Math.random() * VIP_CUSTOMERS.length)]
     : customerOverride || CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
 
-  const defaultBias = stageLevel <= 3 ? 0.58 : 0.34;
+  const defaultBias = isMysteryVip ? 0.15 : stageLevel <= 3 ? 0.58 : 0.34;
   const frostingId =
     options?.frostingOverride ??
     (Math.random() < defaultBias
@@ -1406,47 +1417,81 @@ export function generateCustomerOrder(
   const ovenBonus = ovenLevel === 1 ? 0 : ovenLevel === 2 ? 0.032 : 0.064;
   const halfWidth = lvl.perfectHalfWidth + ovenBonus;
 
-  const shuffledToppings = [...TOPPING_ORDER].sort(() => Math.random() - 0.5);
-  const countRange = Math.max(0, lvl.maxToppingCount - lvl.minToppingCount);
-  const toppings: RequiredTopping[] = shuffledToppings
-    .slice(0, Math.min(TOPPING_ORDER.length, lvl.toppingTypes))
-    .map((tid) => {
-      const rawCount = lvl.minToppingCount + Math.floor(Math.random() * (countRange + 1));
-      const count =
-        tid === 'candle' || tid === 'sprinkles' || tid === 'macaron'
-          ? Math.min(3, rawCount)
-          : rawCount;
-      return { id: tid, count };
-    });
+  let toppings: RequiredTopping[];
+  let mysteryRequestLabel: string | undefined;
+
+  if (isMysteryVip) {
+    // VIP Mystery Custom Request: specific frosting + signature topping + extra Rainbow Sprinkles!
+    const nonSprinkleToppings = TOPPING_ORDER.filter((t) => t !== 'sprinkles');
+    const primaryTopping = nonSprinkleToppings[Math.floor(Math.random() * nonSprinkleToppings.length)];
+    toppings = [
+      { id: primaryTopping, count: Math.min(3, Math.max(2, lvl.minToppingCount)) },
+      { id: 'sprinkles', count: 3 },
+    ];
+    mysteryRequestLabel = `${FROSTINGS[frostingId].name} + ${TOPPINGS[primaryTopping].shortName} + Extra Sprinkles`;
+  } else {
+    const shuffledToppings = [...TOPPING_ORDER].sort(() => Math.random() - 0.5);
+    const countRange = Math.max(0, lvl.maxToppingCount - lvl.minToppingCount);
+    const desiredTypes = isEndless ? Math.min(3, 1 + Math.floor(endlessOrderNum / 3)) : lvl.toppingTypes;
+    toppings = shuffledToppings
+      .slice(0, Math.min(TOPPING_ORDER.length, desiredTypes))
+      .map((tid) => {
+        const rawCount = lvl.minToppingCount + Math.floor(Math.random() * (countRange + 1));
+        const count =
+          tid === 'candle' || tid === 'sprinkles' || tid === 'macaron'
+            ? Math.min(3, rawCount)
+            : rawCount;
+        return { id: tid, count };
+      });
+  }
 
   const patienceExtraSec = patienceLevel >= 3 ? 30 : patienceLevel === 2 ? 15 : 0;
-  // Urgent phone delivery orders always have an active express countdown!
-  const baseTimer = isPhoneDelivery ? Math.min(lvl.rushTimerSec ?? 88, 82) : lvl.rushTimerSec;
+  // Endless Rush orders always tick faster as orders climb; VIP Mystery orders always include a patience bar for 2x bonus!
+  let baseTimer: number | null;
+  if (isEndless) {
+    baseTimer = Math.max(36, Math.round(74 - (endlessOrderNum - 1) * 3.5));
+  } else if (isPhoneDelivery) {
+    baseTimer = Math.min(lvl.rushTimerSec ?? 88, 82);
+  } else if (isMysteryVip) {
+    baseTimer = Math.min(lvl.rushTimerSec ?? 84, 78);
+  } else {
+    baseTimer = lvl.rushTimerSec;
+  }
   const rushTimerSec = baseTimer !== null ? baseTimer + patienceExtraSec : null;
 
   const ticketModifiers: string[] = [];
+  if (isEndless) ticketModifiers.push(`Endless Rush #${endlessOrderNum}`);
+  if (isMysteryVip) ticketModifiers.push('Mystery VIP (2× Coins + ★)');
+  else if (isVip) ticketModifiers.push('VIP Critic (+35% Coins)');
   if (isPhoneDelivery) ticketModifiers.push('Urgent Phone Delivery (2× Bonus)');
-  if (isVip) ticketModifiers.push('VIP Critic (+35% Coins)');
   if (bakingLabel !== 'Golden Baked') ticketModifiers.push(bakingLabel);
-  if (lvl.exactToppingsRule) ticketModifiers.push('Exact Toppings');
+  if (lvl.exactToppingsRule && !isEndless) ticketModifiers.push('Exact Toppings');
   if (rushTimerSec !== null) ticketModifiers.push(`Patience ${rushTimerSec}s`);
   if (lvl.bakeSpeedMult >= 1.25) ticketModifiers.push('Fast Oven');
 
   const venueMult = lvl.venue === 'luxury_mall' ? 1.4 : lvl.venue === 'grand_restaurant' ? 1.2 : 1.0;
-  const vipMult = isVip ? 1.35 : 1.0;
+  const vipMult = isVip && !isMysteryVip ? 1.35 : 1.0;
   const patienceTipMult = patienceLevel >= 3 ? 1.16 : patienceLevel === 2 ? 1.08 : 1.0;
   const rewardCoins = Math.round(
     (recipe.baseCoins + 12) * lvl.coinMultiplier * venueMult * vipMult * patienceTipMult
   );
   const expressBonusCoins = isPhoneDelivery ? Math.round(rewardCoins * 0.65) : 0;
 
+  const endlessBakeSpeed = isEndless
+    ? Number(Math.min(1.85, 0.94 + (endlessOrderNum - 1) * 0.065).toFixed(2))
+    : lvl.bakeSpeedMult;
+
   return {
     id: `ORD-${String(orderCounter++).padStart(3, '0')}`,
     stageLevel: lvl.level,
-    stageTitle: lvl.title,
+    stageTitle: isEndless ? `Endless Rush #${endlessOrderNum}` : lvl.title,
     venue: lvl.venue,
     difficulty: lvl.difficulty,
     isVip,
+    isMysteryVip,
+    mysteryRequestLabel,
+    isEndless,
+    endlessOrderNum: isEndless ? endlessOrderNum : undefined,
     isPhoneDelivery,
     deliveryAddress: isPhoneDelivery
       ? DELIVERY_ADDRESSES[Math.floor(Math.random() * DELIVERY_ADDRESSES.length)]
@@ -1460,13 +1505,13 @@ export function generateCustomerOrder(
     perfectMax: Math.min(0.95, Number((perfectCenter + halfWidth).toFixed(3))),
     frostingId,
     toppings,
-    exactToppings: lvl.exactToppingsRule,
+    exactToppings: !isEndless && lvl.exactToppingsRule,
     rushTimerSec,
-    bakeSpeedMult: lvl.bakeSpeedMult,
+    bakeSpeedMult: endlessBakeSpeed,
     mixEffortMult: lvl.mixEffortMult,
     frostingMatchThreshold: isVip ? Math.max(0.75, lvl.frostingMatchThreshold) : lvl.frostingMatchThreshold,
     modifiers: ticketModifiers,
     rewardCoins,
-    xpMultiplier: lvl.xpMultiplier * (isVip ? 1.2 : isPhoneDelivery ? 1.25 : 1.0),
+    xpMultiplier: lvl.xpMultiplier * (isVip ? 1.25 : isPhoneDelivery ? 1.25 : 1.0),
   };
 }

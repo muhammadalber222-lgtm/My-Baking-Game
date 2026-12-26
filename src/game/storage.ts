@@ -1,7 +1,11 @@
 import { createDailyChallengeForDate, ensureCurrentDailyChallenge, getTodayDateKey } from './challenges';
+import { DEFAULT_OWNED_COSMETICS, MOOD_TIME_ORDER } from './extras';
 import {
   BakeryThemeId,
+  CounterStyleId,
   FestivalId,
+  LightingAccentId,
+  MoodTimeId,
   MusicTrackId,
   RecipeId,
   SaveData,
@@ -36,6 +40,20 @@ const VALID_TRACKS: MusicTrackId[] = [
   'caramel_box',
 ];
 
+const VALID_COUNTERS: CounterStyleId[] = [
+  'warm_oak',
+  'gingham_rose',
+  'royal_velvet',
+  'marble_luxe',
+];
+
+const VALID_LIGHTINGS: LightingAccentId[] = [
+  'none',
+  'fairy_lights',
+  'neon_sign',
+  'golden_lamps',
+];
+
 function createDefaultSave(): SaveData {
   const today = getTodayDateKey();
   return {
@@ -48,6 +66,12 @@ function createDefaultSave(): SaveData {
     ordersServed: 0,
     currentStreak: 0,
     bestStreak: 0,
+    noBurnStreak: 0,
+    bestNoBurnStreak: 0,
+    vipOrdersCompleted: 0,
+    feverActivations: 0,
+    endlessHighScore: 0,
+    endlessBestOrders: 0,
     unlockedRecipes: [
       'vanilla_cupcake',
       'chocolate_fudge',
@@ -71,17 +95,31 @@ function createDefaultSave(): SaveData {
     voiceMuted: false,
     themeId: 'sakura_cafe',
     autoChangeTheme: true,
+    moodTime: 'sunny_morning',
     venueId: 'bakery_shop',
     festivalId: getDefaultSeasonalFestival(),
     wallpaperId: 'classic_stripe',
+    counterStyleId: 'warm_oak',
+    lightingAccentId: 'none',
+    ownedCosmetics: [...DEFAULT_OWNED_COSMETICS],
     musicTrackId: 'sakura_lofi',
     musicAutoCycle: false,
     recipeStars: {},
+    recipeHighScores: {},
     tutorialCompleted: false,
     dailyChallenge: createDailyChallengeForDate(today),
     dailyStreakDays: 1,
     lastPlayDate: null,
     dailyBonusClaimedDate: null,
+    lastSpinDate: null,
+    totalSpins: 0,
+    boosts: {
+      patienceBoosts: 0,
+      freeFrostingCoats: 0,
+      freeSprinkles: 0,
+    },
+    unlockedAchievements: [],
+    claimedAchievements: [],
   };
 }
 
@@ -118,6 +156,10 @@ export function loadSaveData(): SaveData {
       parsed.musicTrackId && VALID_TRACKS.includes(parsed.musicTrackId)
         ? parsed.musicTrackId
         : defaults.musicTrackId;
+    const moodTime: MoodTimeId =
+      parsed.moodTime && MOOD_TIME_ORDER.includes(parsed.moodTime)
+        ? parsed.moodTime
+        : defaults.moodTime;
     const venueCandidate: VenueId =
       parsed.venueId && VENUE_ORDER.includes(parsed.venueId)
         ? parsed.venueId
@@ -133,6 +175,20 @@ export function loadSaveData(): SaveData {
       parsed.wallpaperId && WALLPAPER_ORDER.includes(parsed.wallpaperId)
         ? parsed.wallpaperId
         : defaults.wallpaperId;
+    const counterStyleId: CounterStyleId =
+      parsed.counterStyleId && VALID_COUNTERS.includes(parsed.counterStyleId)
+        ? parsed.counterStyleId
+        : defaults.counterStyleId;
+    const lightingAccentId: LightingAccentId =
+      parsed.lightingAccentId && VALID_LIGHTINGS.includes(parsed.lightingAccentId)
+        ? parsed.lightingAccentId
+        : defaults.lightingAccentId;
+    const ownedCosmetics = Array.from(
+      new Set<string>([
+        ...DEFAULT_OWNED_COSMETICS,
+        ...(Array.isArray(parsed.ownedCosmetics) ? parsed.ownedCosmetics : []),
+      ])
+    );
     const ordersServed = typeof parsed.ordersServed === 'number' ? parsed.ordersServed : 0;
 
     return {
@@ -145,6 +201,16 @@ export function loadSaveData(): SaveData {
       ordersServed,
       currentStreak: typeof parsed.currentStreak === 'number' ? parsed.currentStreak : 0,
       bestStreak: typeof parsed.bestStreak === 'number' ? parsed.bestStreak : 0,
+      noBurnStreak: typeof parsed.noBurnStreak === 'number' ? parsed.noBurnStreak : 0,
+      bestNoBurnStreak: typeof parsed.bestNoBurnStreak === 'number' ? parsed.bestNoBurnStreak : 0,
+      vipOrdersCompleted:
+        typeof parsed.vipOrdersCompleted === 'number' ? parsed.vipOrdersCompleted : 0,
+      feverActivations:
+        typeof parsed.feverActivations === 'number' ? parsed.feverActivations : 0,
+      endlessHighScore:
+        typeof parsed.endlessHighScore === 'number' ? parsed.endlessHighScore : 0,
+      endlessBestOrders:
+        typeof parsed.endlessBestOrders === 'number' ? parsed.endlessBestOrders : 0,
       unlockedRecipes: unlocked,
       upgrades: {
         mixerLevel: parsed.upgrades?.mixerLevel ?? 1,
@@ -160,15 +226,20 @@ export function loadSaveData(): SaveData {
         typeof parsed.autoChangeTheme === 'boolean'
           ? parsed.autoChangeTheme
           : defaults.autoChangeTheme,
+      moodTime,
       venueId,
       festivalId,
       wallpaperId,
+      counterStyleId,
+      lightingAccentId,
+      ownedCosmetics,
       musicTrackId,
       musicAutoCycle:
         typeof parsed.musicAutoCycle === 'boolean'
           ? parsed.musicAutoCycle
           : defaults.musicAutoCycle,
       recipeStars: parsed.recipeStars ?? {},
+      recipeHighScores: parsed.recipeHighScores ?? {},
       tutorialCompleted:
         typeof parsed.tutorialCompleted === 'boolean'
           ? parsed.tutorialCompleted
@@ -181,6 +252,24 @@ export function loadSaveData(): SaveData {
       lastPlayDate: typeof parsed.lastPlayDate === 'string' ? parsed.lastPlayDate : null,
       dailyBonusClaimedDate:
         typeof parsed.dailyBonusClaimedDate === 'string' ? parsed.dailyBonusClaimedDate : null,
+      lastSpinDate: typeof parsed.lastSpinDate === 'string' ? parsed.lastSpinDate : null,
+      totalSpins: typeof parsed.totalSpins === 'number' ? parsed.totalSpins : 0,
+      boosts: {
+        patienceBoosts:
+          typeof parsed.boosts?.patienceBoosts === 'number' ? parsed.boosts.patienceBoosts : 0,
+        freeFrostingCoats:
+          typeof parsed.boosts?.freeFrostingCoats === 'number'
+            ? parsed.boosts.freeFrostingCoats
+            : 0,
+        freeSprinkles:
+          typeof parsed.boosts?.freeSprinkles === 'number' ? parsed.boosts.freeSprinkles : 0,
+      },
+      unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
+        ? parsed.unlockedAchievements
+        : [],
+      claimedAchievements: Array.isArray(parsed.claimedAchievements)
+        ? parsed.claimedAchievements
+        : [],
     };
   } catch {
     return createDefaultSave();

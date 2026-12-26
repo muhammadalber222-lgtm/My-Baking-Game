@@ -2,6 +2,7 @@ import { FROSTINGS, INGREDIENTS, TOPPINGS, TOPPING_ORDER } from './recipes';
 import { BAKERY_THEMES, BakeryThemeDef } from './themes';
 import {
   BakeryThemeId,
+  CounterStyleId,
   CustomerOrder,
   CustomerProfile,
   DragItem,
@@ -10,6 +11,8 @@ import {
   FrostingId,
   GamePhase,
   IngredientId,
+  LightingAccentId,
+  MoodTimeId,
   Particle,
   PlacedTopping,
   RecipeDef,
@@ -31,6 +34,10 @@ export interface RenderState {
   venueId: VenueId;
   festivalId: FestivalId;
   wallpaperId: WallpaperId;
+  moodTime: MoodTimeId;
+  counterStyleId: CounterStyleId;
+  lightingAccentId: LightingAccentId;
+  feverActive: boolean;
   incomingCallRinging: boolean;
   waitingCustomers: WaitingCustomer[];
   order: CustomerOrder | null;
@@ -155,7 +162,16 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
 
   if (isKitchenPhase) {
     // Authorized Staff-Only Commercial Kitchen — ZERO customers visible inside!
-    drawCleanKitchenBackdrop(ctx, state.time, state.phase, theme, state.venueId, state.wallpaperId);
+    drawCleanKitchenBackdrop(
+      ctx,
+      state.time,
+      state.phase,
+      theme,
+      state.venueId,
+      state.wallpaperId,
+      state.counterStyleId,
+      state.moodTime
+    );
   } else {
     // Front café / restaurant / mall lounge + wallpapers + global festivals + 6-seat waiting area
     drawBakeryBackdrop(
@@ -166,7 +182,10 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
       state.venueId,
       state.festivalId,
       state.wallpaperId,
-      state.waitingCustomers
+      state.waitingCustomers,
+      state.moodTime,
+      state.counterStyleId,
+      state.lightingAccentId
     );
   }
 
@@ -192,6 +211,23 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
     case 'SERVE':
       drawServeScene(ctx, state);
       break;
+  }
+
+  // Fever Mode glowing warm golden bakery aura around viewport edges
+  if (state.feverActive) {
+    const pulse = 0.2 + Math.sin(state.time * 4.5) * 0.08;
+    const aura = ctx.createRadialGradient(
+      VIRTUAL_W / 2,
+      VIRTUAL_H / 2,
+      VIRTUAL_W * 0.28,
+      VIRTUAL_W / 2,
+      VIRTUAL_H / 2,
+      VIRTUAL_W * 0.62
+    );
+    aura.addColorStop(0, 'rgba(251, 191, 36, 0)');
+    aura.addColorStop(1, `rgba(245, 158, 11, ${pulse.toFixed(3)})`);
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
   }
 
   // Render crisp particles on top
@@ -318,6 +354,60 @@ function drawWallpaperPattern(
         ctx.moveTo(x, y);
         ctx.lineTo(x, y + 32);
         ctx.stroke();
+      }
+    }
+  } else if (wallpaperId === 'classic_cream') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 0; x < VIRTUAL_W; x += 48) {
+      ctx.fillRect(x, 0, 20, 445);
+    }
+    ctx.fillStyle = 'rgba(217, 179, 130, 0.28)';
+    for (let x = 34; x < VIRTUAL_W; x += 48) {
+      for (let y = 30; y < 430; y += 54) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (wallpaperId === 'pastel_pink') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 0; x < VIRTUAL_W; x += 56) {
+      ctx.fillRect(x, 0, 24, 445);
+    }
+    ctx.strokeStyle = 'rgba(226, 91, 132, 0.2)';
+    ctx.lineWidth = 1.6;
+    for (let row = 0; row < 9; row++) {
+      const y = 32 + row * 50;
+      for (let x = 28; x < VIRTUAL_W; x += 56) {
+        ctx.beginPath();
+        ctx.arc(x, y, 16, 0, Math.PI);
+        ctx.stroke();
+      }
+    }
+  } else if (wallpaperId === 'cozy_cocoa') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 0; x < VIRTUAL_W; x += 72) {
+      ctx.fillRect(x, 0, 32, 445);
+    }
+    ctx.strokeStyle = 'rgba(245, 203, 148, 0.14)';
+    ctx.lineWidth = 1.8;
+    for (let x = 36; x < VIRTUAL_W; x += 72) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 445);
+      ctx.stroke();
+    }
+  } else if (wallpaperId === 'mint_fresh') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 0; x < VIRTUAL_W; x += 52) {
+      ctx.fillRect(x, 0, 22, 445);
+    }
+    ctx.fillStyle = 'rgba(72, 169, 132, 0.16)';
+    for (let x = 36; x < VIRTUAL_W; x += 64) {
+      for (let y = 38; y < 430; y += 64) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, 5, 9, 0.4, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
@@ -588,7 +678,10 @@ function drawBakeryBackdrop(
   venueId: VenueId,
   festivalId: FestivalId,
   wallpaperId: WallpaperId,
-  waitingCustomers: WaitingCustomer[]
+  waitingCustomers: WaitingCustomer[],
+  moodTime: MoodTimeId,
+  counterStyleId: CounterStyleId,
+  lightingAccentId: LightingAccentId
 ): void {
   // 1. Custom Wallpaper & Themed Interior Wall
   drawWallpaperPattern(ctx, wallpaperId, theme);
@@ -693,9 +786,19 @@ function drawBakeryBackdrop(
   ctx.lineTo(winX + winW, winY + winH);
   ctx.closePath();
   const skyGrad = ctx.createLinearGradient(winX, winY, winX, winY + winH);
-  skyGrad.addColorStop(0, theme.skyTop);
-  skyGrad.addColorStop(0.62, theme.skyMid);
-  skyGrad.addColorStop(1, theme.skyBottom);
+  if (moodTime === 'golden_evening') {
+    skyGrad.addColorStop(0, '#7C3E66');
+    skyGrad.addColorStop(0.55, '#E77B58');
+    skyGrad.addColorStop(1, '#FCD385');
+  } else if (moodTime === 'cozy_rainy') {
+    skyGrad.addColorStop(0, '#4E6278');
+    skyGrad.addColorStop(0.6, '#758DA3');
+    skyGrad.addColorStop(1, '#A9BDCB');
+  } else {
+    skyGrad.addColorStop(0, theme.skyTop);
+    skyGrad.addColorStop(0.62, theme.skyMid);
+    skyGrad.addColorStop(1, theme.skyBottom);
+  }
   ctx.fillStyle = skyGrad;
   ctx.fill();
   ctx.clip();
@@ -839,6 +942,38 @@ function drawBakeryBackdrop(
     }
   }
 
+  // Mood-specific window effects (Golden Evening low sun / Cozy Rainy animated rain streaks!)
+  if (moodTime === 'golden_evening') {
+    const sunGlow = ctx.createRadialGradient(winX + 120, winY + 150, 8, winX + 120, winY + 150, 72);
+    sunGlow.addColorStop(0, 'rgba(255, 240, 175, 0.9)');
+    sunGlow.addColorStop(1, 'rgba(255, 160, 90, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.beginPath();
+    ctx.arc(winX + 120, winY + 150, 72, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (moodTime === 'cozy_rainy') {
+    ctx.strokeStyle = 'rgba(218, 236, 250, 0.62)';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    for (let r = 0; r < 26; r++) {
+      const rx = winX + ((r * 23 + time * 42) % (winW + 30)) - 15;
+      const ry = winY + ((r * 37 + time * 175) % (winH + 30)) - 15;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 5, ry + 18);
+      ctx.stroke();
+    }
+    // Soft beaded water droplets sliding slowly on window glass
+    ctx.fillStyle = 'rgba(235, 246, 255, 0.55)';
+    for (let d = 0; d < 12; d++) {
+      const dx = winX + 18 + ((d * 41) % (winW - 36));
+      const dy = winY + ((d * 53 + time * (11 + (d % 4) * 3)) % (winH - 12));
+      ctx.beginPath();
+      ctx.ellipse(dx, dy, 2.2, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   // Window mullions
   ctx.strokeStyle = theme.windowMullion;
   ctx.lineWidth = 8;
@@ -861,11 +996,19 @@ function drawBakeryBackdrop(
   ctx.closePath();
   ctx.stroke();
 
-  // Soft diagonal window light shaft
+  // Soft diagonal window light shaft (tinted by mood!)
   ctx.save();
   const beamGrad = ctx.createLinearGradient(winX + 40, winY + 60, winX + 460, 560);
-  beamGrad.addColorStop(0, theme.beamColor);
-  beamGrad.addColorStop(1, 'rgba(255, 246, 214, 0)');
+  if (moodTime === 'golden_evening') {
+    beamGrad.addColorStop(0, 'rgba(255, 185, 102, 0.34)');
+    beamGrad.addColorStop(1, 'rgba(255, 185, 102, 0)');
+  } else if (moodTime === 'cozy_rainy') {
+    beamGrad.addColorStop(0, 'rgba(176, 206, 232, 0.18)');
+    beamGrad.addColorStop(1, 'rgba(176, 206, 232, 0)');
+  } else {
+    beamGrad.addColorStop(0, theme.beamColor);
+    beamGrad.addColorStop(1, 'rgba(255, 246, 214, 0)');
+  }
   ctx.fillStyle = beamGrad;
   ctx.beginPath();
   ctx.moveTo(winX + 20, winY + 60);
@@ -937,8 +1080,12 @@ function drawBakeryBackdrop(
     ctx.fillRect(0, 36, VIRTUAL_W, 36);
   }
 
-  // Cozy Café Fairy String Lights for Midnight & Alpine Winter themes
-  if (theme.id === 'midnight_starry' || theme.id === 'alpine_winter') {
+  // Cozy Café Fairy String Lights (for Midnight/Alpine OR player-equipped Fairy Lights cosmetic!)
+  if (
+    theme.id === 'midnight_starry' ||
+    theme.id === 'alpine_winter' ||
+    lightingAccentId === 'fairy_lights'
+  ) {
     ctx.save();
     ctx.strokeStyle = 'rgba(65, 50, 40, 0.55)';
     ctx.lineWidth = 2;
@@ -954,18 +1101,100 @@ function drawBakeryBackdrop(
       const segT = ((bx % 160) / 160) * 2 - 1;
       const by = 56 + (1 - segT * segT) * 22;
       const pulse = 0.72 + Math.sin(time * 2.4 + b * 0.9) * 0.25;
-      const glow = ctx.createRadialGradient(bx, by, 2, bx, by, 22);
-      glow.addColorStop(0, `rgba(255, 224, 130, ${0.85 * pulse})`);
+      const glow = ctx.createRadialGradient(bx, by, 2, bx, by, 24);
+      glow.addColorStop(0, `rgba(255, 224, 130, ${0.88 * pulse})`);
       glow.addColorStop(1, 'rgba(255, 200, 90, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(bx, by, 22, 0, Math.PI * 2);
+      ctx.arc(bx, by, 24, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFF3C4';
       ctx.beginPath();
       ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  // Player-equipped glowing "Fafa Bakery" Neon Sign!
+  if (lightingAccentId === 'neon_sign') {
+    ctx.save();
+    const nx = 468;
+    const ny = 104;
+    const nw = 324;
+    const nh = 74;
+    const pulse = 0.86 + Math.sin(time * 3.1) * 0.14;
+    // Soft pink-amber neon wall halo
+    const halo = ctx.createRadialGradient(nx + nw / 2, ny + nh / 2, 18, nx + nw / 2, ny + nh / 2, 185);
+    halo.addColorStop(0, `rgba(244, 114, 182, ${0.34 * pulse})`);
+    halo.addColorStop(0.55, `rgba(251, 191, 36, ${0.14 * pulse})`);
+    halo.addColorStop(1, 'rgba(244, 114, 182, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(nx - 60, ny - 40, nw + 120, nh + 80);
+
+    // Dark acrylic backing plate
+    ctx.fillStyle = 'rgba(26, 16, 28, 0.84)';
+    roundRectPath(ctx, nx, ny, nw, nh, 18);
+    ctx.fill();
+
+    // Glowing double neon border
+    ctx.shadowColor = '#FF5FA2';
+    ctx.shadowBlur = 18 * pulse;
+    ctx.strokeStyle = '#FF9ED2';
+    ctx.lineWidth = 3.2;
+    roundRectPath(ctx, nx + 5, ny + 5, nw - 10, nh - 10, 14);
+    ctx.stroke();
+
+    // Glowing "Fafa Bakery" neon script text
+    ctx.fillStyle = '#FFF5FA';
+    ctx.shadowColor = '#F43F8E';
+    ctx.shadowBlur = 16 * pulse;
+    ctx.font = '800 31px "Fraunces", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Fafa Bakery', nx + nw / 2, ny + 47);
+
+    // Tiny golden neon sparkle accent
+    ctx.shadowColor = '#FCD34D';
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = '700 12px sans-serif';
+    ctx.fillText('★ FRESH & WARM ★', nx + nw / 2, ny + 64);
+    ctx.restore();
+  }
+
+  // Player-equipped Brass Bistro Pendant Lamps!
+  if (lightingAccentId === 'golden_lamps') {
+    ctx.save();
+    [470, 770].forEach((lx, idx) => {
+      const sway = Math.sin(time * 1.1 + idx) * 2.5;
+      ctx.strokeStyle = '#5A3A22';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(lx, 24);
+      ctx.lineTo(lx + sway, 108);
+      ctx.stroke();
+
+      const bx = lx + sway;
+      const by = 114;
+      // Warm downward bistro spotlight cone
+      const cone = ctx.createRadialGradient(bx, by + 26, 6, bx, by + 64, 128);
+      cone.addColorStop(0, 'rgba(255, 226, 145, 0.44)');
+      cone.addColorStop(1, 'rgba(255, 210, 120, 0)');
+      ctx.fillStyle = cone;
+      ctx.beginPath();
+      ctx.arc(bx, by + 48, 128, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brass dome shade
+      ctx.fillStyle = '#C88D32';
+      ctx.beginPath();
+      ctx.arc(bx, by + 12, 28, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.arc(bx, by + 13, 8, 0, Math.PI);
+      ctx.fill();
+    });
     ctx.restore();
   }
 
@@ -1000,14 +1229,21 @@ function drawBakeryBackdrop(
   // 7. Theme-Specific Floating Ambient Motes (Sakura petals, sunlit dust, fireflies, leaves, snowflakes)
   drawThemeAmbientParticles(ctx, time, theme);
 
-  // 8. Warm Wooden / Marble Countertop (lower 39% of screen)
+  // 8. Warm Wooden / Marble / Cosmetic Countertop (lower 39% of screen)
   const counterTopY = 435;
   const counterGrad = ctx.createLinearGradient(0, counterTopY, 0, VIRTUAL_H);
-  if (venueId === 'luxury_mall') {
+  if (counterStyleId === 'marble_luxe' || (counterStyleId === 'warm_oak' && venueId === 'luxury_mall')) {
     counterGrad.addColorStop(0, '#FAF8F5');
     counterGrad.addColorStop(0.25, '#EFECE6');
     counterGrad.addColorStop(0.85, '#DDD6CA');
     counterGrad.addColorStop(1, '#C5BCB0');
+  } else if (counterStyleId === 'gingham_rose') {
+    counterGrad.addColorStop(0, '#FFF5F8');
+    counterGrad.addColorStop(1, '#FDE2EB');
+  } else if (counterStyleId === 'royal_velvet') {
+    counterGrad.addColorStop(0, '#7B2440');
+    counterGrad.addColorStop(0.35, '#5D1A30');
+    counterGrad.addColorStop(1, '#3D1020');
   } else if (venueId === 'grand_restaurant') {
     counterGrad.addColorStop(0, '#7C4B32');
     counterGrad.addColorStop(0.2, '#623722');
@@ -1022,20 +1258,79 @@ function drawBakeryBackdrop(
   ctx.fillStyle = counterGrad;
   ctx.fillRect(0, counterTopY, VIRTUAL_W, VIRTUAL_H - counterTopY);
 
+  // Cosmetic Countertop Patterns (Gingham cloth, Velvet gold trim, or Marble veins)
+  if (counterStyleId === 'gingham_rose') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(232, 121, 158, 0.22)';
+    const sq = 44;
+    for (let y = counterTopY; y < VIRTUAL_H; y += sq) {
+      for (let x = 0; x < VIRTUAL_W; x += sq * 2) {
+        const shift = ((Math.floor((y - counterTopY) / sq) % 2) * sq);
+        ctx.fillRect(x + shift, y, sq, sq);
+      }
+    }
+    // Delicate cream lace scallop border
+    ctx.fillStyle = '#FFFFFF';
+    for (let sx = 0; sx < VIRTUAL_W; sx += 28) {
+      ctx.beginPath();
+      ctx.arc(sx + 14, counterTopY + 12, 12, 0, Math.PI);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (counterStyleId === 'royal_velvet') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(234, 179, 8, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, counterTopY + 16, VIRTUAL_W - 36, VIRTUAL_H - counterTopY - 28);
+    ctx.restore();
+  } else if (counterStyleId === 'marble_luxe') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(202, 168, 102, 0.28)';
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < 4; i++) {
+      const sy = counterTopY + 42 + i * 64;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.bezierCurveTo(360, sy + 24, 880, sy - 22, VIRTUAL_W, sy + 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else {
+    // Wood plank subtle grain lines
+    ctx.strokeStyle = 'rgba(42, 22, 10, 0.14)';
+    ctx.lineWidth = 2;
+    for (let y = counterTopY + 42; y < VIRTUAL_H; y += 52) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(VIRTUAL_W, y);
+      ctx.stroke();
+    }
+  }
+
   // Countertop beveled edge highlight
-  ctx.fillStyle = venueId === 'luxury_mall' ? '#EAB308' : theme.counterHighlight;
+  ctx.fillStyle =
+    counterStyleId === 'marble_luxe' || counterStyleId === 'royal_velvet' || venueId === 'luxury_mall'
+      ? '#EAB308'
+      : counterStyleId === 'gingham_rose'
+      ? '#F48FB1'
+      : theme.counterHighlight;
   ctx.fillRect(0, counterTopY, VIRTUAL_W, 8);
   ctx.fillStyle = 'rgba(43, 29, 22, 0.2)';
   ctx.fillRect(0, counterTopY + 8, VIRTUAL_W, 4);
 
-  // Wood plank subtle grain lines
-  ctx.strokeStyle = 'rgba(42, 22, 10, 0.14)';
-  ctx.lineWidth = 2;
-  for (let y = counterTopY + 42; y < VIRTUAL_H; y += 52) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(VIRTUAL_W, y);
-    ctx.stroke();
+  // 9. Mood / Time-of-Day Ambient Lighting Overlay across Front-of-House
+  if (moodTime === 'golden_evening') {
+    const sunsetWash = ctx.createLinearGradient(0, 0, 0, VIRTUAL_H);
+    sunsetWash.addColorStop(0, 'rgba(249, 115, 22, 0.14)');
+    sunsetWash.addColorStop(1, 'rgba(180, 83, 9, 0.16)');
+    ctx.fillStyle = sunsetWash;
+    ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+  } else if (moodTime === 'cozy_rainy') {
+    const rainWash = ctx.createLinearGradient(0, 0, 0, VIRTUAL_H);
+    rainWash.addColorStop(0, 'rgba(51, 65, 85, 0.18)');
+    rainWash.addColorStop(1, 'rgba(30, 41, 59, 0.14)');
+    ctx.fillStyle = rainWash;
+    ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
   }
 }
 
@@ -1045,11 +1340,19 @@ function drawCleanKitchenBackdrop(
   phase: GamePhase,
   theme: BakeryThemeDef,
   venueId: VenueId,
-  wallpaperId: WallpaperId
+  wallpaperId: WallpaperId,
+  counterStyleId: CounterStyleId,
+  moodTime: MoodTimeId
 ): void {
   // 1. Clean Bright Commercial Authorized Kitchen Wall (ZERO customers visible inside!)
   const wp = WALLPAPERS[wallpaperId] ?? WALLPAPERS.classic_stripe;
-  const wallBg = theme.isNight ? '#282E42' : lerpColor('#FAF8F5', wp.baseColor, 0.35);
+  const baseWall = theme.isNight ? '#282E42' : lerpColor('#FAF8F5', wp.baseColor, 0.42);
+  const wallBg =
+    moodTime === 'golden_evening'
+      ? lerpColor(baseWall, '#FDE3C2', 0.25)
+      : moodTime === 'cozy_rainy'
+      ? lerpColor(baseWall, '#CBD5E1', 0.28)
+      : baseWall;
   ctx.fillStyle = wallBg;
   ctx.fillRect(0, 0, VIRTUAL_W, 435);
 
@@ -1058,6 +1361,7 @@ function drawCleanKitchenBackdrop(
   const tileH = 34;
   ctx.strokeStyle = theme.isNight ? 'rgba(255,255,255,0.08)' : 'rgba(130, 114, 98, 0.16)';
   ctx.lineWidth = 1.4;
+  void counterStyleId;
   for (let row = 0; row < 13; row++) {
     const ty = row * tileH;
     ctx.beginPath();

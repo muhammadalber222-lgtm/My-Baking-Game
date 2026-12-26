@@ -1,4 +1,26 @@
-import { ArrowRight, Award, ChefHat, Coins, Gift, Home, MapPin, MessageCircle, RefreshCw, RotateCcw, Sparkles, Star, Truck, Zap } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowRight,
+  Award,
+  Check,
+  ChefHat,
+  Coins,
+  Crown,
+  Flame,
+  Gift,
+  Heart,
+  Home,
+  MapPin,
+  MessageCircle,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Star,
+  Truck,
+  Zap,
+} from 'lucide-react';
+import { GAME_SHARE_URL } from '../game/extras';
 import { RECIPES } from '../game/recipes';
 import { CustomerOrder, ScoreBreakdown } from '../game/types';
 import { VENUES } from '../game/worlds';
@@ -7,7 +29,9 @@ interface ServeSummaryOverlayProps {
   order: CustomerOrder;
   score: ScoreBreakdown;
   bakerLevel: number;
+  endlessHighScore?: number;
   onNextCustomer: (overrideStageLevel?: number) => void;
+  onNextEndlessOrder?: () => void;
   onRetryLevel: () => void;
   onReturnToHub: () => void;
 }
@@ -16,11 +40,16 @@ export function ServeSummaryOverlay({
   order,
   score,
   bakerLevel,
+  endlessHighScore = 0,
   onNextCustomer,
+  onNextEndlessOrder,
   onRetryLevel,
   onReturnToHub,
 }: ServeSummaryOverlayProps) {
+  const [shareCopied, setShareCopied] = useState(false);
   const recipe = RECIPES[order.recipeId];
+  const isEndless = Boolean(order.isEndless);
+  const isEndlessOver = Boolean(score.endlessGameOver);
 
   const toppingsLabel =
     score.wrongToppingsPenalty > 0
@@ -42,72 +71,173 @@ export function ServeSummaryOverlay({
     { label: toppingsLabel, value: `${score.toppingsPct}%`, pct: score.toppingsPct },
   ];
 
-  const tierStyle =
-    score.qualityTier === 'great'
-      ? {
-          verdict: score.stars === 5 ? 'Level Passed · Masterpiece' : 'Level Passed · Great Bake',
-          verdictColor: 'text-[#1F8A5B]',
-          quoteClass: 'bg-[#F1FAF5] border-[#B6E2CA] text-[#234736]',
-        }
-      : score.qualityTier === 'mid'
-      ? {
-          verdict: 'Level Passed · Solid Bake',
-          verdictColor: 'text-[#B45309]',
-          quoteClass: 'bg-[#FFF9EB] border-[#EED39C] text-[#5C4426]',
-        }
-      : {
-          verdict: 'Order Failed · Score 3+ Stars to Pass',
-          verdictColor: 'text-[#DC2626]',
-          quoteClass: 'bg-[#FEF4F4] border-[#F6B8B8] text-[#6B2626]',
-        };
+  const tierStyle = isEndlessOver
+    ? {
+        verdict: 'Endless Rush Complete!',
+        verdictColor: 'text-[#C23658]',
+        quoteClass: 'bg-[#FFF5F7] border-[#FBCFE8] text-[#701A3C]',
+      }
+    : score.qualityTier === 'great'
+    ? {
+        verdict: isEndless
+          ? 'Endless Order Cleared!'
+          : score.stars === 5
+          ? 'Level Passed · Masterpiece'
+          : 'Level Passed · Great Bake',
+        verdictColor: 'text-[#1F8A5B]',
+        quoteClass: 'bg-[#F1FAF5] border-[#B6E2CA] text-[#234736]',
+      }
+    : score.qualityTier === 'mid'
+    ? {
+        verdict: isEndless ? 'Endless Order Cleared!' : 'Level Passed · Solid Bake',
+        verdictColor: 'text-[#B45309]',
+        quoteClass: 'bg-[#FFF9EB] border-[#EED39C] text-[#5C4426]',
+      }
+    : {
+        verdict: isEndless
+          ? 'Lost 1 Heart · Keep Baking!'
+          : 'Order Failed · Score 3+ Stars to Pass',
+        verdictColor: 'text-[#DC2626]',
+        quoteClass: 'bg-[#FEF4F4] border-[#F6B8B8] text-[#6B2626]',
+      };
 
-  const nextLevelLabel = score.unlockedNextStage
+  const nextLevelLabel = isEndless
+    ? isEndlessOver
+      ? 'Play Endless Again'
+      : 'Next Rush Order'
+    : score.unlockedNextStage
     ? `Next · Level ${score.unlockedNextStage}`
     : score.passedLevel
     ? `Next Order`
     : `Retry Level ${order.stageLevel}`;
 
+  const handleShareScore = async () => {
+    const starText = '★'.repeat(score.stars) + '☆'.repeat(Math.max(0, 5 - score.stars));
+    const shareText = isEndless
+      ? `I scored ${score.endlessRunScore ?? 0} pts (${score.endlessOrdersTotal ?? 0} orders served) in Endless Rush on Fafa Bakery! Can you beat my bakery streak? 🧁🔥 ${GAME_SHARE_URL}`
+      : `I baked a ${score.totalPct}% (${starText}) ${recipe.name} on Level ${order.stageLevel} in Fafa Bakery! ${
+          score.feverActive ? '🔥 x3 Fever Mode! ' : ''
+        }Play here: ${GAME_SHARE_URL}`;
+
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Fafa Bakery Score Card',
+          text: shareText,
+          url: GAME_SHARE_URL,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to clipboard copy if user cancels or share fails
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        setShareCopied(true);
+        window.setTimeout(() => setShareCopied(false), 2400);
+      }
+    } catch {
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2400);
+    }
+  };
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-8 modal-enter">
-      <div className="pointer-events-auto w-full max-w-md max-h-[60vh] sm:max-h-[90vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
+      <div className="pointer-events-auto w-full max-w-md max-h-[62vh] sm:max-h-[90vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className={`text-xs font-bold ${tierStyle.verdictColor}`}>
               {tierStyle.verdict}
             </p>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] mt-0.5 truncate">
-              {recipe.name}
+              {isEndlessOver ? 'Fafa Bakery · Endless Rush' : recipe.name}
             </h2>
             <p className="text-xs text-[#7D6352]">
-              Level {order.stageLevel} · {order.difficulty}
+              {isEndless
+                ? `Orders Served: ${score.endlessOrdersTotal ?? 0} · Best: ${Math.max(endlessHighScore, score.endlessRunScore ?? 0)} pts`
+                : `Level ${order.stageLevel} · ${order.difficulty}`}
               {score.isNewHighScore && (
-                <span className="font-semibold text-[#1F8A5B]"> · New Best Score!</span>
+                <span className="font-semibold text-[#1F8A5B]"> · New Best!</span>
               )}
             </p>
           </div>
           <span className="font-mono-num text-2xl font-bold text-[#2B1D16] shrink-0">
-            {score.totalPct}%
+            {isEndlessOver ? `${score.endlessRunScore ?? 0}` : `${score.totalPct}%`}
           </span>
         </div>
 
-        {/* 1-5 Star Rating Row */}
-        <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <Star
-                key={n}
-                className={`w-6 h-6 sm:w-7 sm:h-7 transition-transform ${
-                  n <= score.stars
-                    ? 'text-[#E5A024] fill-[#E5A024]'
-                    : 'text-[#DECBB5]'
-                }`}
-              />
-            ))}
+        {/* Endless Rush Hearts & Run Score Bar */}
+        {isEndless && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FFF1F2] border border-[#FECDD3]">
+            <div className="flex items-center gap-1">
+              {[0, 1, 2].map((idx) => (
+                <Heart
+                  key={idx}
+                  className={`w-4 h-4 ${
+                    idx < (score.endlessHeartsLeft ?? 0)
+                      ? 'fill-[#E11D48] text-[#E11D48]'
+                      : 'text-[#FDA4AF]'
+                  }`}
+                />
+              ))}
+              <span className="ml-1 text-xs font-bold text-[#9F1239]">
+                {score.endlessHeartsLeft ?? 0}/3 Hearts
+              </span>
+            </div>
+            <div className="font-mono-num text-xs font-extrabold text-[#9F1239]">
+              Score: {score.endlessRunScore ?? 0}
+              {score.endlessPointsEarned ? ` (+${score.endlessPointsEarned})` : ''}
+            </div>
           </div>
-          <span className="font-mono-num text-xs font-bold text-[#6E5646]">
-            {score.stars} / 5 Stars
-          </span>
-        </div>
+        )}
+
+        {/* Special Bonus Banners: VIP 2x + Combo / Fever Mode */}
+        {(score.vipDoubleCoins || (score.comboMultiplier ?? 1) > 1) && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {score.vipDoubleCoins && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FEF3C7] to-[#FDE68A] border border-[#F59E0B] text-[11px] font-extrabold text-[#92400E]">
+                <Crown className="w-3.5 h-3.5 text-[#D97706]" />
+                VIP Bonus: 2× Coins + ★!
+              </span>
+            )}
+            {(score.comboMultiplier ?? 1) > 1 && (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
+                  score.feverActive
+                    ? 'bg-gradient-to-r from-[#EA580C] to-[#F59E0B] text-white shadow-sm'
+                    : 'bg-[#FFF3DF] border border-[#F59E0B] text-[#B45309]'
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                {score.feverActive ? 'FEVER MODE ×3 Coins!' : 'Combo Streak ×2 Coins!'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* 1-5 Star Rating Row */}
+        {!isEndlessOver && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className={`w-6 h-6 sm:w-7 sm:h-7 transition-transform ${
+                    n <= score.stars
+                      ? 'text-[#E5A024] fill-[#E5A024]'
+                      : 'text-[#DECBB5]'
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="font-mono-num text-xs font-bold text-[#6E5646]">
+              {score.stars} / 5 Stars
+            </span>
+          </div>
+        )}
 
         {/* Customer Comment Box */}
         <div className={`mt-3 rounded-xl border p-3 ${tierStyle.quoteClass}`}>
@@ -140,28 +270,30 @@ export function ServeSummaryOverlay({
         </div>
 
         {/* Transparent Accuracy Breakdown */}
-        <div className="mt-3.5 space-y-2 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl p-3.5">
-          {rows.map((r) => (
-            <div key={r.label} className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#5C4436]">{r.label}</span>
-                <span className="font-mono-num font-semibold text-[#2B1D16]">{r.value}</span>
+        {!isEndlessOver && (
+          <div className="mt-3.5 space-y-2 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl p-3.5">
+            {rows.map((r) => (
+              <div key={r.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#5C4436]">{r.label}</span>
+                  <span className="font-mono-num font-semibold text-[#2B1D16]">{r.value}</span>
+                </div>
+                <div className="h-1.5 bg-[#E6D5C0] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${
+                      r.pct >= 80
+                        ? 'bg-[#1F8A5B]'
+                        : r.pct >= 50
+                        ? 'bg-[#D99B26]'
+                        : 'bg-[#DC2626]'
+                    }`}
+                    style={{ width: `${Math.max(4, r.pct)}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-1.5 bg-[#E6D5C0] rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${
-                    r.pct >= 80
-                      ? 'bg-[#1F8A5B]'
-                      : r.pct >= 50
-                      ? 'bg-[#D99B26]'
-                      : 'bg-[#DC2626]'
-                  }`}
-                  style={{ width: `${Math.max(4, r.pct)}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
 
         {/* Rewards Strip */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 py-3 px-4 bg-[#F5E9D8] rounded-xl text-sm">
@@ -222,8 +354,27 @@ export function ServeSummaryOverlay({
           </div>
         )}
 
-        {/* Next Loop Actions — Home, Retry, and Next Level */}
-        <div className="mt-4 flex items-center gap-2">
+        {/* Shareable Score Card Button */}
+        <button
+          type="button"
+          onClick={handleShareScore}
+          className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#4A2E20] bg-[#FFF4DC] hover:bg-[#FDE8BD] border border-[#E5BE74] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
+        >
+          {shareCopied ? (
+            <>
+              <Check className="w-4 h-4 text-[#15803D]" />
+              <span className="text-[#15803D]">Score Card Copied to Clipboard!</span>
+            </>
+          ) : (
+            <>
+              <Share2 className="w-4 h-4 text-[#C85A32]" />
+              <span>Share Score Card</span>
+            </>
+          )}
+        </button>
+
+        {/* Next Loop Actions — Home, Retry, and Next Level / Next Endless Order */}
+        <div className="mt-2.5 flex items-center gap-2">
           <button
             type="button"
             onClick={onReturnToHub}
@@ -234,7 +385,7 @@ export function ServeSummaryOverlay({
             <span className="hidden sm:inline">Home</span>
           </button>
 
-          {score.passedLevel && (
+          {!isEndless && score.passedLevel && (
             <button
               type="button"
               onClick={onRetryLevel}
@@ -247,11 +398,21 @@ export function ServeSummaryOverlay({
 
           <button
             type="button"
-            onClick={() =>
-              score.passedLevel
-                ? onNextCustomer(score.unlockedNextStage ?? order.stageLevel)
-                : onRetryLevel()
-            }
+            onClick={() => {
+              if (isEndless) {
+                if (isEndlessOver) {
+                  onRetryLevel();
+                } else if (onNextEndlessOrder) {
+                  onNextEndlessOrder();
+                } else {
+                  onNextCustomer();
+                }
+              } else if (score.passedLevel) {
+                onNextCustomer(score.unlockedNextStage ?? order.stageLevel);
+              } else {
+                onRetryLevel();
+              }
+            }}
             className="flex-1 min-h-[46px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
           >
             <span>{nextLevelLabel}</span>
