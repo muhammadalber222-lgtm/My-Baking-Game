@@ -5,6 +5,7 @@ import {
   CustomerOrder,
   CustomerProfile,
   DragItem,
+  FestivalId,
   FrostingDot,
   FrostingId,
   GamePhase,
@@ -14,8 +15,11 @@ import {
   RecipeDef,
   ScoreBreakdown,
   ToppingId,
+  VenueId,
   WaitingCustomer,
+  WallpaperId,
 } from './types';
+import { FESTIVALS, VENUES, WALLPAPERS } from './worlds';
 
 export const VIRTUAL_W = 1280;
 export const VIRTUAL_H = 720;
@@ -24,6 +28,10 @@ export interface RenderState {
   time: number;
   phase: GamePhase;
   themeId: BakeryThemeId;
+  venueId: VenueId;
+  festivalId: FestivalId;
+  wallpaperId: WallpaperId;
+  incomingCallRinging: boolean;
   waitingCustomers: WaitingCustomer[];
   order: CustomerOrder | null;
   recipe: RecipeDef;
@@ -146,16 +154,25 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
     state.phase === 'DECORATE';
 
   if (isKitchenPhase) {
-    // Clean, realistic 2D artisan bakery kitchen with pass-through window to the café lounge
-    drawCleanKitchenBackdrop(ctx, state.time, state.phase, theme, state.waitingCustomers);
+    // Authorized Staff-Only Commercial Kitchen — ZERO customers visible inside!
+    drawCleanKitchenBackdrop(ctx, state.time, state.phase, theme, state.venueId, state.wallpaperId);
   } else {
-    // Front café counter + rotating themed scenery + cozy waiting seats lounge
-    drawBakeryBackdrop(ctx, state.time, state.phase, theme, state.waitingCustomers);
+    // Front café / restaurant / mall lounge + wallpapers + global festivals + 6-seat waiting area
+    drawBakeryBackdrop(
+      ctx,
+      state.time,
+      state.phase,
+      theme,
+      state.venueId,
+      state.festivalId,
+      state.wallpaperId,
+      state.waitingCustomers
+    );
   }
 
   switch (state.phase) {
     case 'HUB':
-      drawHubDisplayCounter(ctx, state.time);
+      drawHubDisplayCounter(ctx, state.time, state.incomingCallRinging);
       break;
     case 'ORDER':
       drawOrderCounterScene(ctx, state);
@@ -182,24 +199,500 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
   ctx.restore();
 }
 
+function drawWallpaperPattern(
+  ctx: CanvasRenderingContext2D,
+  wallpaperId: WallpaperId,
+  theme: BakeryThemeDef
+): void {
+  const wp = WALLPAPERS[wallpaperId] ?? WALLPAPERS.classic_stripe;
+  const wallGrad = ctx.createLinearGradient(0, 0, 0, 445);
+  const topTint = theme.isNight
+    ? lerpColor(wp.baseColor, theme.wallTop, 0.55)
+    : lerpColor(wp.baseColor, theme.wallTop, 0.22);
+  const botTint = theme.isNight
+    ? lerpColor(wp.baseColor, theme.wallBottom, 0.55)
+    : lerpColor(wp.baseColor, theme.wallBottom, 0.2);
+  wallGrad.addColorStop(0, topTint);
+  wallGrad.addColorStop(1, botTint);
+  ctx.fillStyle = wallGrad;
+  ctx.fillRect(0, 0, VIRTUAL_W, 460);
+
+  ctx.save();
+  if (wallpaperId === 'classic_stripe') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 0; x < VIRTUAL_W; x += 56) {
+      ctx.fillRect(x, 0, 26, 445);
+    }
+  } else if (wallpaperId === 'floral_rose') {
+    ctx.strokeStyle = wp.patternColor;
+    ctx.lineWidth = 1.5;
+    for (let x = -40; x < VIRTUAL_W + 40; x += 72) {
+      for (let y = 20; y < 440; y += 72) {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 34);
+        ctx.lineTo(x + 34, y);
+        ctx.lineTo(x, y + 34);
+        ctx.lineTo(x - 34, y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(226, 91, 132, 0.17)';
+        ctx.beginPath();
+        ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(92, 166, 118, 0.16)';
+        ctx.beginPath();
+        ctx.ellipse(x + 8, y + 4, 5, 2.5, 0.5, 0, Math.PI * 2);
+        ctx.ellipse(x - 8, y + 4, 5, 2.5, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (wallpaperId === 'royal_damask') {
+    ctx.strokeStyle = wp.patternColor;
+    ctx.lineWidth = 1.8;
+    for (let x = 36; x < VIRTUAL_W; x += 84) {
+      for (let y = 44; y < 430; y += 84) {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 22);
+        ctx.quadraticCurveTo(x + 18, y, x, y + 22);
+        ctx.quadraticCurveTo(x - 18, y, x, y - 22);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(196, 152, 72, 0.16)';
+        ctx.beginPath();
+        ctx.arc(x, y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (wallpaperId === 'terracotta_tile') {
+    ctx.strokeStyle = wp.patternColor;
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 10; row++) {
+      const y = row * 48;
+      const offset = (row % 2) * 32;
+      for (let x = -32 + offset; x < VIRTUAL_W + 40; x += 64) {
+        ctx.beginPath();
+        ctx.arc(x, y + 48, 30, Math.PI, 0);
+        ctx.stroke();
+      }
+    }
+  } else if (wallpaperId === 'sage_botanical') {
+    ctx.fillStyle = wp.patternColor;
+    for (let x = 28; x < VIRTUAL_W; x += 78) {
+      for (let y = 32; y < 430; y += 78) {
+        ctx.beginPath();
+        ctx.ellipse(x - 8, y, 5, 13, -0.45, 0, Math.PI * 2);
+        ctx.ellipse(x + 8, y + 5, 5, 13, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (wallpaperId === 'starry_velvet') {
+    for (let i = 0; i < 64; i++) {
+      const sx = (i * 73 + 29) % VIRTUAL_W;
+      const sy = (i * 47 + 19) % 415;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(252, 211, 77, 0.45)' : 'rgba(255, 255, 255, 0.25)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 4 === 0 ? 2.6 : 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (wallpaperId === 'marble_gold') {
+    ctx.strokeStyle = wp.patternColor;
+    ctx.lineWidth = 2.2;
+    for (let v = 0; v < 7; v++) {
+      const sy = 36 + v * 60;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.bezierCurveTo(320, sy + (v % 2 === 0 ? 28 : -24), 840, sy + (v % 2 === 0 ? -22 : 30), VIRTUAL_W, sy + 10);
+      ctx.stroke();
+    }
+  } else if (wallpaperId === 'warm_brick') {
+    ctx.strokeStyle = wp.patternColor;
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 14; row++) {
+      const y = row * 32;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(VIRTUAL_W, y);
+      ctx.stroke();
+      const offset = (row % 2) * 44;
+      for (let x = -44 + offset; x < VIRTUAL_W; x += 88) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 32);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawFestivalDecorations(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  festivalId: FestivalId
+): void {
+  if (festivalId === 'everyday') return;
+  const fest = FESTIVALS[festivalId];
+  ctx.save();
+
+  if (festivalId === 'christmas') {
+    // Festive evergreen garland draped across top + twinkling red/gold/green fairy bulbs
+    ctx.strokeStyle = '#1E6B42';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 44);
+    for (let sx = 0; sx <= VIRTUAL_W; sx += 160) {
+      ctx.quadraticCurveTo(sx + 80, 82, sx + 160, 44);
+    }
+    ctx.stroke();
+    // Red ribbon bows & twinkling bulbs
+    for (let i = 0; i < 16; i++) {
+      const bx = 40 + i * 80;
+      const segT = ((bx % 160) / 160) * 2 - 1;
+      const by = 44 + (1 - segT * segT) * 20;
+      const bulbColors = ['#EF4444', '#FCD34D', '#34D399', '#FFFFFF'];
+      const pulse = 0.65 + Math.sin(time * 3.2 + i * 1.1) * 0.35;
+      ctx.fillStyle = bulbColors[i % bulbColors.length];
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.arc(bx, by + 6, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Decorated Christmas Tree perched on the far left lounge corner!
+    const tx = 64;
+    const ty = 328;
+    ctx.fillStyle = '#5A3622';
+    ctx.fillRect(tx - 10, ty - 22, 20, 26);
+    const tiers = [
+      { y: ty - 22, w: 60, h: 52 },
+      { y: ty - 60, w: 48, h: 46 },
+      { y: ty - 94, w: 36, h: 42 },
+    ];
+    tiers.forEach((t) => {
+      ctx.fillStyle = '#186A3B';
+      ctx.beginPath();
+      ctx.moveTo(tx, t.y - t.h);
+      ctx.lineTo(tx - t.w, t.y);
+      ctx.lineTo(tx + t.w, t.y);
+      ctx.closePath();
+      ctx.fill();
+    });
+    // Tree ornaments & golden topper star
+    const orns = [
+      [-18, -36, '#E11D48'], [18, -40, '#F59E0B'], [0, -56, '#38BDF8'],
+      [-14, -76, '#FCD34D'], [14, -80, '#E11D48'], [0, -102, '#FFFFFF'],
+    ] as const;
+    orns.forEach(([ox, oy, col]) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(tx + ox, ty + oy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // Shining Star on top
+    ctx.fillStyle = '#FCD34D';
+    ctx.beginPath();
+    ctx.arc(tx, ty - 138, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gentle Christmas snow motes
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    for (let fl = 0; fl < 18; fl++) {
+      const fx = ((fl * 79 + Math.sin(time * 0.9 + fl) * 26) % (VIRTUAL_W - 40)) + 20;
+      const fy = 40 + ((fl * 53 + time * 28) % 380);
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.2 + (fl % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (festivalId === 'eid') {
+    // Hanging Golden Crescent Moons & Glowing Fanoos Lanterns
+    const anchors = [160, 420, 640, 860, 1120];
+    anchors.forEach((ax, i) => {
+      const cordLen = 36 + (i % 2) * 22;
+      const sway = Math.sin(time * 1.4 + i) * 3;
+      ctx.strokeStyle = '#D4A14E';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ax, 30);
+      ctx.lineTo(ax + sway, 30 + cordLen);
+      ctx.stroke();
+
+      const lx = ax + sway;
+      const ly = 30 + cordLen;
+      if (i % 2 === 0) {
+        // Warm glowing Fanoos lantern
+        const halo = ctx.createRadialGradient(lx, ly + 18, 4, lx, ly + 18, 34);
+        halo.addColorStop(0, 'rgba(252, 211, 77, 0.55)');
+        halo.addColorStop(1, 'rgba(252, 211, 77, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(lx, ly + 18, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#157A58';
+        ctx.strokeStyle = '#EAB308';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 14, ly + 12);
+        ctx.lineTo(lx + 10, ly + 34);
+        ctx.lineTo(lx - 10, ly + 34);
+        ctx.lineTo(lx - 14, ly + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FEF08A';
+        ctx.fillRect(lx - 5, ly + 13, 10, 14);
+      } else {
+        // Golden Crescent Moon
+        ctx.fillStyle = '#FCD34D';
+        ctx.beginPath();
+        ctx.arc(lx, ly + 14, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#157A58';
+        ctx.beginPath();
+        ctx.arc(lx + 6, ly + 10, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  } else if (festivalId === 'diwali') {
+    // Festive Marigold & Mango-leaf Toran Garland + Glowing Clay Diyas
+    for (let x = 20; x < VIRTUAL_W; x += 28) {
+      const droop = Math.sin(((x % 168) / 168) * Math.PI) * 26;
+      ctx.fillStyle = (x / 28) % 2 === 0 ? '#F59E0B' : '#EA580C';
+      ctx.beginPath();
+      ctx.arc(x, 46 + droop, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath();
+      ctx.ellipse(x, 58 + droop, 4, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Glowing clay diyas perched along the back shelf & ledge
+    const diyaPts = [140, 220, 300, 910, 990, 1070, 1150];
+    diyaPts.forEach((dx, idx) => {
+      const dy = idx < 3 ? 298 : 176;
+      const flicker = Math.sin(time * 8 + idx * 1.7) * 1.6;
+      const glow = ctx.createRadialGradient(dx, dy - 10, 2, dx, dy - 10, 22);
+      glow.addColorStop(0, 'rgba(255, 224, 110, 0.72)');
+      glow.addColorStop(1, 'rgba(255, 160, 40, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(dx, dy - 10, 22, 0, Math.PI * 2);
+      ctx.fill();
+      // Terracotta cup
+      ctx.fillStyle = '#B45309';
+      ctx.beginPath();
+      ctx.arc(dx, dy - 2, 12, 0, Math.PI);
+      ctx.fill();
+      // Flame
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.ellipse(dx + flicker * 0.4, dy - 10, 4.5, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (festivalId === 'lunar_new_year') {
+    // Crimson & Gold Silk Lanterns swaying overhead
+    const xs = [180, 410, 640, 870, 1100];
+    xs.forEach((lx, idx) => {
+      const sway = Math.sin(time * 1.5 + idx) * 4;
+      ctx.strokeStyle = '#EAB308';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(lx, 26);
+      ctx.lineTo(lx + sway, 66);
+      ctx.stroke();
+      const cx = lx + sway;
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.ellipse(cx, 88, 22, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FCD34D';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#FCD34D';
+      ctx.fillRect(cx - 12, 62, 24, 6);
+      ctx.fillRect(cx - 12, 110, 24, 6);
+      // Golden tassel
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, 116);
+      ctx.lineTo(cx + sway * 0.5, 134);
+      ctx.stroke();
+    });
+  } else if (festivalId === 'sakura_festival') {
+    // Pink Hanami Paper Lanterns + Extra Blossom Garlands
+    const xs = [200, 440, 680, 920, 1140];
+    xs.forEach((lx, idx) => {
+      const sway = Math.sin(time * 1.3 + idx) * 3;
+      ctx.fillStyle = '#FCE7F3';
+      ctx.strokeStyle = '#E25B84';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(lx + sway, 76, 17, 21, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F472B6';
+      ctx.beginPath();
+      ctx.arc(lx + sway, 76, 5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (festivalId === 'halloween') {
+    // Purple & Amber Festive String Lights + Glowing Carved Pumpkins
+    for (let i = 0; i < 16; i++) {
+      const bx = 40 + i * 80;
+      const by = 52 + (i % 2) * 14;
+      ctx.fillStyle = i % 2 === 0 ? '#F97316' : '#A855F7';
+      ctx.beginPath();
+      ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const pumpkins = [
+      { x: 64, y: 318 },
+      { x: 1185, y: 158 },
+    ];
+    pumpkins.forEach((p) => {
+      ctx.fillStyle = '#EA580C';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 24, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#15803D';
+      ctx.fillRect(p.x - 3, p.y - 26, 6, 9);
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(p.x - 8, p.y - 4, 3.5, 0, Math.PI * 2);
+      ctx.arc(p.x + 8, p.y - 4, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y + 4, 9, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.fill();
+    });
+  } else if (festivalId === 'thanksgiving') {
+    // Autumn Maple Garland + Harvest Wreath
+    for (let x = 24; x < VIRTUAL_W; x += 36) {
+      const droop = Math.sin(((x % 180) / 180) * Math.PI) * 22;
+      ctx.fillStyle = (x / 36) % 2 === 0 ? '#D97706' : '#B45309';
+      ctx.beginPath();
+      ctx.ellipse(x, 48 + droop, 10, 6, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Subtle decorative Festival Greeting Pennant at top-right if space allows
+  if (fest.greetingTag) {
+    ctx.fillStyle = fest.accentColor;
+    roundRectPath(ctx, 540, 42, 200, 26, 13);
+    ctx.fill();
+    ctx.strokeStyle = '#FEF3C7';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 12px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`★ ${fest.greetingTag.toUpperCase()} ★`, 640, 59);
+  }
+  ctx.restore();
+}
+
 function drawBakeryBackdrop(
   ctx: CanvasRenderingContext2D,
   time: number,
   phase: GamePhase,
   theme: BakeryThemeDef,
+  venueId: VenueId,
+  festivalId: FestivalId,
+  wallpaperId: WallpaperId,
   waitingCustomers: WaitingCustomer[]
 ): void {
-  // 1. Themed Patisserie Wall
-  const wallGrad = ctx.createLinearGradient(0, 0, 0, 440);
-  wallGrad.addColorStop(0, theme.wallTop);
-  wallGrad.addColorStop(1, theme.wallBottom);
-  ctx.fillStyle = wallGrad;
-  ctx.fillRect(0, 0, VIRTUAL_W, 460);
+  // 1. Custom Wallpaper & Themed Interior Wall
+  drawWallpaperPattern(ctx, wallpaperId, theme);
 
-  // Subtle vertical patisserie wallpaper stripes
-  ctx.fillStyle = theme.stripeColor;
-  for (let x = 0; x < VIRTUAL_W; x += 56) {
-    ctx.fillRect(x, 0, 26, 440);
+  // 1B. Venue-Specific Grand Architecture (Map 2 Restaurant / Map 3 Luxury Mall)
+  if (venueId === 'luxury_mall') {
+    // Grand Glass Atrium Skylight Arch across top ceiling + Polished Marble Columns!
+    const skyAtrium = ctx.createLinearGradient(0, 0, 0, 140);
+    skyAtrium.addColorStop(0, '#DFF2FF');
+    skyAtrium.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = skyAtrium;
+    ctx.fillRect(0, 0, VIRTUAL_W, 130);
+
+    // Glass dome steel ribs
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 3;
+    for (let gx = 160; gx < VIRTUAL_W; gx += 160) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, 105);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(0, 68);
+    ctx.quadraticCurveTo(VIRTUAL_W / 2, 118, VIRTUAL_W, 68);
+    ctx.stroke();
+
+    // Luxury Mall Fluted Marble Columns (left & right pillars)
+    [32, VIRTUAL_W - 76].forEach((cx) => {
+      const colGrad = ctx.createLinearGradient(cx, 0, cx + 44, 0);
+      colGrad.addColorStop(0, '#E2DDD5');
+      colGrad.addColorStop(0.5, '#FFFFFF');
+      colGrad.addColorStop(1, '#D5CEC2');
+      ctx.fillStyle = colGrad;
+      ctx.fillRect(cx, 0, 44, 435);
+      ctx.fillStyle = '#D4A14E';
+      ctx.fillRect(cx - 5, 36, 54, 10);
+      ctx.fillRect(cx - 5, 332, 54, 10);
+    });
+
+    // Illuminated Luxury Flagship Signboard
+    ctx.fillStyle = '#1E1B2E';
+    roundRectPath(ctx, 430, 82, 420, 44, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#EAB308';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = '#FEF3C7';
+    ctx.font = '800 17px "Fraunces", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('CRUMB & WHISK · LUXURY MALL FLAGSHIP', 640, 110);
+  } else if (venueId === 'grand_restaurant') {
+    // Fine-Dining Grand Restaurant: Mahogany Wall Molding + Golden Crystal Chandelier!
+    ctx.fillStyle = '#4A2B1D';
+    ctx.fillRect(0, 0, VIRTUAL_W, 38);
+    ctx.fillStyle = '#D4A14E';
+    ctx.fillRect(0, 36, VIRTUAL_W, 5);
+
+    // Ornate Crystal Chandelier hanging center-top
+    const chX = 640;
+    const chY = 92;
+    ctx.strokeStyle = '#D4A14E';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(chX, 36);
+    ctx.lineTo(chX, chY - 12);
+    ctx.stroke();
+    const glow = ctx.createRadialGradient(chX, chY + 8, 12, chX, chY + 12, 125);
+    glow.addColorStop(0, 'rgba(255, 232, 160, 0.42)');
+    glow.addColorStop(1, 'rgba(255, 224, 140, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(chX, chY + 10, 125, 0, Math.PI * 2);
+    ctx.fill();
+    // Chandelier arms & crystal candles
+    [-72, -36, 0, 36, 72].forEach((ox) => {
+      ctx.strokeStyle = '#D4A14E';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(chX, chY - 6);
+      ctx.quadraticCurveTo(chX + ox * 0.5, chY + 20, chX + ox, chY + 2);
+      ctx.stroke();
+      ctx.fillStyle = '#FFFDF5';
+      ctx.fillRect(chX + ox - 3, chY - 12, 6, 14);
+      ctx.fillStyle = '#FCD34D';
+      ctx.beginPath();
+      ctx.arc(chX + ox, chY - 16, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 
   // 2. Arched Bakery Window with Theme-Specific Scenery
@@ -441,21 +934,23 @@ function drawBakeryBackdrop(
     ctx.fill();
   });
 
-  // 4. Striped Café Awning Scallops Across Top Edge
-  const scallopCount = 16;
-  const scallopW = VIRTUAL_W / scallopCount;
-  for (let i = 0; i < scallopCount; i++) {
-    ctx.fillStyle = i % 2 === 0 ? theme.awningA : theme.awningB;
-    ctx.beginPath();
-    ctx.rect(i * scallopW, 0, scallopW, 30);
-    ctx.arc(i * scallopW + scallopW / 2, 30, scallopW / 2, 0, Math.PI);
-    ctx.fill();
+  // 4. Striped Café Awning Scallops Across Top Edge (Bakery Shop Map 1)
+  if (venueId === 'bakery_shop') {
+    const scallopCount = 16;
+    const scallopW = VIRTUAL_W / scallopCount;
+    for (let i = 0; i < scallopCount; i++) {
+      ctx.fillStyle = i % 2 === 0 ? theme.awningA : theme.awningB;
+      ctx.beginPath();
+      ctx.rect(i * scallopW, 0, scallopW, 30);
+      ctx.arc(i * scallopW + scallopW / 2, 30, scallopW / 2, 0, Math.PI);
+      ctx.fill();
+    }
+    const awningShadow = ctx.createLinearGradient(0, 40, 0, 74);
+    awningShadow.addColorStop(0, 'rgba(43, 29, 22, 0.14)');
+    awningShadow.addColorStop(1, 'rgba(43, 29, 22, 0)');
+    ctx.fillStyle = awningShadow;
+    ctx.fillRect(0, 36, VIRTUAL_W, 36);
   }
-  const awningShadow = ctx.createLinearGradient(0, 40, 0, 74);
-  awningShadow.addColorStop(0, 'rgba(43, 29, 22, 0.14)');
-  awningShadow.addColorStop(1, 'rgba(43, 29, 22, 0)');
-  ctx.fillStyle = awningShadow;
-  ctx.fillRect(0, 36, VIRTUAL_W, 36);
 
   // Cozy Café Fairy String Lights for Midnight & Alpine Winter themes
   if (theme.id === 'midnight_starry' || theme.id === 'alpine_winter') {
@@ -489,14 +984,17 @@ function drawBakeryBackdrop(
     ctx.restore();
   }
 
-  // 5. Tile Backsplash Strip Above Countertop
-  const tileY = 340;
-  const tileH = 100;
+  // 4B. Active Global Cultural/National Festival Decorations & Arrangements!
+  drawFestivalDecorations(ctx, time, festivalId);
+
+  // 5. Expanded Lounge Wainscoting & Tile Strip Behind the Big 6-Seat Waiting Hall
+  const tileY = 294;
+  const tileH = 146;
   ctx.fillStyle = theme.tileBg;
   ctx.fillRect(0, tileY, VIRTUAL_W, tileH);
   ctx.strokeStyle = theme.tileLine;
   ctx.lineWidth = 1.5;
-  for (let row = 0; row < 4; row++) {
+  for (let row = 0; row < 6; row++) {
     const y = tileY + row * 25;
     ctx.beginPath();
     ctx.moveTo(0, y);
@@ -511,30 +1009,42 @@ function drawBakeryBackdrop(
     }
   }
 
-  // 6. COZY CUSTOMER WAITING SEATS LOUNGE (customers sit & wait for their turn!)
-  drawCustomerWaitingLounge(ctx, time, phase, theme, waitingCustomers);
+  // 6. BIGGER 6-SEAT LINE-WISE CUSTOMER WAITING LOUNGE (Front-of-House ONLY!)
+  drawCustomerWaitingLounge(ctx, time, phase, theme, venueId, waitingCustomers);
 
   // 7. Theme-Specific Floating Ambient Motes (Sakura petals, sunlit dust, fireflies, leaves, snowflakes)
   drawThemeAmbientParticles(ctx, time, theme);
 
-  // 8. Warm Wooden Bakery Countertop (lower 39% of screen)
+  // 8. Warm Wooden / Marble Countertop (lower 39% of screen)
   const counterTopY = 435;
   const counterGrad = ctx.createLinearGradient(0, counterTopY, 0, VIRTUAL_H);
-  counterGrad.addColorStop(0, theme.counterTop);
-  counterGrad.addColorStop(0.12, theme.counterMid);
-  counterGrad.addColorStop(0.85, theme.counterDark);
-  counterGrad.addColorStop(1, theme.counterEdge);
+  if (venueId === 'luxury_mall') {
+    counterGrad.addColorStop(0, '#FAF8F5');
+    counterGrad.addColorStop(0.25, '#EFECE6');
+    counterGrad.addColorStop(0.85, '#DDD6CA');
+    counterGrad.addColorStop(1, '#C5BCB0');
+  } else if (venueId === 'grand_restaurant') {
+    counterGrad.addColorStop(0, '#7C4B32');
+    counterGrad.addColorStop(0.2, '#623722');
+    counterGrad.addColorStop(0.85, '#4A2717');
+    counterGrad.addColorStop(1, '#361B0F');
+  } else {
+    counterGrad.addColorStop(0, theme.counterTop);
+    counterGrad.addColorStop(0.12, theme.counterMid);
+    counterGrad.addColorStop(0.85, theme.counterDark);
+    counterGrad.addColorStop(1, theme.counterEdge);
+  }
   ctx.fillStyle = counterGrad;
   ctx.fillRect(0, counterTopY, VIRTUAL_W, VIRTUAL_H - counterTopY);
 
   // Countertop beveled edge highlight
-  ctx.fillStyle = theme.counterHighlight;
+  ctx.fillStyle = venueId === 'luxury_mall' ? '#EAB308' : theme.counterHighlight;
   ctx.fillRect(0, counterTopY, VIRTUAL_W, 8);
   ctx.fillStyle = 'rgba(43, 29, 22, 0.2)';
   ctx.fillRect(0, counterTopY + 8, VIRTUAL_W, 4);
 
   // Wood plank subtle grain lines
-  ctx.strokeStyle = 'rgba(42, 22, 10, 0.15)';
+  ctx.strokeStyle = 'rgba(42, 22, 10, 0.14)';
   ctx.lineWidth = 2;
   for (let y = counterTopY + 42; y < VIRTUAL_H; y += 52) {
     ctx.beginPath();
@@ -546,13 +1056,15 @@ function drawBakeryBackdrop(
 
 function drawCleanKitchenBackdrop(
   ctx: CanvasRenderingContext2D,
-  time: number,
+  _time: number,
   phase: GamePhase,
   theme: BakeryThemeDef,
-  waitingCustomers: WaitingCustomer[]
+  venueId: VenueId,
+  wallpaperId: WallpaperId
 ): void {
-  // 1. Clean Bright Commercial Bakery Kitchen Wall (glossy theme-tinted subway tiles)
-  const wallBg = theme.isNight ? '#282E42' : lerpColor('#FAF8F5', theme.wallTop, 0.28);
+  // 1. Clean Bright Commercial Authorized Kitchen Wall (ZERO customers visible inside!)
+  const wp = WALLPAPERS[wallpaperId] ?? WALLPAPERS.classic_stripe;
+  const wallBg = theme.isNight ? '#282E42' : lerpColor('#FAF8F5', wp.baseColor, 0.35);
   ctx.fillStyle = wallBg;
   ctx.fillRect(0, 0, VIRTUAL_W, 435);
 
@@ -573,7 +1085,6 @@ function drawCleanKitchenBackdrop(
       ctx.moveTo(tx, ty);
       ctx.lineTo(tx, ty + tileH);
       ctx.stroke();
-      // Subtle glossy ceramic specular line on each tile
       if ((row + Math.floor(tx / tileW)) % 3 === 0) {
         ctx.fillStyle = theme.isNight ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.42)';
         ctx.fillRect(tx + 4, ty + 4, tileW - 10, 6);
@@ -581,81 +1092,79 @@ function drawCleanKitchenBackdrop(
     }
   }
 
-  // 2. Recessed Café Pass-Through Window (shows rotating themed café & waiting customers behind the kitchen!)
-  const passX = phase === 'BAKE' ? 56 : 330;
-  const passY = 74;
-  const passW = phase === 'BAKE' ? 320 : 620;
-  const passH = 228;
+  // 2. AUTHORIZED STAFF-ONLY FROSTED STEEL PARTITION (NO customers visible inside kitchen!)
+  const panelX = phase === 'BAKE' ? 56 : 330;
+  const panelY = 74;
+  const panelW = phase === 'BAKE' ? 320 : 620;
+  const panelH = 224;
 
   ctx.save();
-  roundRectPath(ctx, passX, passY, passW, passH, 14);
-  ctx.clip();
+  // Brushed stainless steel & frosted privacy glass wall panel
+  const steelGrad = ctx.createLinearGradient(panelX, panelY, panelX, panelY + panelH);
+  steelGrad.addColorStop(0, '#E2E8F0');
+  steelGrad.addColorStop(0.5, '#F1F5F9');
+  steelGrad.addColorStop(1, '#CBD5E1');
+  ctx.fillStyle = steelGrad;
+  roundRectPath(ctx, panelX, panelY, panelW, panelH, 14);
+  ctx.fill();
 
-  // Café interior sky/wall visible through pass-through
-  const cafeGrad = ctx.createLinearGradient(passX, passY, passX, passY + passH);
-  cafeGrad.addColorStop(0, theme.skyTop);
-  cafeGrad.addColorStop(0.55, theme.wallTop);
-  cafeGrad.addColorStop(1, theme.wallBottom);
-  ctx.fillStyle = cafeGrad;
-  ctx.fillRect(passX, passY, passW, passH);
+  // Subtle frosted glass diagonal privacy sheen
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.moveTo(panelX + 40, panelY + panelH);
+  ctx.lineTo(panelX + 160, panelY);
+  ctx.moveTo(panelX + panelW - 180, panelY + panelH);
+  ctx.lineTo(panelX + panelW - 60, panelY);
+  ctx.stroke();
 
-  // Subtle café striped awning peeking at top of pass-through
-  for (let i = 0; i < 12; i++) {
-    ctx.fillStyle = i % 2 === 0 ? theme.awningA : theme.awningB;
-    ctx.fillRect(passX + i * (passW / 12), passY, passW / 12 + 1, 18);
-  }
+  // Official "STAFF ONLY · AUTHORIZED KITCHEN" security & hygiene plaque
+  const badgeW = Math.min(340, panelW - 32);
+  const badgeX = panelX + (panelW - badgeW) / 2;
+  const badgeY = panelY + 34;
+  ctx.fillStyle = '#1E293B';
+  roundRectPath(ctx, badgeX, badgeY, badgeW, 56, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
 
-  // Seated waiting customers visibly relaxing in the café lounge through the pass-through window
-  const visibleSeats = phase === 'BAKE' ? 2 : 3;
-  for (let i = 0; i < visibleSeats; i++) {
-    const occupant = waitingCustomers[i];
-    const sx = passX + ((i + 0.5) * passW) / visibleSeats;
-    const sy = passY + passH - 36;
+  ctx.fillStyle = '#FCD34D';
+  ctx.font = '800 13px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('AUTHORIZED STAFF ONLY · PRO KITCHEN', panelX + panelW / 2, badgeY + 24);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+  const venueLabel = VENUES[venueId]?.shortName?.toUpperCase() ?? 'BAKERY SHOP';
+  ctx.fillText(`${venueLabel} · HYGIENE GRADE A+`, panelX + panelW / 2, badgeY + 43);
 
-    // Chair backrest
-    ctx.fillStyle = theme.seatWood;
-    roundRectPath(ctx, sx - 32, sy - 44, 64, 52, 12);
-    ctx.fill();
-    ctx.fillStyle = theme.seatCushion;
-    roundRectPath(ctx, sx - 26, sy - 38, 52, 42, 9);
-    ctx.fill();
-
-    if (occupant) {
-      ctx.save();
-      ctx.translate(sx, sy + 2);
-      ctx.scale(0.38, 0.38);
-      drawCustomer(ctx, occupant.customer, 0, 0, time + occupant.seed * 6, 'neutral');
-      ctx.restore();
-    }
-
-    // Mini café table edge
-    ctx.fillStyle = theme.tableTop;
+  // Commercial Stainless Wall Rack with Mixing Bowls & Cake Pans (inside private kitchen)
+  const shelfY = panelY + 154;
+  ctx.fillStyle = '#64748B';
+  roundRectPath(ctx, panelX + 26, shelfY, panelW - 52, 10, 4);
+  ctx.fill();
+  const bowlCount = phase === 'BAKE' ? 3 : 5;
+  for (let i = 0; i < bowlCount; i++) {
+    const bx = panelX + 68 + i * ((panelW - 136) / Math.max(1, bowlCount - 1));
+    ctx.fillStyle = i % 2 === 0 ? '#94A3B8' : '#C97B53';
     ctx.beginPath();
-    ctx.ellipse(sx, sy + 22, 42, 11, 0, 0, Math.PI * 2);
+    ctx.arc(bx, shelfY - 12, 20, 0, Math.PI);
     ctx.fill();
-    ctx.strokeStyle = theme.seatWood;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(bx - 21, shelfY - 14, 42, 4);
   }
 
-  // Soft depth vignette inside pass-through
-  const passShadow = ctx.createLinearGradient(passX, passY, passX, passY + 34);
-  passShadow.addColorStop(0, 'rgba(30, 18, 12, 0.25)');
-  passShadow.addColorStop(1, 'rgba(30, 18, 12, 0)');
-  ctx.fillStyle = passShadow;
-  ctx.fillRect(passX, passY, passW, 34);
-  ctx.restore();
-
-  // Pass-through warm oak & brushed steel frame + serving ledge
+  // Brushed steel partition outer frame & sanitary ledge
   ctx.strokeStyle = '#94A3B8';
   ctx.lineWidth = 5;
-  roundRectPath(ctx, passX, passY, passW, passH, 14);
+  roundRectPath(ctx, panelX, panelY, panelW, panelH, 14);
   ctx.stroke();
   ctx.fillStyle = '#CBD5E1';
-  roundRectPath(ctx, passX - 12, passY + passH - 6, passW + 24, 16, 6);
+  roundRectPath(ctx, panelX - 12, panelY + panelH - 6, panelW + 24, 16, 6);
   ctx.fill();
   ctx.fillStyle = '#94A3B8';
-  ctx.fillRect(passX - 10, passY + passH + 8, passW + 20, 4);
+  ctx.fillRect(panelX - 10, panelY + panelH + 8, panelW + 20, 4);
+  ctx.restore();
 
   // 3. Left Kitchen Open Pantry Shelf (clean stainless & oak with neatly lined glass jars)
   if (phase !== 'BAKE') {
@@ -868,147 +1377,188 @@ function drawCustomerWaitingLounge(
   time: number,
   phase: GamePhase,
   theme: BakeryThemeDef,
+  venueId: VenueId,
   waitingCustomers: WaitingCustomer[]
 ): void {
-  // Position 3 cozy bistro waiting seats cleanly across the café lounge behind the counter
-  // Coordinates adapt subtly per phase so seats never clash with hero props or active tools
-  const seatPositions =
+  // Spacious Front-of-House 6-Seat Waiting Lounge!
+  // Back Row (#4, #5, #6) + Front Big Plush Row (#1 Next, #2, #3) strictly ordered line-wise!
+  const seats =
     phase === 'ORDER' || phase === 'SERVE'
       ? [
-          { x: 565, y: 386, label: 'Next' },
-          { x: 705, y: 386, label: '#2' },
-          { x: 1125, y: 386, label: '#3' },
-        ]
-      : phase === 'BAKE'
-      ? [
-          { x: 190, y: 386, label: 'Next' },
-          { x: 1020, y: 386, label: '#2' },
-          { x: 1160, y: 386, label: '#3' },
+          // Back row first (painted behind front row for clean depth)
+          { idx: 3, x: 645, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
+          { idx: 4, x: 845, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
+          { idx: 5, x: 1055, y: 332, scale: 0.44, seatW: 88, tableR: 48 },
+          // Front row: big plush lounge seats!
+          { idx: 0, x: 560, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
+          { idx: 1, x: 780, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
+          { idx: 2, x: 1120, y: 392, scale: 0.56, seatW: 106, tableR: 60 },
         ]
       : [
-          { x: 565, y: 386, label: 'Next' },
-          { x: 735, y: 386, label: '#2' },
-          { x: 1120, y: 386, label: '#3' },
+          // HUB wide spacious 6-seat grand lounge
+          { idx: 3, x: 590, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
+          { idx: 4, x: 815, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
+          { idx: 5, x: 1045, y: 330, scale: 0.44, seatW: 90, tableR: 48 },
+          { idx: 0, x: 520, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
+          { idx: 1, x: 755, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
+          { idx: 2, x: 1130, y: 392, scale: 0.56, seatW: 108, tableR: 62 },
         ];
 
-  // Subtle brass & timber café lounge divider rail behind seats
+  // Spacious lounge ambient floor band & decorative wainscoting rail
   ctx.save();
-  ctx.fillStyle = theme.isNight ? 'rgba(18, 20, 34, 0.28)' : 'rgba(92, 58, 36, 0.08)';
-  ctx.fillRect(0, 345, VIRTUAL_W, 90);
+  ctx.fillStyle =
+    venueId === 'luxury_mall'
+      ? 'rgba(196, 162, 92, 0.12)'
+      : venueId === 'grand_restaurant'
+      ? 'rgba(74, 43, 29, 0.16)'
+      : theme.isNight
+      ? 'rgba(18, 20, 34, 0.28)'
+      : 'rgba(92, 58, 36, 0.08)';
+  ctx.fillRect(0, 294, VIRTUAL_W, 142);
+
+  // Velvet brass queue stanchion rope guiding Seat #1 toward the counter
+  ctx.strokeStyle = '#C81E3A';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(458, 400);
+  ctx.quadraticCurveTo(492, 422, 526, 400);
+  ctx.stroke();
+  [458, 526].forEach((px) => {
+    ctx.fillStyle = '#D4A14E';
+    ctx.fillRect(px - 3, 392, 6, 42);
+    ctx.beginPath();
+    ctx.arc(px, 390, 6, 0, Math.PI * 2);
+    ctx.fill();
+  });
   ctx.restore();
 
-  seatPositions.forEach((seat, idx) => {
-    const occupant = waitingCustomers[idx];
+  seats.forEach((seat) => {
+    const occupant = waitingCustomers[seat.idx];
     const sx = seat.x;
     const sy = seat.y;
+    const hw = seat.seatW / 2;
+    const isNext = seat.idx === 0;
+    const queueLabel = occupant
+      ? isNext
+        ? `#${occupant.queueNumber} NEXT`
+        : `#${occupant.queueNumber}`
+      : `#${seat.idx + 1}`;
+    const isImpatient = Boolean(occupant && occupant.waitSec > 55);
 
     ctx.save();
-    // 1. Cozy Wooden Café Chair Backrest & Cushion
-    ctx.fillStyle = theme.seatWood;
-    roundRectPath(ctx, sx - 44, sy - 64, 88, 72, 16);
+    // 1. Bigger Plush Upholstered Booth / Lounge Chair Backrest
+    const cushionColor =
+      venueId === 'luxury_mall'
+        ? '#6D4C9E'
+        : venueId === 'grand_restaurant'
+        ? '#8B2635'
+        : theme.seatCushion;
+    ctx.fillStyle = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
+    roundRectPath(ctx, sx - hw, sy - 68 * (seat.scale / 0.52), seat.seatW, 74 * (seat.scale / 0.52), 16);
     ctx.fill();
-    // Cushioned upholstered seat back
-    ctx.fillStyle = theme.seatCushion;
-    roundRectPath(ctx, sx - 36, sy - 56, 72, 58, 12);
+    ctx.fillStyle = cushionColor;
+    roundRectPath(
+      ctx,
+      sx - hw + 7,
+      sy - 60 * (seat.scale / 0.52),
+      seat.seatW - 14,
+      60 * (seat.scale / 0.52),
+      12
+    );
     ctx.fill();
-    // Subtle tufted cushion highlight & buttons
+    // Tufted cushion highlight & buttons
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    roundRectPath(ctx, sx - 32, sy - 52, 64, 16, 8);
+    roundRectPath(ctx, sx - hw + 11, sy - 56 * (seat.scale / 0.52), seat.seatW - 22, 16, 8);
     ctx.fill();
-    ctx.fillStyle = 'rgba(43, 24, 18, 0.22)';
+    ctx.fillStyle = 'rgba(43, 24, 18, 0.24)';
     ctx.beginPath();
-    ctx.arc(sx - 16, sy - 34, 2.5, 0, Math.PI * 2);
-    ctx.arc(sx + 16, sy - 34, 2.5, 0, Math.PI * 2);
+    ctx.arc(sx - hw * 0.38, sy - 34 * (seat.scale / 0.52), 2.6, 0, Math.PI * 2);
+    ctx.arc(sx + hw * 0.38, sy - 34 * (seat.scale / 0.52), 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Seated Waiting Customer (if seat occupied!)
+    // 2. Seated Waiting Customer (bobbing gently in their numbered seat)
     if (occupant) {
       ctx.save();
-      // Gently sit in the booth, bobbing softly while waiting
       ctx.translate(sx, sy + 2);
-      ctx.scale(0.5, 0.5);
-      drawCustomer(ctx, occupant.customer, 0, 0, time + occupant.seed * 6, 'neutral');
+      ctx.scale(seat.scale, seat.scale);
+      drawCustomer(
+        ctx,
+        occupant.customer,
+        0,
+        0,
+        time + occupant.seed * 6,
+        isImpatient ? 'mid' : 'neutral'
+      );
       ctx.restore();
     }
 
-    // 3. Round Café Bistro Table in front of the seat (right above countertop edge)
+    // 3. Bigger Round Café / Restaurant Bistro Table
     ctx.fillStyle = theme.seatWood;
-    ctx.fillRect(sx - 8, sy + 22, 16, 28);
-    ctx.fillStyle = theme.tableTop;
+    ctx.fillRect(sx - 8, sy + 20, 16, 26);
+    ctx.fillStyle = venueId === 'luxury_mall' ? '#FFFFFF' : theme.tableTop;
     ctx.beginPath();
-    ctx.ellipse(sx, sy + 24, 52, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy + 22, seat.tableR, 14, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = theme.seatWood;
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = venueId === 'luxury_mall' ? '#D4A14E' : theme.seatWood;
+    ctx.lineWidth = 2.8;
     ctx.stroke();
 
-    // Cute teacup + tiny wooden table menu stand on each bistro table
-    // Teacup & saucer
+    // Teacup & saucer on table
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.ellipse(sx - 18, sy + 21, 11, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx - seat.tableR * 0.36, sy + 19, 10, 3.8, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = theme.awningA;
-    roundRectPath(ctx, sx - 25, sy + 11, 14, 10, 4);
+    roundRectPath(ctx, sx - seat.tableR * 0.36 - 6, sy + 10, 12, 9, 4);
     ctx.fill();
-    // Tiny rising tea steam
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    const stPhase = (time * 0.9 + idx * 0.5) % 1;
-    ctx.moveTo(sx - 18, sy + 9 - stPhase * 8);
-    ctx.quadraticCurveTo(sx - 15, sy + 4 - stPhase * 8, sx - 19, sy - stPhase * 8);
-    ctx.stroke();
 
-    // Mini café menu card / seat number tent
-    ctx.fillStyle = '#FFF8EC';
-    ctx.strokeStyle = theme.seatWood;
-    ctx.lineWidth = 1.5;
-    roundRectPath(ctx, sx + 12, sy + 6, 22, 15, 3);
+    // Clear Line-Order Queue Stand (#1 NEXT, #2..#6)
+    const badgeW = isNext ? 46 : 26;
+    ctx.fillStyle = isNext ? '#D94668' : '#FFF8EC';
+    ctx.strokeStyle = isNext ? '#9F1239' : theme.seatWood;
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, sx + 8, sy + 5, badgeW, 16, 4);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#5C3B28';
-    ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = isNext ? '#FFFFFF' : '#5C3B28';
+    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(seat.label, sx + 23, sy + 16);
+    ctx.fillText(queueLabel, sx + 8 + badgeW / 2, sy + 16);
 
-    // 4. Cute Animated Waiting Thought Bubble above seated customer
-    if (occupant) {
-      const bubbleY = sy - 92 + Math.sin(time * 2.1 + idx * 1.4) * 3;
-      ctx.fillStyle = 'rgba(255, 251, 245, 0.94)';
-      ctx.strokeStyle = theme.windowTrim;
+    // 4. Thought Bubble above Front-Row Seated Customers
+    if (occupant && seat.idx <= 2) {
+      const bubbleY = sy - 94 + Math.sin(time * 2.1 + seat.idx * 1.4) * 3;
+      ctx.fillStyle = isImpatient ? '#FEF3C7' : 'rgba(255, 251, 245, 0.94)';
+      ctx.strokeStyle = isImpatient ? '#D97706' : theme.windowTrim;
       ctx.lineWidth = 1.8;
-      // Tiny thought trail dots
       ctx.beginPath();
       ctx.arc(sx + 18, bubbleY + 24, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
       ctx.arc(sx + 24, bubbleY + 17, 4.2, 0, Math.PI * 2);
       ctx.fill();
-      // Main rounded thought bubble
-      roundRectPath(ctx, sx + 10, bubbleY - 14, 46, 26, 12);
+      roundRectPath(ctx, sx + 10, bubbleY - 14, 48, 26, 12);
       ctx.fill();
       ctx.stroke();
 
-      // Animated waiting dots ("• • •") or little cupcake craving icon on Seat 0
-      if (idx === 0) {
-        // Mini cupcake icon signifying "My turn next!"
+      if (isNext) {
+        // Mini cupcake icon signifying "My turn next in line!"
         ctx.fillStyle = '#D98E54';
-        ctx.fillRect(sx + 26, bubbleY - 1, 14, 8);
+        ctx.fillRect(sx + 27, bubbleY - 1, 14, 8);
         ctx.fillStyle = '#F48FB1';
         ctx.beginPath();
-        ctx.arc(sx + 33, bubbleY - 2, 8.5, Math.PI, 0);
+        ctx.arc(sx + 34, bubbleY - 2, 8.5, Math.PI, 0);
         ctx.fill();
         ctx.fillStyle = '#D92748';
         ctx.beginPath();
-        ctx.arc(sx + 33, bubbleY - 10, 2.6, 0, Math.PI * 2);
+        ctx.arc(sx + 34, bubbleY - 10, 2.6, 0, Math.PI * 2);
         ctx.fill();
       } else {
         for (let d = 0; d < 3; d++) {
-          const bounce = Math.sin(time * 4 - d * 0.7 + idx) > 0.35 ? -2.2 : 0;
-          ctx.fillStyle = theme.awningA;
+          const bounce = Math.sin(time * 4 - d * 0.7 + seat.idx) > 0.35 ? -2.2 : 0;
+          ctx.fillStyle = isImpatient ? '#D97706' : theme.awningA;
           ctx.beginPath();
-          ctx.arc(sx + 23 + d * 10, bubbleY - 1 + bounce, 2.5, 0, Math.PI * 2);
+          ctx.arc(sx + 24 + d * 10, bubbleY - 1 + bounce, 2.5, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -1018,10 +1568,58 @@ function drawCustomerWaitingLounge(
   });
 }
 
-function drawHubDisplayCounter(ctx: CanvasRenderingContext2D, time: number): void {
+function drawHubDisplayCounter(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  incomingCallRinging = false
+): void {
   // Showcase a gorgeous illustrated hero cake on a brass pedestal on the right side of the hub
   const cx = 935;
   const cy = 500;
+
+  // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings!)
+  const px = 678;
+  const py = 548;
+  const ringShake = incomingCallRinging ? Math.sin(time * 38) * 3.5 : 0;
+  ctx.save();
+  ctx.translate(px + ringShake, py);
+  ctx.fillStyle = 'rgba(54, 29, 14, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(0, 24, 38, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Phone base
+  ctx.fillStyle = incomingCallRinging ? '#DC2626' : '#C84B66';
+  roundRectPath(ctx, -28, -4, 56, 26, 10);
+  ctx.fill();
+  ctx.fillStyle = '#FFF7ED';
+  ctx.beginPath();
+  ctx.arc(0, 10, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#D4A14E';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Brass cradle & handset
+  ctx.fillStyle = '#D4A14E';
+  ctx.fillRect(-16, -12, 5, 10);
+  ctx.fillRect(11, -12, 5, 10);
+  const handsetLift = incomingCallRinging ? -4 + Math.abs(Math.sin(time * 24)) * -4 : 0;
+  ctx.fillStyle = incomingCallRinging ? '#EF4444' : '#B83A56';
+  roundRectPath(ctx, -34, -22 + handsetLift, 68, 12, 6);
+  ctx.fill();
+  // Acoustic ring arcs when ringing!
+  if (incomingCallRinging) {
+    ctx.strokeStyle = '#FCD34D';
+    ctx.lineWidth = 2.6;
+    for (let r = 0; r < 2; r++) {
+      const rr = 28 + r * 12 + ((time * 22) % 10);
+      ctx.globalAlpha = 0.85 - r * 0.3;
+      ctx.beginPath();
+      ctx.arc(0, -18, rr, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
 
   // Soft shadow on counter
   ctx.fillStyle = 'rgba(54, 29, 14, 0.28)';
@@ -1373,6 +1971,23 @@ function drawSingleCustomer(
     ctx.quadraticCurveTo(cx, y + 26, cx + 22, y + 20);
     ctx.stroke();
     ctx.globalAlpha = 1;
+  } else if (customer.accessory === 'bowtie') {
+    // Crisp tailored silk bow tie at the collar
+    ctx.fillStyle = customer.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 10);
+    ctx.lineTo(cx - 15, y + 2);
+    ctx.lineTo(cx - 15, y + 18);
+    ctx.closePath();
+    ctx.moveTo(cx, y + 10);
+    ctx.lineTo(cx + 15, y + 2);
+    ctx.lineTo(cx + 15, y + 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = lerpColor(customer.accentColor, '#1A0E0A', 0.25);
+    ctx.beginPath();
+    ctx.arc(cx, y + 10, 4.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // =========================================================================
@@ -1495,6 +2110,56 @@ function drawSingleCustomer(
     ctx.fillStyle = hairDark;
     ctx.beginPath();
     ctx.ellipse(cx, y - 56, headW + 4, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (customer.hairStyle === 'hijab') {
+    // Graceful draped silk hijab wrap framing face & flowing warmly over shoulders
+    const hijabColor = customer.accentColor;
+    const hijabDark = lerpColor(hijabColor, '#1D1418', 0.28);
+    const hijabGrad = ctx.createLinearGradient(cx - 56, y - 102, cx + 56, y + 36);
+    hijabGrad.addColorStop(0, lerpColor(hijabColor, '#FFFFFF', 0.14));
+    hijabGrad.addColorStop(0.5, hijabColor);
+    hijabGrad.addColorStop(1, hijabDark);
+    ctx.fillStyle = hijabGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 52, y - 56);
+    ctx.bezierCurveTo(cx - 54, y - 108, cx + 54, y - 108, cx + 52, y - 56);
+    ctx.bezierCurveTo(cx + 58, y - 10, cx + 50, y + 24, cx + 30, y + 36);
+    ctx.quadraticCurveTo(cx, y + 42, cx - 30, y + 36);
+    ctx.bezierCurveTo(cx - 50, y + 24, cx - 58, y - 10, cx - 52, y - 56);
+    ctx.closePath();
+    ctx.fill();
+  } else if (customer.hairStyle === 'afro') {
+    // Lush full rounded natural afro silhouette with textured curl rim
+    const afroPts = [
+      [-48, -76, 26], [-32, -98, 28], [0, -106, 30], [32, -98, 28],
+      [48, -76, 26], [-52, -48, 24], [52, -48, 24], [-40, -24, 20], [40, -24, 20],
+    ];
+    afroPts.forEach(([ox, oy, r], i) => {
+      ctx.fillStyle = i % 2 === 0 ? hairDark : hairBase;
+      ctx.beginPath();
+      ctx.arc(cx + ox, y + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (customer.hairStyle === 'braids') {
+    // Twin long textured braided plaits cascading warmly over shoulders
+    ctx.fillStyle = hairDark;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 62, headW + 5, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    [-1, 1].forEach((side) => {
+      for (let b = 0; b < 5; b++) {
+        ctx.fillStyle = b % 2 === 0 ? hairBase : hairDark;
+        ctx.beginPath();
+        ctx.ellipse(cx + side * (42 + b * 1.5), y - 28 + b * 16, 10, 9, side * 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = customer.accentColor;
+      ctx.fillRect(cx + side * 46 - 5, y + 40, 10, 5);
+    });
+  } else if (customer.hairStyle === 'turban' || customer.hairStyle === 'pompadour') {
+    ctx.fillStyle = hairDark;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 62, headW + 4, 40, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1992,7 +2657,75 @@ function drawSingleCustomer(
   frontHairGrad.addColorStop(1, hairDark);
   ctx.fillStyle = frontHairGrad;
 
-  if (customer.hairStyle === 'curly') {
+  if (customer.hairStyle === 'hijab') {
+    // Front hijab inner trim & graceful draped chin fold
+    const hijabColor = customer.accentColor;
+    const hijabDark = lerpColor(hijabColor, '#1D1418', 0.25);
+    ctx.strokeStyle = hijabColor;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(cx, y - 52, headW + 4, Math.PI * 0.92, Math.PI * 2.08);
+    ctx.stroke();
+    ctx.strokeStyle = hijabDark;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW + 2, y - 14);
+    ctx.quadraticCurveTo(cx, y + 6, cx + headW - 2, y - 14);
+    ctx.stroke();
+  } else if (customer.hairStyle === 'turban') {
+    // Neatly wrapped royal pleated turban
+    const turbCol = customer.accentColor;
+    const turbDark = lerpColor(turbCol, '#1A110C', 0.3);
+    const turbLight = lerpColor(turbCol, '#FFFFFF', 0.22);
+    const tGrad = ctx.createLinearGradient(cx - 46, y - 118, cx + 46, y - 72);
+    tGrad.addColorStop(0, turbLight);
+    tGrad.addColorStop(0.55, turbCol);
+    tGrad.addColorStop(1, turbDark);
+    ctx.fillStyle = tGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, y - 92, headW + 10, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Overlapping wrap folds
+    ctx.strokeStyle = turbDark;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW - 2, y - 78);
+    ctx.quadraticCurveTo(cx - 4, y - 108, cx + headW + 4, y - 82);
+    ctx.moveTo(cx - headW + 4, y - 92);
+    ctx.quadraticCurveTo(cx + 6, y - 118, cx + headW, y - 92);
+    ctx.stroke();
+    // Subtle gold crest pin at center
+    ctx.fillStyle = '#FCD34D';
+    ctx.beginPath();
+    ctx.arc(cx, y - 98, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (customer.hairStyle === 'pompadour') {
+    // Stylish sculpted swept-up pompadour wave
+    ctx.fillStyle = frontHairGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - headW - 1, y - 58);
+    ctx.bezierCurveTo(cx - headW - 8, y - 112, cx + headW + 12, y - 122, cx + headW + 1, y - 62);
+    ctx.quadraticCurveTo(cx + 16, y - 82, cx - headW - 1, y - 58);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = hairSheen;
+    ctx.globalAlpha = 0.44;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, y - 86);
+    ctx.quadraticCurveTo(cx + 6, y - 108, cx + 30, y - 84);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  } else if (customer.hairStyle === 'afro') {
+    // Soft rounded natural curls framing upper forehead
+    const topCurls = [[-26, -86, 15], [-8, -92, 16], [12, -92, 16], [28, -86, 15]];
+    topCurls.forEach(([ox, oy, r], i) => {
+      ctx.fillStyle = i % 2 === 0 ? hairBase : hairDark;
+      ctx.beginPath();
+      ctx.arc(cx + ox, y + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (customer.hairStyle === 'curly') {
     // Textured curly fringe locks across forehead
     const fringe = isMale
       ? [[-28, -82, 13], [-12, -88, 14], [6, -89, 14], [24, -84, 13], [-36, -68, 10], [36, -68, 10]]
@@ -2046,16 +2779,12 @@ function drawSingleCustomer(
     ctx.beginPath();
     ctx.moveTo(cx - headW - 2, y - 56);
     ctx.bezierCurveTo(cx - headW - 4, y - 106, cx + headW + 4, y - 106, cx + headW + 2, y - 56);
-    // Right swept lock
     ctx.quadraticCurveTo(cx + 34, y - 74, cx + 10, y - 82);
-    // Natural hair part notch
     ctx.lineTo(cx + 4, y - 88);
-    // Left swept curtain fringe
     ctx.quadraticCurveTo(cx - 22, y - 76, cx - headW - 2, y - 56);
     ctx.closePath();
     ctx.fill();
 
-    // Soft face-framing strands curving gently beside cheeks
     ctx.strokeStyle = hairBase;
     ctx.lineWidth = isMale ? 3.5 : 5.2;
     ctx.lineCap = 'round';
@@ -2066,7 +2795,6 @@ function drawSingleCustomer(
     ctx.quadraticCurveTo(cx + headW + 3, y - 44, cx + headW - 2, y - (isMale ? 44 : 26));
     ctx.stroke();
 
-    // Silky anisotropic hair gloss ribbon
     ctx.strokeStyle = hairSheen;
     ctx.globalAlpha = 0.42;
     ctx.lineWidth = 3.2;
@@ -2079,6 +2807,15 @@ function drawSingleCustomer(
     ctx.globalAlpha = 1;
   }
 
+  // Optional Satin Headband
+  if (customer.accessory === 'headband') {
+    ctx.strokeStyle = customer.accentColor;
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.arc(cx, y - 56, headW + 3, Math.PI * 1.16, Math.PI * 1.84);
+    ctx.stroke();
+  }
+
   // 7B. Signature Headwear (Tailored Wool Beret or Pleated Michelin Toque)
   if (customer.hairStyle === 'beret') {
     const beretGrad = ctx.createLinearGradient(cx - 50, y - 114, cx + 44, y - 80);
@@ -2089,7 +2826,6 @@ function drawSingleCustomer(
     ctx.beginPath();
     ctx.ellipse(cx - 6, y - 96, 52, 20, -0.16, 0, Math.PI * 2);
     ctx.fill();
-    // Beret crown stem
     ctx.strokeStyle = '#6E1E31';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
@@ -2098,7 +2834,6 @@ function drawSingleCustomer(
     ctx.quadraticCurveTo(cx - 14, y - 122, cx - 8, y - 125);
     ctx.stroke();
   } else if (customer.hairStyle === 'chef') {
-    // Crisp starched pleated Michelin Chef Toque with soft volume folds
     const toqueGrad = ctx.createLinearGradient(cx - 38, y - 140, cx + 38, y - 88);
     toqueGrad.addColorStop(0, '#FFFFFF');
     toqueGrad.addColorStop(0.7, '#F5EFE5');
@@ -2114,7 +2849,6 @@ function drawSingleCustomer(
     ctx.strokeStyle = '#CFC0AB';
     ctx.lineWidth = 1.6;
     ctx.stroke();
-    // Pleated fold lines
     ctx.strokeStyle = 'rgba(155, 138, 118, 0.42)';
     ctx.lineWidth = 1.4;
     [-18, -6, 6, 18].forEach((px) => {
@@ -2123,7 +2857,6 @@ function drawSingleCustomer(
       ctx.lineTo(cx + px, y - 134);
       ctx.stroke();
     });
-    // Headband cuff
     ctx.fillStyle = '#FAF5EC';
     roundRectPath(ctx, cx - 36, y - 102, 72, 16, 4);
     ctx.fill();

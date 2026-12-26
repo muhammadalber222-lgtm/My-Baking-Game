@@ -1,6 +1,7 @@
-import { ArrowRight, Award, ChefHat, Coins, Home, MessageCircle, RefreshCw, RotateCcw, Sparkles, Star, Zap } from 'lucide-react';
+import { ArrowRight, Award, ChefHat, Coins, Gift, Home, MapPin, MessageCircle, RefreshCw, RotateCcw, Sparkles, Star, Truck, Zap } from 'lucide-react';
 import { RECIPES } from '../game/recipes';
 import { CustomerOrder, ScoreBreakdown } from '../game/types';
+import { VENUES } from '../game/worlds';
 
 interface ServeSummaryOverlayProps {
   order: CustomerOrder;
@@ -174,14 +175,42 @@ export function ServeSummaryOverlay({
               <span>+{score.speedBonusCoins} Patience</span>
             </div>
           )}
+          {score.festivalBonusCoins > 0 && (
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#C81E3A] font-mono-num">
+              <Gift className="w-3.5 h-3.5" />
+              <span>+{score.festivalBonusCoins} Festival</span>
+            </div>
+          )}
+          {score.expressBonusCoins > 0 && (
+            <div className="flex items-center gap-1 text-xs font-semibold text-[#B45309] font-mono-num">
+              <Truck className="w-3.5 h-3.5" />
+              <span>+{score.expressBonusCoins} Express</span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 font-semibold text-[#9A5A3A] font-mono-num">
             <Sparkles className="w-4 h-4 text-[#D94668]" />
             <span>+{score.xpEarned} XP</span>
           </div>
         </div>
 
+        {score.unlockedVenue && (
+          <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FEF3C7] to-[#FCE7F3] border border-[#EAB308] px-3 py-2.5 text-xs font-bold text-[#6B21A8]">
+            <MapPin className="w-4 h-4 shrink-0 text-[#D94668]" />
+            <span>
+              NEW MAP UNLOCKED! Your shop expanded into {VENUES[score.unlockedVenue].shortName}!
+            </span>
+          </div>
+        )}
+
+        {score.unlockedRecipeName && (
+          <div className="mt-2 flex items-center gap-2 rounded-xl bg-[#ECFDF5] border border-[#86EFAC] px-3 py-2 text-xs font-bold text-[#166534]">
+            <Sparkles className="w-4 h-4 shrink-0 text-[#15803D]" />
+            <span>New Recipe Unlocked: {score.unlockedRecipeName}!</span>
+          </div>
+        )}
+
         {score.unlockedNextStage && (
-          <div className="mt-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-[#1F8A5B]">
+          <div className="mt-2 flex items-center justify-center gap-1.5 text-xs font-bold text-[#1F8A5B]">
             <Award className="w-4 h-4" />
             <span>Level {score.unlockedNextStage} Unlocked! Harder challenges &amp; bigger rewards await.</span>
           </div>

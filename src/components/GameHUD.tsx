@@ -5,6 +5,9 @@ import {
   ChevronUp,
   Clock,
   Coins,
+  Flame,
+  Mic,
+  MicOff,
   Music,
   Palette,
   Pause,
@@ -12,6 +15,7 @@ import {
   RotateCw,
   Sparkles,
   Trash2,
+  Truck,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -31,13 +35,15 @@ interface GameHUDProps {
   onOpenPause: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
-  onOpenJukebox: (tab: 'songs' | 'themes') => void;
+  onToggleVoice: () => void;
+  onOpenJukebox: (tab: 'songs' | 'festivals' | 'themes') => void;
   onAdvanceToPour: () => void;
   onAdvanceToBake: () => void;
   onSetOvenTemp: (temp: 0 | 160 | 180 | 200) => void;
   onToggleOvenDoor: () => void;
   onPullCakeOut: () => void;
   onPutCakeBack: () => void;
+  onRebakeFreshCake: () => void;
   onAdvanceToDecorate: () => void;
   onSelectFrosting: (id: FrostingId) => void;
   onSelectTopping: (id: ToppingId) => void;
@@ -65,6 +71,7 @@ export function GameHUD({
   save,
   onOpenPause,
   onToggleMute,
+  onToggleVoice,
   onOpenJukebox,
   onAdvanceToPour,
   onAdvanceToBake,
@@ -72,6 +79,7 @@ export function GameHUD({
   onToggleOvenDoor,
   onPullCakeOut,
   onPutCakeBack,
+  onRebakeFreshCake,
   onAdvanceToDecorate,
   onSelectFrosting,
   onSelectTopping,
@@ -191,6 +199,19 @@ export function GameHUD({
           </button>
           <button
             type="button"
+            onClick={onToggleVoice}
+            aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
+            title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+          >
+            {save.voiceMuted ? (
+              <MicOff className="w-4 h-4 opacity-50" />
+            ) : (
+              <Mic className="w-4 h-4 text-[#1F8A5B]" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={onToggleMute}
             aria-label={save.muted ? 'Unmute sound effects' : 'Mute sound effects'}
             className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
@@ -216,7 +237,10 @@ export function GameHUD({
               onClick={() => setTicketExpanded((v) => !v)}
               className="w-full flex items-center justify-between px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#F5E9D8] text-xs font-semibold text-[#2B1D16] cursor-pointer"
             >
-              <span className="truncate">Order · {recipe.name}</span>
+              <span className="truncate flex items-center gap-1">
+                {order.isPhoneDelivery && <Truck className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />}
+                <span className="truncate">Order · {recipe.name}</span>
+              </span>
               {ticketExpanded ? (
                 <ChevronUp className="w-3.5 h-3.5 shrink-0" />
               ) : (
@@ -225,6 +249,11 @@ export function GameHUD({
             </button>
             {ticketExpanded && (
               <div className="p-2.5 sm:p-3 space-y-1.5 text-xs text-[#5C4436]">
+                {order.isPhoneDelivery && (
+                  <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded px-1.5 py-0.5">
+                    Urgent Express Phone Delivery
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#7D6352]">Oven</span>
                   <span className="font-mono-num font-semibold text-[#2B1D16] truncate">
@@ -428,7 +457,19 @@ export function GameHUD({
                 </span>
               </div>
 
-              <div>
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+                {/* Burnt Cake Re-Bake Button: available anytime cake turns black/burnt! */}
+                {snapshot.bakeStatus === 'Burnt' && (
+                  <button
+                    type="button"
+                    onClick={onRebakeFreshCake}
+                    className="min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-gradient-to-b from-[#EA580C] to-[#DC2626] hover:brightness-105 active:scale-[0.97] rounded-xl shadow-md whitespace-nowrap cursor-pointer animate-pulse"
+                  >
+                    <Flame className="w-4 h-4" />
+                    <span>Toss &amp; Bake Fresh</span>
+                  </button>
+                )}
+
                 {!snapshot.bakeFinished ? (
                   snapshot.bakingActive ? (
                     <button
@@ -458,14 +499,16 @@ export function GameHUD({
                   )
                 ) : (
                   <div className="flex items-center gap-1.5 sm:gap-2">
-                    <button
-                      type="button"
-                      onClick={onPutCakeBack}
-                      className="min-h-[44px] flex items-center gap-1 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E7D3BA] border border-[#D8C1A5] rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 text-[#9A5A3A]" />
-                      <span>Bake More</span>
-                    </button>
+                    {snapshot.bakeStatus !== 'Burnt' && (
+                      <button
+                        type="button"
+                        onClick={onPutCakeBack}
+                        className="min-h-[44px] flex items-center gap-1 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E7D3BA] border border-[#D8C1A5] rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-[#9A5A3A]" />
+                        <span>Bake More</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={onAdvanceToDecorate}

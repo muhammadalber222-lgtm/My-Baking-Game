@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DialogueBanner } from './components/DialogueBanner';
 import { GameHUD } from './components/GameHUD';
 import { HubOverlay } from './components/HubOverlay';
 import { JukeboxThemeModal } from './components/JukeboxThemeModal';
 import { OrderTicketOverlay } from './components/OrderTicketOverlay';
 import { PauseModal } from './components/PauseModal';
+import { PhoneCallModal } from './components/PhoneCallModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ServeSummaryOverlay } from './components/ServeSummaryOverlay';
 import { TutorialGuide } from './components/TutorialGuide';
@@ -13,12 +15,15 @@ import { BakingGameEngine } from './game/engine';
 import { loadSaveData, persistSaveData } from './game/storage';
 import {
   BakeryThemeId,
+  FestivalId,
   FrostingId,
   MusicTrackId,
   RecipeId,
   SaveData,
   ToppingId,
   UISnapshot,
+  VenueId,
+  WallpaperId,
 } from './game/types';
 
 const INITIAL_SNAPSHOT: UISnapshot = {
@@ -30,7 +35,12 @@ const INITIAL_SNAPSHOT: UISnapshot = {
   rushTimeLeftSec: null,
   rushTimerTotalSec: null,
   themeId: 'sakura_cafe',
-  waitingCustomersCount: 3,
+  venueId: 'bakery_shop',
+  festivalId: 'christmas',
+  wallpaperId: 'classic_stripe',
+  waitingCustomersCount: 6,
+  activeDialogue: null,
+  incomingCall: null,
   ingredientsAdded: [],
   allIngredientsAdded: false,
   whiskActive: false,
@@ -72,7 +82,7 @@ export default function App() {
 
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [snapshot, setSnapshot] = useState<UISnapshot>(INITIAL_SNAPSHOT);
-  const [jukeboxTab, setJukeboxTab] = useState<'none' | 'songs' | 'themes'>('none');
+  const [jukeboxTab, setJukeboxTab] = useState<'none' | 'songs' | 'festivals' | 'themes'>('none');
   const [forceShowTutorial, setForceShowTutorial] = useState(false);
 
   const handleSaveFromEngine = useCallback((nextSave: SaveData) => {
@@ -158,6 +168,12 @@ export default function App() {
     commitSave((prev) => ({ ...prev, musicMuted: !prev.musicMuted }));
   }, [commitSave]);
 
+  const handleToggleVoice = useCallback(() => {
+    sound.unlock();
+    sound.playClick();
+    commitSave((prev) => ({ ...prev, voiceMuted: !prev.voiceMuted }));
+  }, [commitSave]);
+
   const handleSelectTrack = useCallback(
     (trackId: MusicTrackId) => {
       sound.unlock();
@@ -189,6 +205,30 @@ export default function App() {
     sound.playClick();
     commitSave((prev) => ({ ...prev, autoChangeTheme: !prev.autoChangeTheme }));
   }, [commitSave]);
+
+  const handleSelectVenue = useCallback(
+    (venueId: VenueId) => {
+      sound.playClick();
+      commitSave((prev) => ({ ...prev, venueId }));
+    },
+    [commitSave]
+  );
+
+  const handleSelectFestival = useCallback(
+    (festivalId: FestivalId) => {
+      sound.playClick();
+      commitSave((prev) => ({ ...prev, festivalId }));
+    },
+    [commitSave]
+  );
+
+  const handleSelectWallpaper = useCallback(
+    (wallpaperId: WallpaperId) => {
+      sound.playClick();
+      commitSave((prev) => ({ ...prev, wallpaperId }));
+    },
+    [commitSave]
+  );
 
   const handleBuyUpgrade = useCallback(
     (key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel', cost: number) => {
@@ -338,6 +378,26 @@ export default function App() {
     engineRef.current?.putCakeBackInOven();
   }, []);
 
+  const handleRebakeFreshCake = useCallback(() => {
+    engineRef.current?.rebakeFreshCake();
+  }, []);
+
+  const handleTriggerPhoneCall = useCallback(() => {
+    engineRef.current?.triggerIncomingPhoneCall(true);
+  }, []);
+
+  const handleAnswerPhoneCall = useCallback(() => {
+    engineRef.current?.answerPhoneCall();
+  }, []);
+
+  const handleDeclinePhoneCall = useCallback(() => {
+    engineRef.current?.declinePhoneCall();
+  }, []);
+
+  const handleReplayDialogue = useCallback(() => {
+    engineRef.current?.replayActiveDialogue();
+  }, []);
+
   const handleAdvanceToDecorate = useCallback(() => {
     engineRef.current?.advanceToDecorate();
   }, []);
@@ -404,15 +464,36 @@ export default function App() {
           selectedRecipeId={snapshot.selectedRecipeId}
           selectedStageLevel={snapshot.selectedStageLevel}
           waitingCustomersCount={snapshot.waitingCustomersCount}
+          incomingCall={snapshot.incomingCall}
           onSelectRecipe={handleSelectRecipe}
           onSelectStageLevel={handleSelectStageLevel}
+          onSelectVenue={handleSelectVenue}
           onStartOrder={handleStartOrder}
+          onTriggerPhoneCall={handleTriggerPhoneCall}
           onBuyUpgrade={handleBuyUpgrade}
           onUnlockRecipe={handleUnlockRecipe}
           onClaimDailyBonus={handleClaimDailyBonus}
           onClaimDailyChallenge={handleClaimDailyChallenge}
           onToggleMute={handleToggleMute}
+          onToggleVoice={handleToggleVoice}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
+        />
+      )}
+
+      {/* Urgent Express Phone Delivery Incoming Call Modal */}
+      {snapshot.phase === 'HUB' && snapshot.incomingCall && (
+        <PhoneCallModal
+          call={snapshot.incomingCall}
+          onAnswer={handleAnswerPhoneCall}
+          onDecline={handleDeclinePhoneCall}
+        />
+      )}
+
+      {/* Live Spoken Customer & Polite Chef Dialogue Captions */}
+      {snapshot.phase !== 'HUB' && snapshot.activeDialogue && (
+        <DialogueBanner
+          dialogue={snapshot.activeDialogue}
+          onReplay={handleReplayDialogue}
         />
       )}
 
@@ -433,6 +514,7 @@ export default function App() {
           onOpenPause={handleOpenPause}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
+          onToggleVoice={handleToggleVoice}
           onOpenJukebox={(tab) => setJukeboxTab(tab)}
           onAdvanceToPour={handleAdvanceToPour}
           onAdvanceToBake={handleAdvanceToBake}
@@ -440,6 +522,7 @@ export default function App() {
           onToggleOvenDoor={handleToggleOvenDoor}
           onPullCakeOut={handlePullCakeOut}
           onPutCakeBack={handlePutCakeBack}
+          onRebakeFreshCake={handleRebakeFreshCake}
           onAdvanceToDecorate={handleAdvanceToDecorate}
           onSelectFrosting={handleSelectFrosting}
           onSelectTopping={handleSelectTopping}
@@ -468,6 +551,7 @@ export default function App() {
           onRestart={handleRestartLevel}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
+          onToggleVoice={handleToggleVoice}
           onOpenTutorial={handleOpenTutorialFromPause}
           onReturnToHub={handleReturnToHub}
         />
@@ -485,7 +569,7 @@ export default function App() {
         />
       )}
 
-      {/* Global Songs & Café Themes Modal (accessible from Hub & Gameplay) */}
+      {/* Global Music, Festivals & Wallpapers Modal */}
       {jukeboxTab !== 'none' && (
         <JukeboxThemeModal
           initialTab={jukeboxTab}
@@ -497,6 +581,8 @@ export default function App() {
           onToggleAutoCycleMusic={handleToggleAutoCycleMusic}
           onSelectTheme={handleSelectTheme}
           onToggleAutoChangeTheme={handleToggleAutoChangeTheme}
+          onSelectFestival={handleSelectFestival}
+          onSelectWallpaper={handleSelectWallpaper}
           onClose={() => setJukeboxTab('none')}
         />
       )}

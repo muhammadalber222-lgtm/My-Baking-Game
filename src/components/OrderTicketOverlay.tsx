@@ -1,4 +1,4 @@
-import { ArrowRight, Coins, Crown, Flame } from 'lucide-react';
+import { ArrowRight, Coins, Crown, Flame, Truck } from 'lucide-react';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
 import { CustomerOrder, DifficultyTier } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
@@ -60,6 +60,23 @@ export function OrderTicketOverlay({
             <span>Up to +{order.rewardCoins}</span>
           </div>
         </div>
+
+        {/* Urgent Express Phone Delivery Banner */}
+        {order.isPhoneDelivery && (
+          <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs font-bold">
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <Truck className="w-4 h-4 shrink-0 text-[#DC2626]" />
+              <span className="truncate">
+                Urgent Delivery · {order.deliveryAddress ?? 'Express Courier'}
+              </span>
+            </span>
+            {order.expressBonusCoins && (
+              <span className="shrink-0 font-mono-num text-[#15803D]">
+                +{order.expressBonusCoins} Bonus
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Customer Greeting Quote */}
         <p className="mt-3 text-sm italic text-[#5C4436] leading-relaxed">

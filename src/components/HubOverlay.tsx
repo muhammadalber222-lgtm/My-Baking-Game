@@ -10,8 +10,12 @@ import {
   Flame,
   Gift,
   Lock,
+  MapPin,
+  Mic,
+  MicOff,
   Music,
   Palette,
+  PhoneCall,
   Play,
   ShoppingBag,
   Sparkles,
@@ -36,7 +40,20 @@ import {
 } from '../game/recipes';
 import { xpForNextLevel } from '../game/storage';
 import { BAKERY_THEMES, MUSIC_TRACKS } from '../game/themes';
-import { DifficultyTier, RecipeId, SaveData } from '../game/types';
+import {
+  DifficultyTier,
+  IncomingPhoneOrder,
+  RecipeId,
+  SaveData,
+  VenueId,
+} from '../game/types';
+import {
+  FESTIVALS,
+  VENUES,
+  VENUE_ORDER,
+  getDiscountedCost,
+  isVenueUnlocked,
+} from '../game/worlds';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RecipeIcon } from './RecipeIcon';
 
@@ -45,9 +62,12 @@ interface HubOverlayProps {
   selectedRecipeId: RecipeId;
   selectedStageLevel: number;
   waitingCustomersCount: number;
+  incomingCall: IncomingPhoneOrder | null;
   onSelectRecipe: (id: RecipeId) => void;
   onSelectStageLevel: (stageLevel: number) => void;
+  onSelectVenue: (venueId: VenueId) => void;
   onStartOrder: (useSelectedRecipe: boolean, overrideStageLevel?: number) => void;
+  onTriggerPhoneCall: () => void;
   onBuyUpgrade: (
     key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel',
     cost: number
@@ -56,7 +76,8 @@ interface HubOverlayProps {
   onClaimDailyBonus: () => void;
   onClaimDailyChallenge: () => void;
   onToggleMute: () => void;
-  onOpenJukebox: (tab: 'songs' | 'themes') => void;
+  onToggleVoice: () => void;
+  onOpenJukebox: (tab: 'songs' | 'festivals' | 'themes') => void;
 }
 
 const DIFFICULTY_TEXT_CLASS: Record<DifficultyTier, string> = {
@@ -106,18 +127,23 @@ export function HubOverlay({
   selectedRecipeId,
   selectedStageLevel,
   waitingCustomersCount,
+  incomingCall,
   onSelectRecipe,
   onSelectStageLevel,
+  onSelectVenue,
   onStartOrder,
+  onTriggerPhoneCall,
   onBuyUpgrade,
   onUnlockRecipe,
   onClaimDailyBonus,
   onClaimDailyChallenge,
   onToggleMute,
+  onToggleVoice,
   onOpenJukebox,
 }: HubOverlayProps) {
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
   const [shopTab, setShopTab] = useState<'equipment' | 'flavors'>('equipment');
+  const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
 
   const todayKey = getTodayDateKey();
   const canClaimDailyBonus = save.dailyBonusClaimedDate !== todayKey;
@@ -133,20 +159,16 @@ export function HubOverlay({
   const activeLevelDef = getLevelDef(selectedStageLevel);
   const lockedRecipes = RECIPE_ORDER.filter((id) => !save.unlockedRecipes.includes(id));
   const activeTheme = BAKERY_THEMES[save.themeId] ?? BAKERY_THEMES.sakura_cafe;
+  const activeVenue = VENUES[save.venueId] ?? VENUES.bakery_shop;
+  const activeFestival = FESTIVALS[save.festivalId] ?? FESTIVALS.christmas;
   const activeTrack =
     MUSIC_TRACKS.find((t) => t.id === save.musicTrackId) ?? MUSIC_TRACKS[0];
 
   const totalStarsEarned = Object.values(save.stageStars).reduce((sum, s) => sum + s, 0);
 
-  const displayLevels = [
-    ...CAREER_LEVELS,
-    ...(save.highestStageUnlocked > CAREER_LEVELS.length
-      ? Array.from(
-          { length: save.highestStageUnlocked - CAREER_LEVELS.length },
-          (_, i) => getLevelDef(CAREER_LEVELS.length + i + 1)
-        )
-      : []),
-  ];
+  const mapLevels = CAREER_LEVELS.filter((lvl) => lvl.venue === levelMapTab);
+  const selectedMapVenue = VENUES[levelMapTab];
+  const selectedMapUnlocked = isVenueUnlocked(levelMapTab, save.highestStageUnlocked);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-pad sm:p-7">
@@ -190,12 +212,34 @@ export function HubOverlay({
           </button>
           <button
             type="button"
+            onClick={() => onOpenJukebox('festivals')}
+            aria-label="Global Festivals and Offers"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Gift className="w-4 h-4 text-[#C81E3A]" />
+            <span className="hidden xl:inline">{activeFestival.name.split(' ')[0]}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenJukebox('themes')}
-            aria-label="Change Bakery Theme"
+            aria-label="Change Wallpapers and Theme"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Palette className="w-4 h-4 text-[#C97B4B]" />
             <span className="hidden lg:inline">{activeTheme.name}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleVoice}
+            aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
+            title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+          >
+            {save.voiceMuted ? (
+              <MicOff className="w-4 h-4 text-[#8C6D58]" />
+            ) : (
+              <Mic className="w-4 h-4 text-[#1F8A5B]" />
+            )}
           </button>
           <button
             type="button"
@@ -212,8 +256,9 @@ export function HubOverlay({
       <div className="pointer-events-auto mt-auto sm:my-auto w-full max-w-[448px] bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[11px] sm:text-xs font-semibold text-[#9A5A3A] truncate">
-              {activeTheme.name}
+            <p className="text-[11px] sm:text-xs font-bold flex items-center gap-1 truncate" style={{ color: activeVenue.accentColor }}>
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{activeVenue.name}</span>
             </p>
             <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#2B1D16] tracking-tight leading-tight">
               Crumb &amp; Whisk
@@ -230,6 +275,30 @@ export function HubOverlay({
             )}
           </div>
         </div>
+
+        {/* Active Global Festival & Special Offer Strip */}
+        <button
+          type="button"
+          onClick={() => onOpenJukebox('festivals')}
+          className="mt-2.5 w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition hover:brightness-[0.98] cursor-pointer"
+          style={{
+            backgroundColor: '#FFF5EB',
+            borderColor: `${activeFestival.accentColor}45`,
+          }}
+        >
+          <div className="min-w-0">
+            <div
+              className="text-[11px] font-extrabold truncate"
+              style={{ color: activeFestival.accentColor }}
+            >
+              ★ {activeFestival.name}
+            </div>
+            <div className="text-[11px] font-semibold text-[#5C4436] truncate">
+              {activeFestival.offerTitle}
+            </div>
+          </div>
+          <span className="text-[11px] font-bold text-[#9A5A3A] shrink-0">Switch</span>
+        </button>
 
         {/* Career Level Row */}
         <div className="mt-3 sm:mt-4 flex items-center justify-between gap-2.5 py-2.5 px-3 bg-[#FAF2E6] border border-[#E5D3BC] rounded-xl">
@@ -286,15 +355,30 @@ export function HubOverlay({
           </button>
         </div>
 
-        {/* Primary Play CTA */}
-        <button
-          type="button"
-          onClick={() => onStartOrder(true)}
-          className="mt-3 sm:mt-4 w-full min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 sm:py-3.5 text-sm sm:text-base font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.985] rounded-xl transition-all shadow-md cursor-pointer"
-        >
-          <Play className="w-4 h-4 fill-current" />
-          <span>Start Baking · Level {activeLevelDef.level}</span>
-        </button>
+        {/* Primary Play CTA + Urgent Delivery Phone Order */}
+        <div className="mt-3 sm:mt-4 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onStartOrder(true)}
+            className="flex-1 min-h-[48px] flex items-center justify-center gap-2 px-4 py-3 text-sm sm:text-base font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.985] rounded-xl transition-all shadow-md cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span className="truncate">Serve #1 · Lv.{activeLevelDef.level}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTriggerPhoneCall}
+            title="Take an Urgent Express Phone Delivery Order"
+            className={`min-h-[48px] px-3.5 py-3 flex items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-sm shrink-0 cursor-pointer ${
+              incomingCall
+                ? 'bg-[#DC2626] text-white animate-pulse'
+                : 'bg-[#FFF3E0] text-[#B45309] border border-[#EAB875] hover:bg-[#FDE6C4]'
+            }`}
+          >
+            <PhoneCall className="w-4 h-4" />
+            <span className="hidden sm:inline">{incomingCall ? 'Ringing!' : 'Express Call'}</span>
+          </button>
+        </div>
 
         {/* Clean Uncrowded 3-Column Navigation */}
         <div className="mt-2.5 grid grid-cols-3 gap-2">
@@ -499,17 +583,17 @@ export function HubOverlay({
         </div>
       )}
 
-      {/* 20 CAREER LEVELS MODAL */}
+      {/* 45 CAREER LEVELS & 3 PROGRESSIVE VENUE MAPS MODAL */}
       {modal === 'levels' && (
         <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
-          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
+          <div className="w-full max-w-2xl max-h-[86vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3.5 border-b border-[#EBDCC8]">
               <div>
                 <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16]">
-                  Level Select ({Math.min(save.highestStageUnlocked, CAREER_LEVELS.length)}/{CAREER_LEVELS.length})
+                  World Maps &amp; Levels ({Math.min(save.highestStageUnlocked, CAREER_LEVELS.length)}/{CAREER_LEVELS.length})
                 </h2>
                 <p className="text-xs text-[#7D6352] mt-0.5 font-mono-num">
-                  {totalStarsEarned} Total Stars · Score 3+ stars to unlock the next level
+                  {totalStarsEarned} Total Stars · Finish each map to expand from Shop → Restaurant → Mall!
                 </p>
               </div>
               <button
@@ -522,12 +606,65 @@ export function HubOverlay({
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5">
-              {displayLevels.map((lvl) => {
+            {/* 3 Progressive Venue Map Tabs */}
+            <div className="mt-3.5 grid grid-cols-3 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
+              {VENUE_ORDER.map((vid) => {
+                const v = VENUES[vid];
+                const vUnlocked = isVenueUnlocked(vid, save.highestStageUnlocked);
+                const isTab = levelMapTab === vid;
+                return (
+                  <button
+                    key={vid}
+                    type="button"
+                    onClick={() => {
+                      setLevelMapTab(vid);
+                      if (vUnlocked) onSelectVenue(vid);
+                    }}
+                    className={`min-h-[44px] flex flex-col items-center justify-center px-2 py-1.5 rounded-lg text-center transition-all cursor-pointer ${
+                      isTab
+                        ? 'bg-[#FFFBF5] text-[#2B1D16] shadow-xs'
+                        : 'text-[#6E5646] hover:text-[#2B1D16]'
+                    }`}
+                  >
+                    <span className="text-[11px] sm:text-xs font-bold flex items-center gap-1">
+                      {!vUnlocked && <Lock className="w-3 h-3 opacity-60" />}
+                      <span>Map {v.mapNumber}</span>
+                    </span>
+                    <span className="text-[10px] font-semibold truncate max-w-full opacity-80">
+                      {v.shortName}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Map Info Banner */}
+            <div className="mt-3 p-3 rounded-xl bg-[#FAF2E6] border border-[#E5D3BC] flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#2B1D16] flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 shrink-0" style={{ color: selectedMapVenue.accentColor }} />
+                  <span>{selectedMapVenue.name}</span>
+                </div>
+                <p className="text-xs text-[#6E5646] mt-0.5">
+                  {selectedMapUnlocked
+                    ? selectedMapVenue.subtitle
+                    : selectedMapVenue.unlockRequirement}
+                </p>
+              </div>
+              {selectedMapVenue.coinBonusPct > 0 && (
+                <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-[#ECFDF5] text-[#15803D] shrink-0">
+                  +{selectedMapVenue.coinBonusPct}% Coins
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3.5 space-y-2.5">
+              {mapLevels.map((lvl) => {
                 const unlocked = lvl.level <= save.highestStageUnlocked;
                 const active = selectedStageLevel === lvl.level;
                 const bestStars = save.stageStars[lvl.level] ?? 0;
                 const bestScore = save.highScores[lvl.level] ?? 0;
+                const rewardRecipe = lvl.unlockRecipeId ? RECIPES[lvl.unlockRecipeId] : null;
 
                 return (
                   <button
@@ -536,6 +673,7 @@ export function HubOverlay({
                     disabled={!unlocked}
                     onClick={() => {
                       if (!unlocked) return;
+                      onSelectVenue(lvl.venue);
                       onSelectStageLevel(lvl.level);
                       setModal('none');
                     }}
@@ -565,6 +703,12 @@ export function HubOverlay({
                       <p className="text-xs text-[#6E5646] mt-1 leading-relaxed">
                         {lvl.subtitle}
                       </p>
+                      {rewardRecipe && (
+                        <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#15803D] bg-[#ECFDF5] px-2 py-0.5 rounded">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Unlocks Recipe: {rewardRecipe.name}</span>
+                        </div>
+                      )}
                       <div className="mt-1.5 text-[11px] font-medium text-[#8C6D58]">
                         {unlocked
                           ? lvl.modifiers.join(' · ')
@@ -722,8 +866,19 @@ export function HubOverlay({
               </button>
             </div>
 
+            {/* Active Festival Shop Discount Callout */}
+            {activeFestival.shopDiscountPct > 0 && (
+              <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#ECFDF5] border border-[#86EFAC] text-xs font-bold text-[#15803D]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Gift className="w-4 h-4" />
+                  <span>{activeFestival.name} Sale Active!</span>
+                </span>
+                <span>{activeFestival.shopDiscountPct}% OFF</span>
+              </div>
+            )}
+
             {/* Clean 2-Tab Switcher (keeps mobile uncluttered!) */}
-            <div className="mt-4 grid grid-cols-2 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
+            <div className="mt-3.5 grid grid-cols-2 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
               <button
                 type="button"
                 onClick={() => setShopTab('equipment')}
@@ -758,7 +913,8 @@ export function HubOverlay({
                 {UPGRADES.map((upg) => {
                   const currentLv = save.upgrades[upg.key];
                   const isMax = currentLv >= upg.maxLevel;
-                  const cost = isMax ? 0 : upg.costs[currentLv - 1];
+                  const baseCost = isMax ? 0 : upg.costs[currentLv - 1];
+                  const cost = isMax ? 0 : getDiscountedCost(baseCost, save.festivalId);
                   const canAfford = save.coins >= cost;
                   const nextEffect = !isMax ? upg.effectLabels[currentLv] : null;
 
@@ -862,7 +1018,8 @@ export function HubOverlay({
                 ) : (
                   lockedRecipes.map((id) => {
                     const recipe = RECIPES[id];
-                    const canAfford = save.coins >= recipe.unlockCost;
+                    const discCost = getDiscountedCost(recipe.unlockCost, save.festivalId);
+                    const canAfford = save.coins >= discCost;
                     return (
                       <div
                         key={id}
@@ -879,21 +1036,27 @@ export function HubOverlay({
                             </p>
                             <p className="text-xs font-mono-num text-[#9A5A3A] mt-1">
                               +{recipe.baseCoins} base coins · {recipe.targetTemp}°C
+                              {recipe.unlockLevel ? ` · Free at Lv.${recipe.unlockLevel}` : ''}
                             </p>
                           </div>
                         </div>
                         <button
                           type="button"
                           disabled={!canAfford}
-                          onClick={() => onUnlockRecipe(id, recipe.unlockCost)}
-                          className={`flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
+                          onClick={() => onUnlockRecipe(id, discCost)}
+                          className={`min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
                             canAfford
                               ? 'bg-[#1F8A5B] text-white hover:bg-[#176E48] active:scale-[0.98] shadow-xs cursor-pointer'
                               : 'bg-[#E8DBCA] text-[#8C7565] cursor-not-allowed'
                           }`}
                         >
                           <Coins className="w-3.5 h-3.5" />
-                          <span>Unlock · {recipe.unlockCost}</span>
+                          <span>
+                            Unlock · {discCost}
+                            {discCost < recipe.unlockCost && (
+                              <span className="ml-1 line-through opacity-70">{recipe.unlockCost}</span>
+                            )}
+                          </span>
                         </button>
                       </div>
                     );

@@ -7,6 +7,28 @@ export type GamePhase =
   | 'DECORATE'
   | 'SERVE';
 
+export type VenueId = 'bakery_shop' | 'grand_restaurant' | 'luxury_mall';
+
+export type FestivalId =
+  | 'christmas'
+  | 'eid'
+  | 'diwali'
+  | 'lunar_new_year'
+  | 'sakura_festival'
+  | 'halloween'
+  | 'thanksgiving'
+  | 'everyday';
+
+export type WallpaperId =
+  | 'classic_stripe'
+  | 'floral_rose'
+  | 'royal_damask'
+  | 'terracotta_tile'
+  | 'sage_botanical'
+  | 'starry_velvet'
+  | 'marble_gold'
+  | 'warm_brick';
+
 export type BakeryThemeId =
   | 'sakura_cafe'
   | 'parisian_sunset'
@@ -36,7 +58,15 @@ export type RecipeId =
   | 'caramel_pudding'
   | 'dry_pound_cake'
   | 'soft_sponge_cake'
-  | 'tres_leches_milk_cake';
+  | 'tres_leches_milk_cake'
+  | 'butter_croissant'
+  | 'chocolate_muffin'
+  | 'pistachio_rose_cake'
+  | 'tiramisu_gateau'
+  | 'lotus_biscoff_cake'
+  | 'black_forest_cake'
+  | 'gingerbread_spice'
+  | 'royal_wedding_tier';
 
 export type IngredientId =
   | 'flour'
@@ -88,6 +118,8 @@ export interface RecipeDef {
   baseCoins: number;
   baseXp: number;
   unlockCost: number; // 0 means unlocked from start
+  unlockLevel?: number; // automatic unlock milestone level
+  venue?: VenueId;
   defaultFrosting: FrostingId;
 }
 
@@ -136,8 +168,13 @@ export interface CustomerProfile {
     | 'chef'
     | 'pigtails'
     | 'short_messy'
-    | 'silver_wave';
-  accessory?: 'glasses' | 'earrings' | 'scarf' | 'mustache' | 'bowtie' | 'none';
+    | 'silver_wave'
+    | 'hijab'
+    | 'turban'
+    | 'braids'
+    | 'pompadour'
+    | 'afro';
+  accessory?: 'glasses' | 'earrings' | 'scarf' | 'mustache' | 'bowtie' | 'headband' | 'none';
   outfitColor: string;
   accentColor: string;
   greeting: string;
@@ -146,9 +183,30 @@ export interface CustomerProfile {
 
 export interface WaitingCustomer {
   customer: CustomerProfile;
-  seatIndex: number; // 0, 1, 2
+  seatIndex: number; // 0..5
+  queueNumber: number; // 1..6 visible line order
   cravingRecipeId: RecipeId;
   seed: number;
+  waitSec: number;
+}
+
+export interface DialogueMessage {
+  id: number;
+  speaker: string;
+  role: 'customer' | 'chef' | 'phone';
+  text: string;
+  mood: 'neutral' | 'happy' | 'urgent' | 'upset';
+}
+
+export interface IncomingPhoneOrder {
+  id: string;
+  customer: CustomerProfile;
+  recipeId: RecipeId;
+  frostingId: FrostingId;
+  rewardCoins: number;
+  bonusCoins: number;
+  urgentNote: string;
+  stageLevel: number;
 }
 
 export interface RequiredTopping {
@@ -160,6 +218,7 @@ export type DifficultyTier = 'Easy' | 'Medium' | 'Hard' | 'Expert' | 'Master' | 
 
 export interface LevelDef {
   level: number;
+  venue: VenueId;
   title: string;
   subtitle: string;
   difficulty: DifficultyTier;
@@ -178,14 +237,19 @@ export interface LevelDef {
   coinMultiplier: number;
   xpMultiplier: number;
   modifiers: string[];
+  unlockRecipeId?: RecipeId;
 }
 
 export interface CustomerOrder {
   id: string;
   stageLevel: number;
   stageTitle: string;
+  venue: VenueId;
   difficulty: DifficultyTier;
   isVip: boolean;
+  isPhoneDelivery?: boolean;
+  deliveryAddress?: string;
+  expressBonusCoins?: number;
   recipeId: RecipeId;
   customer: CustomerProfile;
   targetTemp: 160 | 180 | 200;
@@ -264,10 +328,14 @@ export interface ScoreBreakdown {
   isNewHighScore: boolean;
   coinsEarned: number;
   speedBonusCoins: number;
+  festivalBonusCoins: number;
+  expressBonusCoins: number;
   beatRushTimer: boolean;
   xpEarned: number;
   leveledUp: boolean;
   unlockedNextStage: number | null;
+  unlockedVenue: VenueId | null;
+  unlockedRecipeName: string | null;
   qualityTier: 'great' | 'mid' | 'bad';
   customerReaction: string;
   chefComment: string;
@@ -293,8 +361,12 @@ export interface SaveData {
   };
   muted: boolean;
   musicMuted: boolean;
+  voiceMuted: boolean;
   themeId: BakeryThemeId;
   autoChangeTheme: boolean;
+  venueId: VenueId;
+  festivalId: FestivalId;
+  wallpaperId: WallpaperId;
   musicTrackId: MusicTrackId;
   musicAutoCycle: boolean;
   recipeStars: Partial<Record<RecipeId, number>>;
@@ -329,7 +401,12 @@ export interface UISnapshot {
   rushTimeLeftSec: number | null;
   rushTimerTotalSec: number | null;
   themeId: BakeryThemeId;
+  venueId: VenueId;
+  festivalId: FestivalId;
+  wallpaperId: WallpaperId;
   waitingCustomersCount: number;
+  activeDialogue: DialogueMessage | null;
+  incomingCall: IncomingPhoneOrder | null;
   // Prep & Mix
   ingredientsAdded: IngredientId[];
   allIngredientsAdded: boolean;

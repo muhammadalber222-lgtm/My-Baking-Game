@@ -2464,6 +2464,78 @@ class SoundEngine {
       });
     }
   }
+
+  public playPhoneRing(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Classic warm rotary bakery telephone double-ring trill
+    for (let burst = 0; burst < 2; burst++) {
+      const start = now + burst * 0.42;
+      for (let pulse = 0; pulse < 4; pulse++) {
+        const t = start + pulse * 0.065;
+        const oscA = ctx.createOscillator();
+        const oscB = ctx.createOscillator();
+        const g = ctx.createGain();
+        oscA.type = 'sine';
+        oscB.type = 'triangle';
+        oscA.frequency.setValueAtTime(1180, t);
+        oscB.frequency.setValueAtTime(1480, t);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.14, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+        oscA.connect(g);
+        oscB.connect(g);
+        g.connect(out);
+        oscA.start(t);
+        oscB.start(t);
+        oscA.stop(t + 0.06);
+        oscB.stop(t + 0.06);
+      }
+    }
+  }
+
+  public playCustomerImpatient(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Polite impatient double counter-bell / sigh chime
+    [622.25, 554.37].forEach((freq, i) => {
+      const t = now + i * 0.14;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, t + 0.12);
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  public playTossBurnt(): void {
+    const s = this.readySfx();
+    if (!s || !this.pinkNoiseBuffer) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Crisp trash-whoosh + fresh pan clink
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(900, now);
+    bp.frequency.exponentialRampToValueAtTime(240, now + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    src.connect(bp).connect(g).connect(out);
+    src.start(now, 0, 0.26);
+    src.stop(now + 0.26);
+  }
 }
 
 export const sound = new SoundEngine();

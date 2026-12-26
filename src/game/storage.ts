@@ -1,5 +1,21 @@
 import { createDailyChallengeForDate, ensureCurrentDailyChallenge, getTodayDateKey } from './challenges';
-import { BakeryThemeId, MusicTrackId, RecipeId, SaveData } from './types';
+import {
+  BakeryThemeId,
+  FestivalId,
+  MusicTrackId,
+  RecipeId,
+  SaveData,
+  VenueId,
+  WallpaperId,
+} from './types';
+import {
+  FESTIVAL_ORDER,
+  VENUE_ORDER,
+  WALLPAPER_ORDER,
+  getDefaultSeasonalFestival,
+  getVenueForLevel,
+  isVenueUnlocked,
+} from './worlds';
 
 const STORAGE_KEY = 'crumb_and_whisk_bakery_save_v1';
 
@@ -23,7 +39,7 @@ const VALID_TRACKS: MusicTrackId[] = [
 function createDefaultSave(): SaveData {
   const today = getTodayDateKey();
   return {
-    coins: 45,
+    coins: 65,
     xp: 0,
     level: 1,
     highestStageUnlocked: 1,
@@ -52,8 +68,12 @@ function createDefaultSave(): SaveData {
     },
     muted: false,
     musicMuted: false,
+    voiceMuted: false,
     themeId: 'sakura_cafe',
     autoChangeTheme: true,
+    venueId: 'bakery_shop',
+    festivalId: getDefaultSeasonalFestival(),
+    wallpaperId: 'classic_stripe',
     musicTrackId: 'sakura_lofi',
     musicAutoCycle: false,
     recipeStars: {},
@@ -98,6 +118,21 @@ export function loadSaveData(): SaveData {
       parsed.musicTrackId && VALID_TRACKS.includes(parsed.musicTrackId)
         ? parsed.musicTrackId
         : defaults.musicTrackId;
+    const venueCandidate: VenueId =
+      parsed.venueId && VENUE_ORDER.includes(parsed.venueId)
+        ? parsed.venueId
+        : getVenueForLevel(highestStageUnlocked);
+    const venueId: VenueId = isVenueUnlocked(venueCandidate, highestStageUnlocked)
+      ? venueCandidate
+      : 'bakery_shop';
+    const festivalId: FestivalId =
+      parsed.festivalId && FESTIVAL_ORDER.includes(parsed.festivalId)
+        ? parsed.festivalId
+        : defaults.festivalId;
+    const wallpaperId: WallpaperId =
+      parsed.wallpaperId && WALLPAPER_ORDER.includes(parsed.wallpaperId)
+        ? parsed.wallpaperId
+        : defaults.wallpaperId;
     const ordersServed = typeof parsed.ordersServed === 'number' ? parsed.ordersServed : 0;
 
     return {
@@ -119,11 +154,15 @@ export function loadSaveData(): SaveData {
       },
       muted: Boolean(parsed.muted),
       musicMuted: Boolean(parsed.musicMuted),
+      voiceMuted: Boolean(parsed.voiceMuted),
       themeId,
       autoChangeTheme:
         typeof parsed.autoChangeTheme === 'boolean'
           ? parsed.autoChangeTheme
           : defaults.autoChangeTheme,
+      venueId,
+      festivalId,
+      wallpaperId,
       musicTrackId,
       musicAutoCycle:
         typeof parsed.musicAutoCycle === 'boolean'

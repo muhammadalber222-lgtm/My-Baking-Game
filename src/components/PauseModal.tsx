@@ -1,4 +1,4 @@
-import { BookOpen, Home, Music, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Home, Mic, MicOff, Music, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { SaveData } from '../game/types';
 
 interface PauseModalProps {
@@ -9,6 +9,7 @@ interface PauseModalProps {
   onRestart: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
+  onToggleVoice: () => void;
   onOpenTutorial: () => void;
   onReturnToHub: () => void;
 }
@@ -21,6 +22,7 @@ export function PauseModal({
   onRestart,
   onToggleMute,
   onToggleMusic,
+  onToggleVoice,
   onOpenTutorial,
   onReturnToHub,
 }: PauseModalProps) {
@@ -66,11 +68,11 @@ export function PauseModal({
             <span>Restart Level</span>
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={onToggleMute}
-              className="min-h-[46px] flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
+              className="min-h-[46px] flex items-center justify-center gap-1 px-2 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
             >
               {save.muted ? (
                 <VolumeX className="w-4 h-4 text-[#8C6D58]" />
@@ -83,12 +85,25 @@ export function PauseModal({
             <button
               type="button"
               onClick={onToggleMusic}
-              className="min-h-[46px] flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
+              className="min-h-[46px] flex items-center justify-center gap-1 px-2 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
             >
               <Music
                 className={`w-4 h-4 ${save.musicMuted ? 'text-[#8C6D58] opacity-55' : 'text-[#D94668]'}`}
               />
               <span>{save.musicMuted ? 'Music Off' : 'Music On'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              className="min-h-[46px] flex items-center justify-center gap-1 px-2 py-2.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
+            >
+              {save.voiceMuted ? (
+                <MicOff className="w-4 h-4 text-[#8C6D58] opacity-55" />
+              ) : (
+                <Mic className="w-4 h-4 text-[#1F8A5B]" />
+              )}
+              <span>{save.voiceMuted ? 'Voice Off' : 'Voice On'}</span>
             </button>
           </div>
 

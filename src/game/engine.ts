@@ -1,11 +1,14 @@
 import { sound } from './audio';
 import {
   CUSTOMERS,
+  FROSTING_ORDER,
   FROSTINGS,
   INGREDIENTS,
   RECIPES,
   TOPPING_ORDER,
+  TOPPINGS,
   generateCustomerOrder,
+  getLevelDef,
 } from './recipes';
 import {
   BOWL_CENTER,
@@ -24,10 +27,12 @@ import { xpForNextLevel } from './storage';
 import { BAKERY_THEMES, THEME_ORDER } from './themes';
 import {
   CustomerOrder,
+  DialogueMessage,
   DragItem,
   FrostingDot,
   FrostingId,
   GamePhase,
+  IncomingPhoneOrder,
   IngredientId,
   Particle,
   PlacedTopping,
@@ -36,8 +41,11 @@ import {
   ScoreBreakdown,
   ToppingId,
   UISnapshot,
+  VenueId,
   WaitingCustomer,
 } from './types';
+import { voice } from './voice';
+import { FESTIVALS, getVenueForLevel, isVenueUnlocked } from './worlds';
 
 type SnapshotListener = (snapshot: UISnapshot) => void;
 type SaveListener = (save: SaveData) => void;
@@ -102,6 +110,19 @@ export class BakingGameEngine {
   private order: CustomerOrder | null = null;
   private waitingCustomers: WaitingCustomer[] = [];
   private ordersStartedCount = 0;
+
+  // Spoken dialogue & urgent phone delivery state
+  private activeDialogue: DialogueMessage | null = null;
+  private dialogueTimer = 0;
+  private dialogueIdCounter = 1;
+  private queuedChefReply: { text: string; delaySec: number; mood: DialogueMessage['mood'] } | null = null;
+  private incomingCall: IncomingPhoneOrder | null = null;
+  private nextPhoneCallTimer = 22;
+  private phoneRingCount = 0;
+  private phoneRingRepeatTimer = 0;
+  private impatientWarnedHalf = false;
+  private impatientWarnedLow = false;
+  private burntWarned = false;
 
   // Prep & Mix
   private ingredients: DragItem[] = [];
@@ -210,6 +231,7 @@ export class BakingGameEngine {
     sound.setMusicMuted(initialSave.musicMuted);
     sound.setTrack(initialSave.musicTrackId, false);
     sound.setAutoCycle(initialSave.musicAutoCycle);
+    voice.setMuted(initialSave.voiceMuted);
 
     this.initWaitingCustomers();
     this.resetIngredients();
@@ -221,6 +243,7 @@ export class BakingGameEngine {
 
   public destroy(): void {
     sound.setOvenHum(0, true);
+    voice.stop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -238,6 +261,7 @@ export class BakingGameEngine {
     sound.setMusicMuted(nextSave.musicMuted);
     sound.setTrack(nextSave.musicTrackId, false);
     sound.setAutoCycle(nextSave.musicAutoCycle);
+    voice.setMuted(nextSave.voiceMuted);
     this.forceEmit = true;
   }
 
@@ -273,10 +297,23 @@ export class BakingGameEngine {
       : Math.max(1, Math.min(this.save.highestStageUnlocked, this.selectedStageLevel));
     this.selectedStageLevel = targetStage;
 
-    // First seated waiting customer steps up to the counter; everyone shifts & a new guest takes a seat!
+    // Auto-sync venue map to the selected stage's venue if unlocked
+    const stageVenue = getVenueForLevel(targetStage);
+    if (stageVenue !== this.save.venueId && isVenueUnlocked(stageVenue, this.save.highestStageUnlocked)) {
+      this.save = { ...this.save, venueId: stageVenue };
+      this.onSaveChange(this.save);
+    }
+
+    // Strictly line-wise FIFO: Customer #1 steps up to the counter; everyone behind moves up 1 seat!
     const nextUp = this.popNextWaitingCustomer();
 
     this.isPaused = false;
+    this.incomingCall = null;
+    this.impatientWarnedHalf = false;
+    this.impatientWarnedLow = false;
+    this.burntWarned = false;
+    this.queuedChefReply = null;
+
     const preferred = useSelectedRecipe ? this.selectedRecipeId : null;
     this.order = generateCustomerOrder(
       this.save.unlockedRecipes,
@@ -292,7 +329,94 @@ export class BakingGameEngine {
     this.score = null;
     this.particles = [];
     this.updateViewportCamera();
+    this.speakCustomerOrder(this.order);
     this.emitSnapshot(true);
+  }
+
+  public triggerIncomingPhoneCall(force = false): void {
+    if (this.incomingCall && !force) return;
+    sound.unlock();
+    const targetStage = Math.max(1, Math.min(this.save.highestStageUnlocked, this.selectedStageLevel));
+    const pool = this.save.unlockedRecipes;
+    const recipeId = pool[Math.floor(Math.random() * pool.length)] ?? 'vanilla_cupcake';
+    const recipe = RECIPES[recipeId];
+    const frostingId = FROSTING_ORDER[Math.floor(Math.random() * FROSTING_ORDER.length)] ?? recipe.defaultFrosting;
+    const customer = CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
+    const levelDef = getLevelDef(targetStage);
+    const rewardCoins = Math.round(recipe.baseCoins * levelDef.coinMultiplier * 1.15);
+    const bonusCoins = Math.max(25, Math.round(rewardCoins * 0.45));
+    const urgentNotes = [
+      'Surprise party starts in 20 minutes — please bake and send express!',
+      'VIP family dinner arriving now! Need this dessert delivered super fast!',
+      'Office celebration right now — willing to pay huge express bonus!',
+      'Anniversary surprise! Please rush this fresh cake straight to our door!',
+    ];
+
+    this.incomingCall = {
+      id: `call-${Date.now()}`,
+      customer,
+      recipeId,
+      frostingId,
+      rewardCoins,
+      bonusCoins,
+      urgentNote: urgentNotes[Math.floor(Math.random() * urgentNotes.length)],
+      stageLevel: targetStage,
+    };
+    this.phoneRingCount = 1;
+    this.phoneRingRepeatTimer = 6.2;
+    sound.playPhoneRing();
+    this.emitSnapshot(true);
+  }
+
+  public answerPhoneCall(): void {
+    if (!this.incomingCall) return;
+    const call = this.incomingCall;
+    this.incomingCall = null;
+    sound.unlock();
+    sound.playClick();
+
+    this.isPaused = false;
+    this.impatientWarnedHalf = false;
+    this.impatientWarnedLow = false;
+    this.burntWarned = false;
+    this.queuedChefReply = null;
+    this.selectedStageLevel = call.stageLevel;
+
+    this.order = generateCustomerOrder(
+      this.save.unlockedRecipes,
+      call.recipeId,
+      this.save.upgrades.ovenLevel,
+      call.stageLevel,
+      call.customer,
+      this.save.upgrades.patienceLevel ?? 1,
+      { isPhoneDelivery: true, frostingOverride: call.frostingId }
+    );
+    this.selectedRecipeId = this.order.recipeId;
+    this.rushTimeLeftSec = this.order.rushTimerSec;
+    this.phase = 'ORDER';
+    this.score = null;
+    this.particles = [];
+    this.updateViewportCamera();
+    this.speakCustomerOrder(this.order);
+    this.emitSnapshot(true);
+  }
+
+  public declinePhoneCall(): void {
+    if (!this.incomingCall) return;
+    this.incomingCall = null;
+    this.nextPhoneCallTimer = 42;
+    sound.playClick();
+    this.emitSnapshot(true);
+  }
+
+  public replayActiveDialogue(): void {
+    if (!this.activeDialogue) return;
+    sound.unlock();
+    if (this.activeDialogue.role === 'chef') {
+      voice.speakChef(this.activeDialogue.text);
+    } else if (this.order) {
+      voice.speakCustomer(this.order.customer, this.activeDialogue.text, this.activeDialogue.mood === 'urgent');
+    }
   }
 
   public setPaused(paused: boolean): void {
@@ -329,12 +453,15 @@ export class BakingGameEngine {
 
   public returnToHub(): void {
     sound.setOvenHum(0, true);
+    voice.stop();
     sound.playClick();
     this.isPaused = false;
     this.phase = 'HUB';
     this.activeDrag = null;
     this.draggingTopping = null;
     this.pointerDown = false;
+    this.queuedChefReply = null;
+    this.nextPhoneCallTimer = 18;
     this.updateViewportCamera();
     this.emitSnapshot(true);
   }
@@ -352,6 +479,12 @@ export class BakingGameEngine {
     this.eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
     this.pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
     this.customHint = '';
+
+    const recipe = RECIPES[this.order.recipeId];
+    const reply = this.order.isPhoneDelivery
+      ? `Right away, ${this.order.customer.name}! Your express ${recipe.name} delivery is going straight into our kitchen!`
+      : `Welcome, ${this.order.customer.name}! I'll bake your ${recipe.name} fresh and golden right away!`;
+    this.sayDialogue('Head Chef', 'chef', reply, 'happy', 4.6);
     this.emitSnapshot(true);
   }
 
@@ -486,6 +619,50 @@ export class BakingGameEngine {
     sound.playOvenDoor(true, true);
     sound.setOvenHum(this.ovenTemp, true);
     this.showTempHint('Back in the oven! Pull it out right inside the green Perfect zone.');
+    this.emitSnapshot(true);
+  }
+
+  public rebakeFreshCake(): void {
+    if (this.phase !== 'BAKE') return;
+    // Toss the burnt cake and start a brand-new raw batter pan immediately!
+    const smokeX = this.panInOven ? OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2 : this.ovenPan.x;
+    const smokeY = this.panInOven ? OVEN_CHAMBER.y + 110 : this.ovenPan.y - 24;
+    this.spawnSmoke(smokeX, smokeY, 16);
+
+    sound.setOvenHum(0, false);
+    sound.playTossBurnt();
+
+    this.panInOven = false;
+    this.ovenDoorClosed = false;
+    this.ovenTemp = 0;
+    this.bakeProgress = 0;
+    this.bakeFinished = false;
+    this.bakeTimerSec = 0;
+    this.lastTickSecond = -1;
+    this.perfectChimePlayed = false;
+    this.burntWarned = false;
+
+    const panHome = this.isPortrait ? { x: 650, y: 632 } : { x: 215, y: 525 };
+    this.ovenPan = {
+      kind: 'pan',
+      id: 'pan',
+      x: panHome.x,
+      y: panHome.y,
+      homeX: panHome.x,
+      homeY: panHome.y,
+      vx: 0,
+      vy: 0,
+      tilt: 0,
+    };
+    this.spawnSparkleBurst(panHome.x, panHome.y - 16, 16, '#FCD34D');
+    this.showTempHint('Fresh batter pan ready! Slide it into the oven and pull out in the green Perfect zone.');
+    this.sayDialogue(
+      'Head Chef',
+      'chef',
+      "No worries at all! I tossed the burnt pan and poured fresh batter — let's bake it golden!",
+      'happy',
+      4.5
+    );
     this.emitSnapshot(true);
   }
 
@@ -631,12 +808,37 @@ export class BakingGameEngine {
 
     let nextHighestStage = this.save.highestStageUnlocked;
     let unlockedNextStage: number | null = null;
+    let unlockedVenue: VenueId | null = null;
+    let unlockedRecipeName: string | null = null;
+    let nextUnlockedRecipes = [...this.save.unlockedRecipes];
+    let nextVenueId = this.save.venueId;
+
     if (score.stars >= 3 && this.order.stageLevel >= this.save.highestStageUnlocked) {
-      nextHighestStage = this.order.stageLevel + 1;
-      unlockedNextStage = nextHighestStage;
-      this.selectedStageLevel = nextHighestStage;
+      nextHighestStage = Math.min(45, this.order.stageLevel + 1);
+      if (nextHighestStage > this.save.highestStageUnlocked) {
+        unlockedNextStage = nextHighestStage;
+        this.selectedStageLevel = nextHighestStage;
+
+        // Level-by-level automatic recipe unlock!
+        const nextLevelDef = getLevelDef(nextHighestStage);
+        if (nextLevelDef.unlockRecipeId && !nextUnlockedRecipes.includes(nextLevelDef.unlockRecipeId)) {
+          nextUnlockedRecipes = [...nextUnlockedRecipes, nextLevelDef.unlockRecipeId];
+          unlockedRecipeName = RECIPES[nextLevelDef.unlockRecipeId].name;
+        }
+
+        // Progressive venue map transformation (Shop -> Grand Restaurant -> Luxury Mall)!
+        if (nextHighestStage === 16) {
+          unlockedVenue = 'grand_restaurant';
+          nextVenueId = 'grand_restaurant';
+        } else if (nextHighestStage === 31) {
+          unlockedVenue = 'luxury_mall';
+          nextVenueId = 'luxury_mall';
+        }
+      }
     }
     score.unlockedNextStage = unlockedNextStage;
+    score.unlockedVenue = unlockedVenue;
+    score.unlockedRecipeName = unlockedRecipeName;
 
     const dailyProgress = applyOrderToDailyProgress(
       this.save,
@@ -652,6 +854,8 @@ export class BakingGameEngine {
       xp: nextXp,
       level: nextLevel,
       highestStageUnlocked: nextHighestStage,
+      venueId: nextVenueId,
+      unlockedRecipes: nextUnlockedRecipes,
       stageStars: {
         ...this.save.stageStars,
         [this.order.stageLevel]: Math.max(prevStageStars, score.stars),
@@ -680,20 +884,82 @@ export class BakingGameEngine {
       this.spawnSmoke(325, 510, 18);
     }
 
+    // Customer speaks their tasting reaction aloud, followed by a warm polite Chef reply!
+    const mood: DialogueMessage['mood'] =
+      score.stars >= 4 ? 'happy' : score.stars === 3 ? 'neutral' : 'upset';
+    this.sayDialogue(
+      this.order.customer.name,
+      this.order.isPhoneDelivery ? 'phone' : 'customer',
+      score.customerReaction,
+      mood,
+      4.5
+    );
+    const chefServeReply =
+      score.stars >= 4
+        ? `Thank you so much, ${this.order.customer.name}! It was our pleasure baking for you — please visit us again soon!`
+        : score.stars === 3
+        ? `Thank you for your kind feedback, ${this.order.customer.name}! Next time we'll make it pure five-star perfection!`
+        : `I am so sorry about that, ${this.order.customer.name}! Let me bake a fresh golden batch on the house next time!`;
+    this.queuedChefReply = { text: chefServeReply, delaySec: 3.4, mood: 'happy' };
+
     this.emitSnapshot(true);
   }
 
   // ===========================================================================
   // INTERNAL LOGIC & PHYSICS
   // ===========================================================================
+  private sayDialogue(
+    speaker: string,
+    role: DialogueMessage['role'],
+    text: string,
+    mood: DialogueMessage['mood'],
+    durationSec = 4.6
+  ): void {
+    this.activeDialogue = {
+      id: this.dialogueIdCounter++,
+      speaker,
+      role,
+      text,
+      mood,
+    };
+    this.dialogueTimer = durationSec;
+    this.forceEmit = true;
+
+    if (role === 'chef') {
+      voice.speakChef(text);
+    } else if (this.order) {
+      voice.speakCustomer(this.order.customer, text, mood === 'urgent');
+    }
+  }
+
+  private speakCustomerOrder(order: CustomerOrder): void {
+    const recipe = RECIPES[order.recipeId];
+    const frosting = FROSTINGS[order.frostingId];
+    const toppingsText = order.toppings
+      .map((t) => `${t.count} ${TOPPINGS[t.id].name.toLowerCase()}`)
+      .join(' and ');
+    const text = order.isPhoneDelivery
+      ? `Hello Bakery! This is ${order.customer.name} calling for urgent express delivery! Please send a ${recipe.name} with ${frosting.name} frosting and ${toppingsText} right away!`
+      : `Hello Chef! I'd love a ${recipe.name} with ${frosting.name} frosting and ${toppingsText}, please!`;
+    this.sayDialogue(
+      order.isPhoneDelivery ? `${order.customer.name} (Phone)` : order.customer.name,
+      order.isPhoneDelivery ? 'phone' : 'customer',
+      text,
+      order.isPhoneDelivery ? 'urgent' : 'neutral',
+      5.5
+    );
+  }
+
   private initWaitingCustomers(): void {
     const shuffled = [...CUSTOMERS].sort(() => Math.random() - 0.5);
     const pool = this.save.unlockedRecipes;
-    this.waitingCustomers = [0, 1, 2].map((seatIndex) => ({
+    this.waitingCustomers = [0, 1, 2, 3, 4, 5].map((seatIndex) => ({
       customer: shuffled[seatIndex % shuffled.length],
       seatIndex,
+      queueNumber: seatIndex + 1,
       cravingRecipeId: pool[seatIndex % pool.length] ?? 'vanilla_cupcake',
       seed: Math.random(),
+      waitSec: (5 - seatIndex) * 14,
     }));
   }
 
@@ -712,12 +978,15 @@ export class BakingGameEngine {
     const pool = this.save.unlockedRecipes;
     this.waitingCustomers.push({
       customer: newcomer,
-      seatIndex: 2,
+      seatIndex: 5,
+      queueNumber: 6,
       cravingRecipeId: pool[Math.floor(Math.random() * pool.length)] ?? 'vanilla_cupcake',
       seed: Math.random(),
+      waitSec: 0,
     });
     this.waitingCustomers.forEach((w, i) => {
       w.seatIndex = i;
+      w.queueNumber = i + 1;
     });
     return nextUp;
   }
@@ -1441,7 +1710,47 @@ export class BakingGameEngine {
       }
     }
 
-    // Active Rush Timer countdown on Level 4+ during hands-on phases
+    // Increment waiting lounge timers so seated customers visibly wait in line
+    for (const w of this.waitingCustomers) {
+      w.waitSec += dt;
+    }
+
+    // Dialogue auto-fade timer & queued polite Chef replies
+    if (this.dialogueTimer > 0) {
+      this.dialogueTimer -= dt;
+      if (this.dialogueTimer <= 0 && this.activeDialogue) {
+        this.activeDialogue = null;
+        this.forceEmit = true;
+      }
+    }
+    if (this.queuedChefReply) {
+      this.queuedChefReply.delaySec -= dt;
+      if (this.queuedChefReply.delaySec <= 0) {
+        const queued = this.queuedChefReply;
+        this.queuedChefReply = null;
+        this.sayDialogue('Head Chef', 'chef', queued.text, queued.mood, 4.8);
+      }
+    }
+
+    // Urgent Delivery Phone Call scheduler while in HUB
+    if (this.phase === 'HUB') {
+      if (!this.incomingCall) {
+        this.nextPhoneCallTimer -= dt;
+        if (this.nextPhoneCallTimer <= 0) {
+          this.triggerIncomingPhoneCall();
+          this.nextPhoneCallTimer = 38;
+        }
+      } else if (this.phoneRingCount < 2) {
+        this.phoneRingRepeatTimer -= dt;
+        if (this.phoneRingRepeatTimer <= 0) {
+          this.phoneRingCount++;
+          this.phoneRingRepeatTimer = 6.5;
+          sound.playPhoneRing();
+        }
+      }
+    }
+
+    // Active Rush Timer countdown on Level 4+ & Urgent Delivery orders + impatient voice callouts
     const inActiveCookingPhase =
       this.phase === 'PREP_MIX' ||
       this.phase === 'POUR' ||
@@ -1449,6 +1758,40 @@ export class BakingGameEngine {
       this.phase === 'DECORATE';
     if (inActiveCookingPhase && this.rushTimeLeftSec !== null && this.rushTimeLeftSec > 0) {
       this.rushTimeLeftSec = Math.max(0, this.rushTimeLeftSec - dt);
+      const total = this.order?.rushTimerSec ?? 60;
+      const ratio = this.rushTimeLeftSec / total;
+      if (this.order && ratio < 0.45 && !this.impatientWarnedHalf) {
+        this.impatientWarnedHalf = true;
+        sound.playCustomerImpatient();
+        const rName = RECIPES[this.order.recipeId].name;
+        this.sayDialogue(
+          this.order.customer.name,
+          this.order.isPhoneDelivery ? 'phone' : 'customer',
+          `Excuse me Chef, I'm in a bit of a hurry — is my ${rName} almost ready?`,
+          'urgent',
+          3.8
+        );
+        this.queuedChefReply = {
+          text: `Almost ready, ${this.order.customer.name}! Just giving it our finest golden finish!`,
+          delaySec: 2.6,
+          mood: 'happy',
+        };
+      } else if (this.order && ratio < 0.2 && !this.impatientWarnedLow) {
+        this.impatientWarnedLow = true;
+        sound.playCustomerImpatient();
+        this.sayDialogue(
+          this.order.customer.name,
+          this.order.isPhoneDelivery ? 'phone' : 'customer',
+          `Please hurry Chef! I've been waiting quite a while and need my order soon!`,
+          'urgent',
+          3.8
+        );
+        this.queuedChefReply = {
+          text: `Coming right out! Thank you so much for your patience, ${this.order.customer.name}!`,
+          delaySec: 2.6,
+          mood: 'happy',
+        };
+      }
     }
 
     // Update Prep & Mix animations
@@ -1579,12 +1922,22 @@ export class BakingGameEngine {
           this.spawnSparkleBurst(OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2, OVEN_CHAMBER.y + 80, 14, '#86EFAC');
         }
 
-        // Emit dark smoke puffs if burning
+        // Emit dark smoke puffs if burning + Chef politely offers fresh re-bake!
         if (this.bakeProgress > 0.96 && Math.random() < 0.28) {
           this.spawnSmoke(
             OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2 + (Math.random() - 0.5) * 90,
             OVEN_CHAMBER.y + 95,
             1
+          );
+        }
+        if (this.bakeProgress > 1.0 && !this.burntWarned) {
+          this.burntWarned = true;
+          this.sayDialogue(
+            'Head Chef',
+            'chef',
+            'Oh no, it burnt black! Tap Bake Fresh to toss it and bake a brand-new golden cake!',
+            'upset',
+            4.6
           );
         }
       }
@@ -1670,6 +2023,10 @@ export class BakingGameEngine {
       time: this.time,
       phase: this.phase,
       themeId: this.save.themeId,
+      venueId: this.save.venueId,
+      festivalId: this.save.festivalId,
+      wallpaperId: this.save.wallpaperId,
+      incomingCallRinging: Boolean(this.incomingCall),
       waitingCustomers: this.waitingCustomers,
       order: this.order,
       recipe: this.getCurrentRecipe(),
@@ -1845,10 +2202,14 @@ export class BakingGameEngine {
 
     const streakBonus = stars >= 4 ? Math.min(30, this.save.currentStreak * 5) : 0;
     const speedBonusCoins = beatRushTimer && stars >= 3 ? Math.round(10 + order.stageLevel * 3) : 0;
+    const baseEarned = Math.max(8, Math.round(order.rewardCoins * (0.35 + (stars / 5) * 0.85)));
+    const festivalPct = FESTIVALS[this.save.festivalId]?.coinBonusPct ?? 0;
+    const festivalBonusCoins =
+      festivalPct > 0 && stars >= 3 ? Math.max(4, Math.round((baseEarned * festivalPct) / 100)) : 0;
+    const expressBonusCoins =
+      order.isPhoneDelivery && stars >= 3 ? (order.expressBonusCoins ?? 28) : 0;
     const coinsEarned =
-      Math.max(8, Math.round(order.rewardCoins * (0.35 + (stars / 5) * 0.85))) +
-      streakBonus +
-      speedBonusCoins;
+      baseEarned + streakBonus + speedBonusCoins + festivalBonusCoins + expressBonusCoins;
     const xpEarned = Math.max(
       12,
       Math.round(recipe.baseXp * order.xpMultiplier * (0.5 + stars * 0.18))
@@ -2054,10 +2415,14 @@ export class BakingGameEngine {
       isNewHighScore: false,
       coinsEarned,
       speedBonusCoins,
+      festivalBonusCoins,
+      expressBonusCoins,
       beatRushTimer,
       xpEarned,
       leveledUp: false,
       unlockedNextStage: null,
+      unlockedVenue: null,
+      unlockedRecipeName: null,
       qualityTier,
       customerReaction,
       chefComment,
@@ -2123,7 +2488,12 @@ export class BakingGameEngine {
       rushTimeLeftSec: this.rushTimeLeftSec !== null ? Math.ceil(this.rushTimeLeftSec) : null,
       rushTimerTotalSec: this.order?.rushTimerSec ?? null,
       themeId: this.save.themeId,
+      venueId: this.save.venueId,
+      festivalId: this.save.festivalId,
+      wallpaperId: this.save.wallpaperId,
       waitingCustomersCount: this.waitingCustomers.length,
+      activeDialogue: this.activeDialogue,
+      incomingCall: this.incomingCall,
       ingredientsAdded: [...this.ingredientsAdded],
       allIngredientsAdded,
       whiskActive: this.activeDrag === this.whisk,

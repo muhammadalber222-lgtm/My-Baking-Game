@@ -152,5 +152,88 @@ export function RecipeIcon({ recipeId, className = 'w-11 h-11' }: RecipeIconProp
           <circle cx="40" cy="22" r="2.2" fill="#D99B26" />
         </svg>
       );
+    case 'butter_croissant':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M10 42c4-14 14-22 22-22s18 8 22 22c-6 6-14 8-22 8s-16-2-22-8z" fill="#D58F3A" />
+          <path d="M18 42c3-10 9-16 14-16s11 6 14 16" fill="#EFC97A" />
+          <path d="M24 22l-3 22M40 22l3 22" stroke="#9A5B1E" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'chocolate_muffin':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M16 36h32l-4 18H20l-4-18z" fill="#7A4632" />
+          <path d="M12 36c0-13 9-22 20-22s20 9 20 22H12z" fill="#3D2014" />
+          <circle cx="24" cy="24" r="2.6" fill="#1E0E08" />
+          <circle cx="36" cy="20" r="2.6" fill="#1E0E08" />
+          <circle cx="41" cy="29" r="2.4" fill="#1E0E08" />
+          <circle cx="29" cy="30" r="2.2" fill="#1E0E08" />
+        </svg>
+      );
+    case 'pistachio_rose_cake':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="25" width="42" height="27" rx="6" fill="#83A85A" />
+          <rect x="11" y="37" width="42" height="5" fill="#F9B8CE" />
+          <ellipse cx="32" cy="25" rx="21" ry="7.5" fill="#F48FB1" />
+          <circle cx="24" cy="23" r="3" fill="#6D994F" />
+          <circle cx="32" cy="19" r="4.5" fill="#D94668" />
+          <circle cx="40" cy="23" r="3" fill="#6D994F" />
+        </svg>
+      );
+    case 'tiramisu_gateau':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="10" y="22" width="44" height="30" rx="6" fill="#8E5E3B" />
+          <rect x="10" y="30" width="44" height="6" fill="#FFF7EA" />
+          <rect x="10" y="42" width="44" height="5" fill="#FFF7EA" />
+          <ellipse cx="32" cy="22" rx="22" ry="7" fill="#5D3525" />
+          <circle cx="24" cy="21" r="2" fill="#FFF7EA" />
+          <circle cx="32" cy="20" r="2.4" fill="#FFF7EA" />
+          <circle cx="40" cy="21" r="2" fill="#FFF7EA" />
+        </svg>
+      );
+    case 'lotus_biscoff_cake':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="24" width="42" height="28" rx="6" fill="#A8672B" />
+          <rect x="11" y="36" width="42" height="5" fill="#F4C78A" />
+          <ellipse cx="32" cy="24" rx="21" ry="7" fill="#D28A42" />
+          <rect x="24" y="13" width="16" height="10" rx="2" fill="#8C4A18" stroke="#F8D28E" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'black_forest_cake':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="24" width="42" height="28" rx="6" fill="#2E1410" />
+          <rect x="11" y="36" width="42" height="5" fill="#FFFDF9" />
+          <ellipse cx="32" cy="24" rx="21" ry="7" fill="#FFFDF9" />
+          <circle cx="23" cy="21" r="4" fill="#C81D37" />
+          <circle cx="32" cy="18" r="4.5" fill="#C81D37" />
+          <circle cx="41" cy="21" r="4" fill="#C81D37" />
+        </svg>
+      );
+    case 'gingerbread_spice':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="24" width="42" height="28" rx="7" fill="#82461D" />
+          <path d="M11 27c5 5 10-5 15 0s10-5 15 0 7-4 12 0v-3H11v3z" fill="#FFFDF9" />
+          <circle cx="24" cy="39" r="3" fill="#C81D37" />
+          <circle cx="32" cy="39" r="3" fill="#1F8A5B" />
+          <circle cx="40" cy="39" r="3" fill="#E5A024" />
+        </svg>
+      );
+    case 'royal_wedding_tier':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="10" y="34" width="44" height="20" rx="5" fill="#FFF6E6" stroke="#DFCBB0" strokeWidth="1.5" />
+          <rect x="18" y="19" width="28" height="16" rx="4" fill="#FCE2EC" stroke="#E4A3B8" strokeWidth="1.5" />
+          <path d="M26 17l3-6 3 4 3-4 3 6H26z" fill="#E5A024" />
+          <circle cx="20" cy="44" r="2.5" fill="#D94668" />
+          <circle cx="32" cy="44" r="2.5" fill="#E5A024" />
+          <circle cx="44" cy="44" r="2.5" fill="#D94668" />
+        </svg>
+      );
   }
 }
