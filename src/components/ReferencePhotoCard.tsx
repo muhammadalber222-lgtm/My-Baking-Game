@@ -83,6 +83,21 @@ function buildReferencePreviewData(
         });
       }
     }
+  } else if (kind === 'tea_cake') {
+    // Artisan zig-zag glaze across the rectangular Dry Tea Cake loaf
+    const steps = 42;
+    for (let i = 0; i < steps; i++) {
+      const u = i / (steps - 1) - 0.5;
+      dots.push({
+        lx: u * 252,
+        ly: Math.sin(i * 1.15) * 44,
+        color: f.color,
+        highlight: f.highlight,
+        shadow: f.shadow,
+        radius: 13.5,
+        frostingId: f.id,
+      });
+    }
   } else {
     const z = zones[0];
     const maxR = Math.max(60, z.rx - 20);
@@ -125,6 +140,16 @@ function buildReferencePreviewData(
         rot: ((idx % 3) - 1) * 0.16,
         scale: 1,
         seed: idx * 0.37,
+      });
+    } else if (kind === 'tea_cake') {
+      const frac = flatToppings.length <= 1 ? 0.5 : idx / (flatToppings.length - 1);
+      placed.push({
+        id: tid,
+        lx: -102 + frac * 204,
+        ly: (idx % 2 === 0 ? -1 : 1) * (inscriptionText ? 42 : 22),
+        rot: ((idx % 3) - 1) * 0.15,
+        scale: 0.92,
+        seed: idx * 0.39,
       });
     } else {
       const angle = (idx / Math.max(1, flatToppings.length)) * Math.PI * 2 - Math.PI / 2;
@@ -192,7 +217,11 @@ export const ReferencePhotoCard: React.FC<ReferencePhotoCardProps> = ({
     // Subtle wooden/porcelain surface plate behind pastry
     const recipe = RECIPES[recipeId];
     const kind = getPastryVisualKind(recipe);
-    const isTray = kind === 'cookies' || kind === 'croissants' || kind === 'cupcakes';
+    const isTray =
+      kind === 'cookies' ||
+      kind === 'croissants' ||
+      kind === 'cupcakes' ||
+      kind === 'tea_cake';
 
     ctx.save();
     ctx.translate(size / 2, size / 2);

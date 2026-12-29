@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { CheckCircle2, Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Download, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -149,13 +149,77 @@ export function PWAInstallButton({ variant = 'compact' }: PWAInstallButtonProps)
 
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const [assetLoadFailed, setAssetLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
-  if (isOnline) return null;
+  useEffect(() => {
+    const handlePreloadError = () => {
+      setAssetLoadFailed(true);
+    };
+
+    const handleResourceError = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.tagName === 'SCRIPT' || target.tagName === 'LINK') {
+        const url =
+          (target as HTMLScriptElement).src || (target as HTMLLinkElement).href || '';
+        if (
+          url.includes('fonts.googleapis.com') ||
+          url.includes('fonts.gstatic.com')
+        ) {
+          return;
+        }
+        setAssetLoadFailed(true);
+      }
+    };
+
+    window.addEventListener('vite:preloadError', handlePreloadError);
+    window.addEventListener('error', handleResourceError, true);
+    return () => {
+      window.removeEventListener('vite:preloadError', handlePreloadError);
+      window.removeEventListener('error', handleResourceError, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isOnline && !assetLoadFailed) {
+      setRetrying(false);
+    }
+  }, [isOnline, assetLoadFailed]);
+
+  if (isOnline && !assetLoadFailed) return null;
+
+  const handleRetry = () => {
+    setRetrying(true);
+    window.location.reload();
+  };
 
   return (
-    <div className="pointer-events-none fixed bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] z-50 flex items-center gap-2 rounded-xl bg-[#2B1D16]/92 border border-[#DFCBB0]/40 px-3 py-1.5 text-xs font-medium text-[#FFFBF5] shadow-lg">
-      <WifiOff className="w-3.5 h-3.5 text-[#FCE38A]" />
-      <span>Offline Mode · Saved Locally</span>
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] sm:right-auto z-50 flex items-center justify-between gap-2.5 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/95 border border-[#E6C9A8]/45 px-3 py-2 text-xs text-[#FFFBF5] shadow-xl backdrop-blur-xs"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <WifiOff className="w-4 h-4 text-[#FCE38A] shrink-0" />
+        <div className="min-w-0 leading-tight">
+          <div className="font-bold text-[#FFFBF5] truncate">
+            {assetLoadFailed ? 'Offline · Missing App Files' : 'Offline Mode · Saved Locally'}
+          </div>
+          <div className="text-[11px] text-[#E6D5C3] truncate">
+            {retrying ? 'Checking connection…' : 'Progress stays saved on this device'}
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={handleRetry}
+        className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all cursor-pointer whitespace-nowrap"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${retrying ? 'animate-spin' : ''}`} />
+        <span>Offline — Retry</span>
+      </button>
     </div>
   );
 }

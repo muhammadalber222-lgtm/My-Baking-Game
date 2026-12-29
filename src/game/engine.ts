@@ -1552,7 +1552,12 @@ export class BakingGameEngine {
 
   private isTrayDecorItem(): boolean {
     const kind = getPastryVisualKind(this.getCurrentRecipe());
-    return kind === 'cookies' || kind === 'croissants' || kind === 'cupcakes';
+    return (
+      kind === 'cookies' ||
+      kind === 'croissants' ||
+      kind === 'cupcakes' ||
+      kind === 'tea_cake'
+    );
   }
 
   private screenToDecorLocal(sx: number, sy: number): { lx: number; ly: number } {
@@ -1702,6 +1707,22 @@ export class BakingGameEngine {
           });
           added++;
         }
+      }
+    } else if (kind === 'tea_cake') {
+      // Pipe a graceful patisserie zig-zag glaze back and forth along the rectangular Dry Tea Cake loaf!
+      const steps = 46;
+      for (let i = 0; i < steps; i++) {
+        const u = i / (steps - 1) - 0.5;
+        this.frostingDots.push({
+          lx: u * 256,
+          ly: Math.sin(i * 1.12) * 48,
+          color: f.color,
+          highlight: f.highlight,
+          shadow: f.shadow,
+          radius: 14,
+          frostingId: f.id,
+        });
+        added++;
       }
     } else {
       // Lush buttercream / glaze spiral across single Cake, Tart, or Pudding
@@ -2416,10 +2437,43 @@ export class BakingGameEngine {
     this.isPortrait = cssH > cssW * 1.05 || cssW < 680;
 
     if (!this.isPortrait) {
-      // Desktop / Landscape: show full 1280x720 cozy bakery stage
-      this.viewScale = Math.min(cssW / VIRTUAL_W, cssH / VIRTUAL_H);
-      this.viewOffsetX = (cssW - VIRTUAL_W * this.viewScale) * 0.5;
-      this.viewOffsetY = (cssH - VIRTUAL_H * this.viewScale) * 0.5;
+      // Laptop / Desktop Smart Safe-Area Framing:
+      // Guarantees the cake/pastry, oven, bowl, and topping rack stay large, centered,
+      // and 100% unobstructed between the top HUD bar and bottom workbench even on 1280x600 laptops!
+      if (this.phase === 'DECORATE') {
+        const topInset = 66;
+        const bottomInset = 118;
+        const leftInset = cssW >= 1040 ? 204 : 16;
+        const rightInset = 18;
+        const availW = Math.max(480, cssW - leftInset - rightInset);
+        const availH = Math.max(250, cssH - topInset - bottomInset);
+        this.viewScale = Math.min(availW / 890, availH / 508, 1.32);
+        this.viewOffsetX = leftInset + availW * 0.5 - 781 * this.viewScale;
+        this.viewOffsetY = topInset + availH * 0.5 - 368 * this.viewScale;
+      } else if (this.phase === 'PREP_MIX' || this.phase === 'POUR' || this.phase === 'BAKE') {
+        const topInset = 66;
+        const bottomInset = this.phase === 'BAKE' ? 124 : 76;
+        const availW = Math.max(480, cssW - 24);
+        const availH = Math.max(250, cssH - topInset - bottomInset);
+        this.viewScale = Math.min(availW / 1160, availH / 545, 1.25);
+        this.viewOffsetX = cssW * 0.5 - 640 * this.viewScale;
+        this.viewOffsetY = topInset + availH * 0.5 - 378 * this.viewScale;
+      } else if (this.phase === 'ORDER' || this.phase === 'SERVE') {
+        // Right-hand order/score card is ~460px wide; frame customer + served pastry cleanly on the left
+        const rightCardW = Math.min(470, cssW * 0.44);
+        const availW = Math.max(360, cssW - rightCardW - 24);
+        const availH = Math.max(300, cssH - 72);
+        this.viewScale = Math.min(availW / 560, availH / 560, cssW / VIRTUAL_W, cssH / VIRTUAL_H) * 1.06;
+        this.viewScale = Math.min(this.viewScale, 1.28);
+        this.viewOffsetX = 16 + availW * 0.5 - 345 * this.viewScale;
+        this.viewOffsetY = 44 + availH * 0.5 - 415 * this.viewScale;
+      } else {
+        // HUB: keep full cozy bakery stage with hero display cake visible to the right of the left Home Card
+        const baseScale = Math.min(cssW / VIRTUAL_W, cssH / VIRTUAL_H);
+        this.viewScale = baseScale;
+        this.viewOffsetX = (cssW - VIRTUAL_W * this.viewScale) * 0.5;
+        this.viewOffsetY = (cssH - VIRTUAL_H * this.viewScale) * 0.5;
+      }
     } else {
       // Mobile Portrait: smart phase-focused zoom so bowl, oven, cake & toppings are 2x-2.8x larger!
       let cx = 640;
@@ -3741,6 +3795,8 @@ export class BakingGameEngine {
         ? 24
         : kind === 'pudding'
         ? 26
+        : kind === 'tea_cake'
+        ? 28
         : kind === 'cookies'
         ? 30
         : kind === 'cupcakes'

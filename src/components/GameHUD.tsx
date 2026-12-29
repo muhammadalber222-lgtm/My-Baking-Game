@@ -147,7 +147,8 @@ export function GameHUD({
   const isTrayItem =
     pastryVisualKind === 'cookies' ||
     pastryVisualKind === 'croissants' ||
-    pastryVisualKind === 'cupcakes';
+    pastryVisualKind === 'cupcakes' ||
+    pastryVisualKind === 'tea_cake';
   const isLeftHanded = save.handedness === 'left';
   const waitingPetsCount = snapshot.petOrders?.length ?? 0;
 
@@ -189,8 +190,8 @@ export function GameHUD({
       : PHASE_LABELS[snapshot.phase].full;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-4">
-      {/* SLIM UNCROWDED TOP BAR — overflow-proof at 360px with prominent Pause & Audio Mute */}
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2">
+      {/* SLIM UNCROWDED TOP BAR — single compact row on laptops, overflow-proof at 360px */}
       <div className="pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 min-w-0">
         <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0 shrink">
           <button
@@ -306,17 +307,51 @@ export function GameHUD({
             onClick={onOpenPetCounter}
             aria-label="Open Pet Treats Counter"
             title="Switch to Pet Treats Counter"
-            className={`min-w-[44px] min-h-[44px] px-1.5 flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer ${
+            className={`min-w-[44px] min-h-[44px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer ${
               waitingPetsCount > 0
                 ? 'bg-[#ECFDF5] border-[#34D399] text-[#065F46] animate-pulse'
                 : 'bg-transparent border-transparent text-[#0F766E] hover:bg-[#ECFDF5]'
             }`}
           >
             <PawPrint className="w-4 h-4 shrink-0" />
+            <span className="hidden md:inline text-xs font-bold">
+              {waitingPetsCount > 0 ? `Pets (${waitingPetsCount})` : 'Pets'}
+            </span>
             {waitingPetsCount > 0 && (
-              <span className="font-mono-num text-[11px] font-black">{waitingPetsCount}</span>
+              <span className="md:hidden font-mono-num text-[11px] font-black">{waitingPetsCount}</span>
             )}
           </button>
+          {/* Desktop/Laptop Inline Team Help button (keeps top bar 1 sleek row so cake gets max height!) */}
+          {order && snapshot.activeStaffCount > 0 ? (
+            <button
+              type="button"
+              disabled={snapshot.staffAssistCooldownSec > 0}
+              onClick={onRequestStaffHelp}
+              title="Call an all-rounder staff member to assist with the current step"
+              className={`hidden sm:inline-flex min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-extrabold items-center gap-1.5 transition-all whitespace-nowrap ${
+                snapshot.staffAssistCooldownSec > 0
+                  ? 'bg-[#F3E5D3] text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
+                  : 'bg-[#4F46E5] hover:bg-[#4338CA] text-white border-[#818CF8] cursor-pointer active:scale-95'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {snapshot.staffAssistCooldownSec > 0
+                  ? `Team ${snapshot.staffAssistCooldownSec}s`
+                  : 'Team Help'}
+              </span>
+            </button>
+          ) : order ? (
+            <button
+              type="button"
+              onClick={onOpenStaffModal}
+              title="Hire or talk with bakery staff"
+              className="hidden md:inline-flex min-h-[38px] px-2.5 py-1 rounded-lg bg-[#FAF2E6] border border-[#DFCBB0] hover:bg-[#F3E5D3] text-[#5C3A28] text-xs font-bold items-center gap-1 cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-[#9A5A3A]" />
+              <span>Team</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => onOpenJukebox('songs')}
@@ -387,19 +422,19 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Dual Active Order Queue Switcher + Cross-Trained Team Help */}
+        {/* Mobile Dual Active Order Queue Switcher + Team Help (inline inside top bar on laptops!) */}
         {order && (
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 max-w-full">
+          <div className="pointer-events-auto flex sm:hidden flex-wrap items-center justify-center gap-1.5 max-w-full">
             <div className="min-h-[36px] px-2.5 py-1 rounded-full bg-[#FFFBF5]/94 border border-[#DFCBB0] shadow-xs text-[11px] font-extrabold text-[#4A2E20] flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-[#D94668] shrink-0" />
-              <span className="truncate max-w-[115px] sm:max-w-[190px]">
+              <span className="truncate max-w-[115px]">
                 {recipe.name}
               </span>
             </div>
             <button
               type="button"
               onClick={onOpenPetCounter}
-              className={`min-h-[44px] px-2.5 sm:px-3 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
+              className={`min-h-[44px] px-2.5 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
                 waitingPetsCount > 0
                   ? 'bg-[#0F766E] text-white border-[#34D399]'
                   : 'bg-[#F0FDFA]/94 text-[#0F766E] border-[#99F6E4] hover:bg-[#CCFBF1]'
@@ -407,9 +442,7 @@ export function GameHUD({
             >
               <PawPrint className="w-3.5 h-3.5 shrink-0" />
               <span>
-                {waitingPetsCount > 0
-                  ? `Pets (${waitingPetsCount})`
-                  : 'Pets'}
+                {waitingPetsCount > 0 ? `Pets (${waitingPetsCount})` : 'Pets'}
               </span>
               {snapshot.chefMovingToPets && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-[#2B1D16] font-black">
@@ -417,13 +450,13 @@ export function GameHUD({
                 </span>
               )}
             </button>
-            {snapshot.activeStaffCount > 0 ? (
+            {snapshot.activeStaffCount > 0 && (
               <button
                 type="button"
                 disabled={snapshot.staffAssistCooldownSec > 0}
                 onClick={onRequestStaffHelp}
                 title="Call an all-rounder staff member to assist with the current step"
-                className={`min-h-[44px] px-2.5 sm:px-3 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`min-h-[44px] px-2.5 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                   snapshot.staffAssistCooldownSec > 0
                     ? 'bg-[#F3E5D3]/92 text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
                     : 'bg-[#4F46E5] hover:bg-[#4338CA] text-white border-[#818CF8] cursor-pointer active:scale-95'
@@ -435,16 +468,6 @@ export function GameHUD({
                     ? `Team ${snapshot.staffAssistCooldownSec}s`
                     : 'Team Help'}
                 </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenStaffModal}
-                title="Hire or talk with bakery staff"
-                className="hidden sm:inline-flex min-h-[44px] px-2.5 py-1 rounded-full bg-[#FFFBF5]/94 border border-[#DFCBB0] hover:bg-[#F5E9D8] text-[#5C3A28] text-[11px] font-bold items-center gap-1 shadow-xs cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5 text-[#9A5A3A]" />
-                <span>Team</span>
               </button>
             )}
           </div>
@@ -486,8 +509,8 @@ export function GameHUD({
           snapshot.phase === 'POUR' ||
           snapshot.phase === 'BAKE' ||
           snapshot.phase === 'DECORATE') && (
-          <div className="pointer-events-auto self-start mt-1.5 flex flex-col gap-1.5">
-            <div className="w-44 sm:w-56 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl shadow-md overflow-hidden">
+          <div className="pointer-events-auto self-start mt-1 flex flex-col gap-1.5">
+            <div className="w-44 sm:w-48 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl shadow-md overflow-hidden">
               <button
                 type="button"
                 onClick={() => setTicketExpanded((v) => !v)}
@@ -594,7 +617,7 @@ export function GameHUD({
 
             {/* Compact clickable Customer Reference Photo Preview */}
             {order.hasReferencePhoto && (
-              <div className="w-44 sm:w-56">
+              <div className="w-44 sm:w-48">
                 <ReferencePhotoCard
                   recipeId={order.recipeId}
                   frostingId={order.frostingId}
@@ -886,9 +909,9 @@ export function GameHUD({
           </div>
         )}
 
-        {/* STEP 5: CLEAN 3-TAB MOBILE DECORATE DOCK + FULL DESKTOP WORKBENCH (with Custom Writing!) */}
+        {/* STEP 5: CLEAN 3-TAB MOBILE DECORATE DOCK + SLEEK NON-WRAPPING LAPTOP WORKBENCH */}
         {snapshot.phase === 'DECORATE' && (
-          <div className="w-full max-w-4xl bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-2.5 sm:px-4 py-2 sm:py-3 shadow-lg space-y-2">
+          <div className="w-full max-w-5xl bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl px-2.5 sm:px-3 py-2 shadow-lg space-y-1.5">
             {/* MOBILE COMPACT HEADER: Mode Tabs (Frost | Top | Write) + Quick Tools + Serve */}
             <div
               className={`flex sm:hidden items-center justify-between gap-1 ${
@@ -1168,10 +1191,10 @@ export function GameHUD({
               </div>
             )}
 
-            {/* DESKTOP FULL WORKBENCH */}
-            <div className="hidden sm:block space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto">
+            {/* LAPTOP / DESKTOP SLEEK NON-WRAPPING 2-SLIM-ROW WORKBENCH (~104px tall max so cake stays huge!) */}
+            <div className="hidden sm:block space-y-1.5">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1 overflow-x-auto flex-nowrap min-w-0">
                   {FROSTING_ORDER.map((fid) => {
                     const f = FROSTINGS[fid];
                     const active = snapshot.activeTool === 'pipe' && snapshot.selectedFrosting === fid;
@@ -1184,14 +1207,14 @@ export function GameHUD({
                           setDesktopWriteOpen(false);
                           onSelectFrosting(fid);
                         }}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
                             : 'bg-[#FAF3E8] text-[#2B1D16] border-[#DFCBB0] hover:border-[#B59472]'
                         }`}
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
+                          className="w-3 h-3 rounded-full border border-black/20 shrink-0"
                           style={{ backgroundColor: f.color }}
                         />
                         <span>{f.name.split(' ')[0]}</span>
@@ -1203,25 +1226,25 @@ export function GameHUD({
                   })}
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1 shrink-0">
                   {(save.boosts?.freeFrostingCoats ?? 0) > 0 && (
                     <button
                       type="button"
                       onClick={onUseFreeFrostingBoost}
-                      className="flex items-center gap-1 px-2.5 py-2 text-xs font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] hover:bg-[#DDD6FE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="flex items-center gap-1 px-2 py-1.5 text-xs font-extrabold text-[#5B21B6] bg-[#EDE9FE] border border-[#C4B5FD] hover:bg-[#DDD6FE] rounded-lg whitespace-nowrap cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Free Frost ({save.boosts.freeFrostingCoats})</span>
+                      <span>Frost×{save.boosts.freeFrostingCoats}</span>
                     </button>
                   )}
                   {(save.boosts?.freeSprinkles ?? 0) > 0 && (
                     <button
                       type="button"
                       onClick={onUseFreeSprinklesBoost}
-                      className="flex items-center gap-1 px-2.5 py-2 text-xs font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] hover:bg-[#FED7AA] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="flex items-center gap-1 px-2 py-1.5 text-xs font-extrabold text-[#9A3412] bg-[#FFEDD5] border border-[#FDBA74] hover:bg-[#FED7AA] rounded-lg whitespace-nowrap cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Free Sprinkles ({save.boosts.freeSprinkles})</span>
+                      <span>Sprink×{save.boosts.freeSprinkles}</span>
                     </button>
                   )}
                   <button
@@ -1231,7 +1254,7 @@ export function GameHUD({
                       setDesktopWriteOpen(next);
                       if (next) onSelectWriteTool();
                     }}
-                    className={`flex items-center gap-1 px-2.5 py-2 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
                       desktopWriteOpen || snapshot.activeTool === 'write'
                         ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
                         : order?.requestedInscription && !snapshot.inscription
@@ -1245,7 +1268,7 @@ export function GameHUD({
                   <button
                     type="button"
                     onClick={onApplyBaseFrosting}
-                    className="flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#EAD7BE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#EAD7BE] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-[#D94668]" />
                     <span>Base Coat</span>
@@ -1257,7 +1280,7 @@ export function GameHUD({
                         key={sz}
                         type="button"
                         onClick={() => onSetPipeBrushSize(sz)}
-                        className={`px-2 py-1.5 text-[11px] font-semibold rounded-md capitalize cursor-pointer ${
+                        className={`px-2 py-1 text-[11px] font-semibold rounded-md capitalize cursor-pointer ${
                           snapshot.activeTool === 'pipe' && snapshot.pipeBrushSize === sz
                             ? 'bg-white text-[#2B1D16] shadow-xs'
                             : 'text-[#624B3D]'
@@ -1272,7 +1295,7 @@ export function GameHUD({
                     <button
                       type="button"
                       onClick={onToggleTurntable}
-                      className={`flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`flex items-center gap-1 px-2 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
                         snapshot.turntableSpinning
                           ? 'bg-[#2B1D16] text-white border-[#2B1D16]'
                           : 'bg-[#FAF3E8] text-[#5C4436] border-[#DFCBB0]'
@@ -1287,7 +1310,7 @@ export function GameHUD({
                     <button
                       type="button"
                       onClick={() => onSetTurntableSpeed(snapshot.turntableSpeed > 0.6 ? 0.35 : 0.9)}
-                      className="px-2 py-2 text-[11px] font-semibold bg-[#F3E5D3] text-[#2B1D16] rounded-lg whitespace-nowrap cursor-pointer"
+                      className="px-2 py-1.5 text-[11px] font-semibold bg-[#F3E5D3] text-[#2B1D16] rounded-lg whitespace-nowrap cursor-pointer"
                     >
                       {snapshot.turntableSpeed > 0.6 ? 'Fast' : 'Slow'}
                     </button>
@@ -1298,7 +1321,7 @@ export function GameHUD({
                     disabled={!snapshot.canUndoDecor}
                     onClick={onUndoDecor}
                     aria-label="Undo last decoration"
-                    className="p-2 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -1307,102 +1330,15 @@ export function GameHUD({
                     disabled={!snapshot.canUndoDecor}
                     onClick={onClearDecor}
                     aria-label="Clear decorations"
-                    className="p-2 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] disabled:opacity-35 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Desktop Collapsible Icing Calligraphy Bar */}
-              {(desktopWriteOpen || snapshot.activeTool === 'write') && (
-                <div className="pt-2 border-t border-[#EBDCC8] flex flex-wrap items-center gap-2 bg-[#FAF2E6]/75 rounded-xl p-2">
-                  <div className="flex items-center gap-1">
-                    {INSCRIPTION_INK_ORDER.map((inkId) => {
-                      const ink = INSCRIPTION_INKS[inkId];
-                      const active = snapshot.selectedInkId === inkId;
-                      return (
-                        <button
-                          key={inkId}
-                          type="button"
-                          onClick={() => onSetInscriptionInk(inkId)}
-                          title={ink.name}
-                          className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
-                            active
-                              ? 'bg-[#2B1D16] border-[#2B1D16]'
-                              : 'bg-white border-[#DFCBB0]'
-                          }`}
-                        >
-                          <span
-                            className="w-4 h-4 rounded-full border border-black/20"
-                            style={{ backgroundColor: ink.color }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {writePresets.map((preset) => {
-                      const isReq =
-                        order?.requestedInscription?.toLowerCase() === preset.toLowerCase();
-                      return (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => {
-                            setInscriptionInput(preset);
-                            onSetCakeInscription(preset);
-                          }}
-                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer ${
-                            isReq
-                              ? 'bg-[#FFF7DF] text-[#92400E] border-[#E5A024]'
-                              : 'bg-white text-[#2B1D16] border-[#DFCBB0] hover:bg-[#F5E9D8]'
-                          }`}
-                        >
-                          {isReq ? `★ ${preset}` : preset}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 ml-auto">
-                    <input
-                      type="text"
-                      maxLength={26}
-                      value={inscriptionInput}
-                      onChange={(e) => setInscriptionInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') onSetCakeInscription(inscriptionInput);
-                      }}
-                      placeholder={`Write on ${pastryNoun.toLowerCase()}...`}
-                      className="w-44 px-2.5 py-1.5 rounded-lg bg-white border border-[#DFCBB0] text-xs font-semibold text-[#2B1D16] placeholder:text-[#9A8170] focus:outline-none focus:border-[#D94668]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onSetCakeInscription(inscriptionInput)}
-                      className="px-3 py-1.5 rounded-lg bg-[#2B1D16] hover:bg-[#3F2B21] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
-                    >
-                      Pipe
-                    </button>
-                    {snapshot.inscription && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInscriptionInput('');
-                          onClearCakeInscription();
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#F3E5D3] hover:bg-[#E7D3BA] text-[#5C4436] text-xs font-semibold cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-[#EBDCC8] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto">
+              <div className="pt-1.5 border-t border-[#EBDCC8] flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1 overflow-x-auto flex-nowrap min-w-0">
                   {TOPPING_ORDER.map((tid) => {
                     const def = TOPPINGS[tid];
                     const req = order?.toppings.find((t) => t.id === tid);
@@ -1420,7 +1356,7 @@ export function GameHUD({
                           setDesktopWriteOpen(false);
                           onSelectTopping(tid);
                         }}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#D94668] text-white border-[#D94668]'
                             : over
@@ -1450,26 +1386,26 @@ export function GameHUD({
                 </div>
 
                 <div
-                  className={`flex items-center gap-2 ml-auto ${
-                    isLeftHanded ? 'flex-row-reverse ml-0 mr-auto' : ''
+                  className={`flex items-center gap-1.5 shrink-0 ${
+                    isLeftHanded ? 'flex-row-reverse' : ''
                   }`}
                 >
                   <button
                     type="button"
                     disabled={!snapshot.canUndoTopping}
                     onClick={onUndoLastTopping}
-                    className="min-h-[40px] flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#5C4436] bg-[#FAF3E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] disabled:opacity-35 rounded-lg whitespace-nowrap cursor-pointer"
+                    className="flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-[#5C4436] bg-[#FAF3E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] disabled:opacity-35 rounded-lg whitespace-nowrap cursor-pointer"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
-                    <span>Undo Topping</span>
+                    <span className="hidden lg:inline">Undo Top</span>
                   </button>
                   <span className="font-mono-num text-xs font-semibold text-[#624B3D] whitespace-nowrap">
-                    Frost {snapshot.frostingCoverage}%
+                    {snapshot.frostingCoverage}%
                   </span>
                   <button
                     type="button"
                     onClick={onServeCake}
-                    className="flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                    className="flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span>Serve {pastryNoun}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -1480,6 +1416,106 @@ export function GameHUD({
           </div>
         )}
       </div>
+
+      {/* Desktop/Laptop Floating Icing Calligraphy Popover (never expands bottom dock over the cake!) */}
+      {snapshot.phase === 'DECORATE' && (desktopWriteOpen || snapshot.activeTool === 'write') && (
+        <div className="pointer-events-auto hidden sm:block fixed bottom-[114px] right-4 z-30 w-80 bg-[#FFFBF5]/98 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-3 shadow-2xl space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-[#2B1D16] flex items-center gap-1.5">
+              <PenLine className="w-3.5 h-3.5 text-[#D94668]" />
+              Write on {pastryNoun}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopWriteOpen(false);
+                onSelectFrosting(snapshot.selectedFrosting);
+              }}
+              aria-label="Close writing panel"
+              className="p-1 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {INSCRIPTION_INK_ORDER.map((inkId) => {
+              const ink = INSCRIPTION_INKS[inkId];
+              const active = snapshot.selectedInkId === inkId;
+              return (
+                <button
+                  key={inkId}
+                  type="button"
+                  onClick={() => onSetInscriptionInk(inkId)}
+                  title={ink.name}
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                    active ? 'bg-[#2B1D16] border-[#2B1D16]' : 'bg-white border-[#DFCBB0]'
+                  }`}
+                >
+                  <span
+                    className="w-4 h-4 rounded-full border border-black/20"
+                    style={{ backgroundColor: ink.color }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {writePresets.map((preset) => {
+              const isReq =
+                order?.requestedInscription?.toLowerCase() === preset.toLowerCase();
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setInscriptionInput(preset);
+                    onSetCakeInscription(preset);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer ${
+                    isReq
+                      ? 'bg-[#FFF7DF] text-[#92400E] border-[#E5A024]'
+                      : 'bg-white text-[#2B1D16] border-[#DFCBB0] hover:bg-[#F5E9D8]'
+                  }`}
+                >
+                  {isReq ? `★ ${preset}` : preset}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              maxLength={26}
+              value={inscriptionInput}
+              onChange={(e) => setInscriptionInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') onSetCakeInscription(inscriptionInput);
+              }}
+              placeholder={`Write on ${pastryNoun.toLowerCase()}...`}
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-[#DFCBB0] text-xs font-semibold text-[#2B1D16] placeholder:text-[#9A8170] focus:outline-none focus:border-[#D94668]"
+            />
+            <button
+              type="button"
+              onClick={() => onSetCakeInscription(inscriptionInput)}
+              className="px-3 py-1.5 rounded-lg bg-[#2B1D16] hover:bg-[#3F2B21] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              Pipe
+            </button>
+            {snapshot.inscription && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInscriptionInput('');
+                  onClearCakeInscription();
+                }}
+                className="px-2 py-1.5 rounded-lg bg-[#F3E5D3] hover:bg-[#E7D3BA] text-[#5C4436] text-xs font-semibold cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Expanded Customer Reference Photo Zoom Modal */}
       {photoModalOpen && order?.hasReferencePhoto && (

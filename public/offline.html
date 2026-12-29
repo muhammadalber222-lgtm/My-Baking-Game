@@ -143,9 +143,32 @@
         Your unlocked levels, coins, upgrades, and star ratings are safely saved
         on this device.
       </div>
-      <button type="button" onclick="window.location.reload()">
-        Try Opening Fafa Bakery Again
+      <button id="offline-retry-btn" type="button">
+        Offline — Retry
       </button>
+      <p
+        id="offline-retry-status"
+        style="margin: 12px 0 0; min-height: 18px; font-size: 13px; font-weight: 600; color: #934427;"
+      ></p>
     </main>
+    <script>
+      (function () {
+        var btn = document.getElementById('offline-retry-btn');
+        var status = document.getElementById('offline-retry-status');
+        function attemptReload() {
+          if (status) {
+            status.textContent =
+              navigator.onLine === false
+                ? 'Still offline — checking local cache and retrying...'
+                : 'Back online! Opening Fafa Bakery...';
+          }
+          window.location.replace('/');
+        }
+        if (btn) {
+          btn.addEventListener('click', attemptReload);
+        }
+        window.addEventListener('online', attemptReload);
+      })();
+    </script>
   </body>
 </html>

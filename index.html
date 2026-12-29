@@ -19,10 +19,181 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <style>
+      #fafa-boot-recovery {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        align-items: center;
+        justify-content: center;
+        padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+        background: radial-gradient(circle at top, #3A251C 0%, #231712 70%);
+        color: #2B1D16;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      #fafa-boot-recovery.is-visible {
+        display: flex;
+      }
+      .fafa-rec-card {
+        width: 100%;
+        max-width: 380px;
+        background: #FFFBF5;
+        border: 1.5px solid #DFCBB0;
+        border-radius: 24px;
+        padding: 26px 22px 22px;
+        text-align: center;
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.42);
+      }
+      .fafa-rec-badge {
+        display: inline-block;
+        padding: 4px 11px;
+        border-radius: 999px;
+        background: #FDF0E4;
+        color: #934427;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 12px;
+      }
+      .fafa-rec-title {
+        margin: 0 0 8px;
+        font-size: 21px;
+        font-weight: 800;
+        color: #2B1D16;
+      }
+      .fafa-rec-desc {
+        margin: 0 0 16px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #6E5246;
+      }
+      .fafa-rec-note {
+        background: #FFF7EC;
+        border: 1px solid #EEDCC9;
+        border-radius: 14px;
+        padding: 10px 12px;
+        font-size: 12px;
+        color: #5C4237;
+        margin-bottom: 18px;
+      }
+      .fafa-rec-btn {
+        width: 100%;
+        min-height: 48px;
+        border: 0;
+        border-radius: 14px;
+        background: linear-gradient(180deg, #D94668 0%, #B83252 100%);
+        color: #FFFDF9;
+        font-size: 15px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(184, 50, 82, 0.32);
+      }
+      .fafa-rec-btn:active {
+        transform: scale(0.98);
+      }
+      .fafa-rec-status {
+        margin: 10px 0 0;
+        min-height: 16px;
+        font-size: 12px;
+        color: #934427;
+        font-weight: 600;
+      }
+    </style>
   </head>
   <body class="bg-[#231712] text-[#2B1D16] overflow-hidden select-none">
     <div id="root"></div>
+
+    <!-- Shown only if offline assets are missing or the app bundle fails to boot -->
+    <div id="fafa-boot-recovery" role="alertdialog" aria-live="assertive" aria-labelledby="fafa-rec-heading">
+      <div class="fafa-rec-card">
+        <div class="fafa-rec-badge">Fafa Bakery · Offline Recovery</div>
+        <h1 id="fafa-rec-heading" class="fafa-rec-title">Kitchen Assets Didn&rsquo;t Load</h1>
+        <p id="fafa-rec-msg" class="fafa-rec-desc">
+          You appear to be offline and some Fafa Bakery files are not cached on this device yet. Connect briefly, then tap retry to open the bakery.
+        </p>
+        <div class="fafa-rec-note">
+          Your coins, unlocked levels, staff, and bakery progress remain safely saved on this device.
+        </div>
+        <button id="fafa-rec-retry" type="button" class="fafa-rec-btn">Offline — Retry</button>
+        <p id="fafa-rec-status" class="fafa-rec-status"></p>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var shown = false;
+        function showRecovery(reason) {
+          if (shown || window.__FAFA_APP_READY__) return;
+          shown = true;
+          var el = document.getElementById('fafa-boot-recovery');
+          var msg = document.getElementById('fafa-rec-msg');
+          if (msg && reason) {
+            msg.textContent = reason;
+          }
+          if (el) {
+            el.classList.add('is-visible');
+          }
+        }
+
+        window.__FAFA_SHOW_BOOT_RECOVERY__ = showRecovery;
+
+        // Detect failed JS/CSS bundle loads immediately instead of leaving the splash frozen
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__FAFA_APP_READY__) return;
+            var target = ev && ev.target;
+            if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+              var src = target.src || target.href || '';
+              if (src.indexOf('fonts.googleapis.com') !== -1 || src.indexOf('fonts.gstatic.com') !== -1) {
+                return;
+              }
+              showRecovery(
+                navigator.onLine === false
+                  ? 'Fafa Bakery is offline and its app files are not cached yet. Reconnect once, then tap Offline — Retry.'
+                  : 'Some Fafa Bakery files could not be loaded. Tap Offline — Retry to reload cleanly.'
+              );
+            }
+          },
+          true
+        );
+
+        // Safety watchdog: if React has not mounted within 4.5s, reveal Offline — Retry
+        window.setTimeout(function () {
+          if (!window.__FAFA_APP_READY__) {
+            showRecovery(
+              navigator.onLine === false
+                ? 'You are offline and Fafa Bakery could not finish loading cached files. Reconnect briefly, then tap Offline — Retry.'
+                : 'Fafa Bakery is taking too long to start. Tap Offline — Retry to reload.'
+            );
+          }
+        }, 4500);
+
+        var retryBtn = document.getElementById('fafa-rec-retry');
+        var statusEl = document.getElementById('fafa-rec-status');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            if (statusEl) {
+              statusEl.textContent =
+                navigator.onLine === false
+                  ? 'Still offline — checking cached files and retrying...'
+                  : 'Reconnecting to Fafa Bakery...';
+            }
+            window.location.reload();
+          });
+        }
+
+        window.addEventListener('online', function () {
+          if (shown && !window.__FAFA_APP_READY__) {
+            window.location.reload();
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

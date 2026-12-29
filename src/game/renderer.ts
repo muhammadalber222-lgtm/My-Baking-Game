@@ -155,6 +155,7 @@ export type PastryVisualKind =
   | 'cookies'
   | 'croissants'
   | 'cupcakes'
+  | 'tea_cake'
   | 'pudding'
   | 'tart'
   | 'cake';
@@ -170,6 +171,7 @@ export interface PastryDecorZone {
 export function getPastryVisualKind(recipe: RecipeDef): PastryVisualKind {
   if (recipe.id === 'butter_croissant') return 'croissants';
   if (recipe.id === 'caramel_pudding') return 'pudding';
+  if (recipe.id === 'dry_pound_cake') return 'tea_cake';
   if (recipe.mold === 'cookie_sheet') return 'cookies';
   if (recipe.mold === 'cupcake_tin') return 'cupcakes';
   if (recipe.mold === 'tart_tin') return 'tart';
@@ -181,6 +183,7 @@ export function getPastryShortNoun(recipe: RecipeDef): string {
   if (kind === 'cookies') return 'Cookies';
   if (kind === 'croissants') return 'Croissants';
   if (kind === 'cupcakes') return recipe.id === 'chocolate_muffin' ? 'Muffins' : 'Cupcakes';
+  if (kind === 'tea_cake') return 'Tea Cake';
   if (kind === 'pudding') return 'Pudding';
   if (kind === 'tart') return 'Tart';
   return 'Cake';
@@ -215,6 +218,10 @@ export function getPastryDecorZones(recipe: RecipeDef): PastryDecorZone[] {
       { lx: 96, ly: 56, rx: 45, ry: 45 },
     ];
   }
+  if (kind === 'tea_cake') {
+    // Classic Rectangular Dry Tea Cake Loaf (292x156 top footprint)
+    return [{ lx: 0, ly: 0, rx: 146, ry: 78 }];
+  }
   if (kind === 'pudding') {
     return [{ lx: 0, ly: 0, rx: 112, ry: 112 }];
   }
@@ -230,7 +237,12 @@ export function isLocalPointOnPastry(
   ly: number,
   pad = 4
 ): boolean {
+  const kind = getPastryVisualKind(recipe);
   const zones = getPastryDecorZones(recipe);
+  if (kind === 'tea_cake') {
+    const z = zones[0];
+    return Math.abs(lx - z.lx) <= z.rx + pad && Math.abs(ly - z.ly) <= z.ry + pad;
+  }
   for (let i = 0; i < zones.length; i++) {
     const z = zones[i];
     const dx = lx - z.lx;
@@ -4299,6 +4311,76 @@ export function drawMoldWithBatter(
     ctx.beginPath();
     ctx.ellipse(0, -22, 78, 29, 0, 0, Math.PI);
     ctx.stroke();
+  } else if (kind === 'tea_cake') {
+    // Authentic Rectangular Dark-Steel Bakery Loaf Pan with Parchment Lift Ears (Classic Dry Tea Cake!)
+    const loafBody = ctx.createLinearGradient(-136, -30, 136, 40);
+    loafBody.addColorStop(0, '#3D4652');
+    loafBody.addColorStop(0.35, '#647182');
+    loafBody.addColorStop(0.75, '#4A5564');
+    loafBody.addColorStop(1, '#2B333D');
+    ctx.fillStyle = loafBody;
+    ctx.beginPath();
+    ctx.moveTo(-136, -24);
+    ctx.lineTo(136, -24);
+    ctx.lineTo(122, 36);
+    ctx.lineTo(-122, 36);
+    ctx.closePath();
+    ctx.fill();
+
+    // Unbleached parchment sling tabs overhanging front & back edges
+    ctx.fillStyle = '#F5EBD6';
+    roundRectPath(ctx, -108, -32, 216, 16, 4);
+    ctx.fill();
+
+    // Inner dark baking well
+    ctx.fillStyle = '#252C35';
+    roundRectPath(ctx, -126, -28, 252, 40, 8);
+    ctx.fill();
+
+    if (fillT > 0.02) {
+      const topY = -6 - fillT * 18 - risePx * 0.92;
+      const domeH = 26 + risePx * 0.55;
+      // Golden domed tea cake loaf rising out of rectangular tin
+      const domeG = ctx.createLinearGradient(0, topY - domeH * 0.65, 0, topY + 22);
+      domeG.addColorStop(0, lerpColor(crustColor, '#FFF2D0', bakeProgress > 0.25 ? 0.2 : 0.12));
+      domeG.addColorStop(0.55, crustColor);
+      domeG.addColorStop(1, lerpColor(crustColor, '#4A2611', 0.36));
+      ctx.fillStyle = domeG;
+      roundRectPath(ctx, -118, topY - domeH * 0.45, 236, domeH + 14, 18);
+      ctx.fill();
+
+      // Authentic center-length baked Tea Cake crest crack revealing warm golden crumb!
+      if (bakeProgress > 0.22) {
+        const crackAlpha = Math.min(1, (bakeProgress - 0.22) / 0.38);
+        ctx.save();
+        ctx.globalAlpha = crackAlpha;
+        ctx.fillStyle = lerpColor(crustColor, '#FCE6A4', 0.56);
+        ctx.beginPath();
+        ctx.moveTo(-92, topY - 2);
+        ctx.quadraticCurveTo(-30, topY - 10, 0, topY - 6);
+        ctx.quadraticCurveTo(38, topY - 10, 92, topY - 2);
+        ctx.quadraticCurveTo(34, topY + 5, 0, topY + 3);
+        ctx.quadraticCurveTo(-36, topY + 5, -92, topY - 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = lerpColor(crustColor, '#4D260F', 0.55);
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Rolled metallic loaf-pan front flange lip
+    const lipGrad = ctx.createLinearGradient(-142, 0, 142, 0);
+    lipGrad.addColorStop(0, '#7B8796');
+    lipGrad.addColorStop(0.45, '#CFD7E0');
+    lipGrad.addColorStop(1, '#586472');
+    ctx.fillStyle = lipGrad;
+    roundRectPath(ctx, -142, -28, 284, 9, 4.5);
+    ctx.fill();
+    // Front pan wall sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(-114, -14, 228, 8);
   } else if (kind === 'cake') {
     // Round brushed aluminum springform cake pan
     const panGrad = ctx.createLinearGradient(-115, 0, 115, 0);
@@ -5357,7 +5439,11 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
 function drawDecorateScene(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { x: tx, y: ty, standRadius } = TURNTABLE_CENTER;
   const kind = getPastryVisualKind(state.recipe);
-  const isTrayItem = kind === 'cookies' || kind === 'croissants' || kind === 'cupcakes';
+  const isTrayItem =
+    kind === 'cookies' ||
+    kind === 'croissants' ||
+    kind === 'cupcakes' ||
+    kind === 'tea_cake';
 
   if (isTrayItem) {
     // Realistic Walnut Pastry Board (Cookies / Croissants) OR Glazed Ceramic Patisserie Tray (Cupcakes)
@@ -6000,6 +6086,84 @@ export function drawDecoratedCakeTopDown(
     ctx.beginPath();
     ctx.ellipse(-42, -38, 36, 14, -0.65, 0, Math.PI * 2);
     ctx.fill();
+  } else if (kind === 'tea_cake') {
+    // Photorealistic Top-Down Classic Rectangular Dry Tea Cake Loaf!
+    const lw = 292;
+    const lh = 156;
+    const lx = -lw / 2;
+    const ly = -lh / 2;
+
+    // Soft ambient shadow cast onto parchment paper
+    ctx.fillStyle = 'rgba(36, 18, 8, 0.28)';
+    roundRectPath(ctx, lx + 5, ly + 9, lw, lh, 24);
+    ctx.fill();
+
+    // Outer toasted golden-brown Maillard crust rim
+    const crustG = ctx.createLinearGradient(lx, ly, lx + lw, ly + lh);
+    crustG.addColorStop(0, lerpColor(crustColor, '#4D260F', 0.28));
+    crustG.addColorStop(0.5, crustColor);
+    crustG.addColorStop(1, darkerRim);
+    ctx.fillStyle = crustG;
+    roundRectPath(ctx, lx, ly, lw, lh, 22);
+    ctx.fill();
+
+    // Warm domed upper golden crust surface
+    const topDome = ctx.createRadialGradient(-28, -18, 12, 0, 0, lw * 0.56);
+    topDome.addColorStop(0, lerpColor(crustColor, '#FFF3D2', 0.28));
+    topDome.addColorStop(0.62, crustColor);
+    topDome.addColorStop(0.92, lerpColor(crustColor, darkerRim, 0.55));
+    topDome.addColorStop(1, darkerRim);
+    ctx.fillStyle = topDome;
+    roundRectPath(ctx, lx + 8, ly + 8, lw - 16, lh - 16, 17);
+    ctx.fill();
+
+    // Subtle toasted vertical bakery-tin corner creases
+    ctx.strokeStyle = 'rgba(72, 34, 12, 0.16)';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, lx + 12, ly + 12, lw - 24, lh - 24, 14);
+    ctx.stroke();
+
+    // Authentic center-length baked Tea Cake split revealing tender buttery yellow crumb!
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-116, 2);
+    ctx.bezierCurveTo(-70, -18, -22, -16, 0, -12);
+    ctx.bezierCurveTo(32, -16, 76, -15, 118, 1);
+    ctx.bezierCurveTo(72, 16, 26, 14, 0, 12);
+    ctx.bezierCurveTo(-28, 15, -74, 16, -116, 2);
+    ctx.closePath();
+    const crumbGrad = ctx.createLinearGradient(0, -16, 0, 16);
+    crumbGrad.addColorStop(0, lerpColor(crustColor, '#FFF5C4', 0.62));
+    crumbGrad.addColorStop(0.5, lerpColor(crustColor, '#FCE09B', 0.52));
+    crumbGrad.addColorStop(1, lerpColor(crustColor, '#D4943A', 0.25));
+    ctx.fillStyle = crumbGrad;
+    ctx.fill();
+
+    // Crisp caramelized crust edge along the split
+    ctx.strokeStyle = lerpColor(crustColor, '#4A220C', 0.55);
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Fine tender sponge pores inside the golden split
+    ctx.fillStyle = 'rgba(130, 74, 24, 0.18)';
+    for (let i = 0; i < 24; i++) {
+      const px = -96 + i * 8.4 + Math.sin(i * 2.1) * 3;
+      const py = Math.cos(i * 1.7) * 5.5;
+      ctx.beginPath();
+      ctx.arc(px, py, 1.3 + (i % 2) * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Fine toasted butter-crust grain across the loaf shoulders
+    ctx.fillStyle = 'rgba(48, 24, 10, 0.09)';
+    for (let i = 0; i < 36; i++) {
+      const px = -126 + ((i * 37) % 252);
+      const py = (i % 2 === 0 ? -1 : 1) * (24 + ((i * 19) % 38));
+      ctx.beginPath();
+      ctx.arc(px, py, 1.4 + (i % 3) * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     // Classic Realistic Artisan Sponge Cake (photorealistic radial Maillard crust & porous crumb)
     ctx.fillStyle = 'rgba(35, 18, 8, 0.28)';
@@ -6029,7 +6193,7 @@ export function drawDecoratedCakeTopDown(
   }
 
   // Render realistic painterly piped buttercream / royal icing / pastry glaze!
-  // For multi-piece items (cookies, croissants, cupcakes), clip icing softly inside the pastry silhouettes
+  // For multi-piece items & rectangular Tea Cake, clip icing softly inside the pastry silhouettes
   ctx.save();
   if (kind === 'cookies' || kind === 'croissants' || kind === 'cupcakes') {
     ctx.beginPath();
@@ -6038,6 +6202,9 @@ export function drawDecoratedCakeTopDown(
       ctx.moveTo(z.lx + z.rx + rPad, z.ly);
       ctx.ellipse(z.lx, z.ly, z.rx + rPad, z.ry + rPad, z.rot ?? 0, 0, Math.PI * 2);
     });
+    ctx.clip();
+  } else if (kind === 'tea_cake') {
+    roundRectPath(ctx, -144, -76, 288, 152, 20);
     ctx.clip();
   }
 
@@ -6537,7 +6704,7 @@ function drawServeScene(ctx: CanvasRenderingContext2D, state: RenderState): void
   ctx.arc(cx, plateY - 26, 210, 0, Math.PI * 2);
   ctx.fill();
 
-  if (kind === 'cookies' || kind === 'croissants') {
+  if (kind === 'cookies' || kind === 'croissants' || kind === 'tea_cake') {
     // Authentic Oiled Walnut Bakery Serving Board + Waxed Parchment Paper (NO wedding cake pedestal!)
     ctx.fillStyle = 'rgba(30, 16, 8, 0.34)';
     ctx.beginPath();
@@ -7111,6 +7278,106 @@ function drawRealisticServedCake25D(
     ctx.beginPath();
     ctx.ellipse(cx, topY, topRx - 10, topRy - 5, 0, 0, Math.PI * 2);
     ctx.fill();
+  } else if (kind === 'tea_cake') {
+    // 2.5D Photorealistic Golden Rectangular Dry Tea Cake Loaf + 2 Freshly Cut Slices!
+    const loafLeft = cx - 122;
+    const loafW = 196;
+    const loafH = 74;
+    const loafTopY = baseY - loafH - 6;
+
+    // Soft board shadow under loaf & slices
+    ctx.fillStyle = 'rgba(32, 16, 8, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY + 6, 134, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Front toasted loaf wall
+    const wallG = ctx.createLinearGradient(loafLeft, loafTopY, loafLeft, baseY);
+    wallG.addColorStop(0, crustColor);
+    wallG.addColorStop(0.65, lerpColor(crustColor, crustDark, 0.35));
+    wallG.addColorStop(1, crustDark);
+    ctx.fillStyle = wallG;
+    roundRectPath(ctx, loafLeft, loafTopY + 14, loafW, loafH - 8, 12);
+    ctx.fill();
+
+    // Right-hand cut golden sponge crumb face of the loaf!
+    const crumbFace = ctx.createLinearGradient(loafLeft + loafW - 22, loafTopY + 10, loafLeft + loafW + 10, baseY);
+    crumbFace.addColorStop(0, '#FCE7A2');
+    crumbFace.addColorStop(0.6, '#F2CE74');
+    crumbFace.addColorStop(1, '#D8A64A');
+    ctx.fillStyle = crumbFace;
+    roundRectPath(ctx, loafLeft + loafW - 20, loafTopY + 16, 26, loafH - 12, 8);
+    ctx.fill();
+    ctx.strokeStyle = crustDark;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Domed golden top of the loaf
+    const topLoafG = ctx.createLinearGradient(loafLeft, loafTopY - 8, loafLeft, loafTopY + 32);
+    topLoafG.addColorStop(0, crustLight);
+    topLoafG.addColorStop(0.55, crustColor);
+    topLoafG.addColorStop(1, crustDark);
+    ctx.fillStyle = topLoafG;
+    roundRectPath(ctx, loafLeft - 2, loafTopY, loafW + 4, 34, 15);
+    ctx.fill();
+
+    // Signature golden center-split crack along top of the Tea Cake loaf
+    ctx.fillStyle = '#FCE6A4';
+    ctx.beginPath();
+    ctx.moveTo(loafLeft + 18, loafTopY + 15);
+    ctx.quadraticCurveTo(loafLeft + loafW * 0.48, loafTopY + 6, loafLeft + loafW - 22, loafTopY + 15);
+    ctx.quadraticCurveTo(loafLeft + loafW * 0.48, loafTopY + 21, loafLeft + 18, loafTopY + 15);
+    ctx.closePath();
+    ctx.fill();
+
+    // Two freshly cut golden Tea Cake slices resting neatly beside the loaf!
+    [
+      { x: loafLeft + loafW + 10, y: baseY - 46, rot: 0.12 },
+      { x: loafLeft + loafW + 30, y: baseY - 36, rot: 0.26 },
+    ].forEach((sl) => {
+      ctx.save();
+      ctx.translate(sl.x, sl.y);
+      ctx.rotate(sl.rot);
+      ctx.fillStyle = crustDark;
+      roundRectPath(ctx, -4, -4, 32, 50, 7);
+      ctx.fill();
+      ctx.fillStyle = '#F7DC8C';
+      roundRectPath(ctx, -1, 0, 26, 44, 5);
+      ctx.fill();
+      // Golden browned top arch of slice
+      ctx.fillStyle = crustColor;
+      roundRectPath(ctx, -4, -6, 32, 10, 5);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Project player's piped glaze/frosting onto the rectangular loaf top + gentle drips!
+    const mapLoafX = (lx: number) => loafLeft + 14 + ((lx + 146) / 292) * (loafW - 28);
+    const mapLoafY = (ly: number) => loafTopY + 16 + (ly / 78) * 11;
+    if (primaryFrosting) {
+      const f = primaryFrosting as FrostingDot;
+      ctx.fillStyle = f.color;
+      [-76, -42, -8, 26, 60].forEach((ox, idx) => {
+        const dropLen = 14 + ((idx * 9) % 16);
+        roundRectPath(ctx, loafLeft + loafW * 0.5 + ox - 5, loafTopY + 24, 10, dropLen, 5);
+        ctx.fill();
+      });
+    }
+    for (let i = 0; i < frostingDots.length; i++) {
+      const d = frostingDots[i];
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      ctx.ellipse(mapLoafX(d.lx), mapLoafY(d.ly), Math.max(4, d.radius * 0.55), Math.max(2.5, d.radius * 0.28), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < placedToppings.length; i++) {
+      const t = placedToppings[i];
+      drawToppingGraphic(ctx, t.id, mapLoafX(t.lx), mapLoafY(t.ly) - 5, t.scale * 0.78, t.rot * 0.3, time);
+    }
+    if (inscription && inscription.text.trim().length > 0) {
+      drawServedPlaque25D(ctx, inscription, cx, baseY + 18);
+    }
+    return;
   } else {
     // Realistic Tall Layered Sponge Cake
     topY = baseY - 88;

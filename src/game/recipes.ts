@@ -378,7 +378,7 @@ export const RECIPES: Record<RecipeId, RecipeDef> = {
     name: 'Classic Dry Tea Cake',
     tagline: 'Rich golden butter pound cake with crisp crust & tender tea crumb',
     mold: 'round_pan',
-    moldLabel: 'Round Cake Pan',
+    moldLabel: 'Rectangular Loaf Pan',
     ingredients: ['flour', 'eggs', 'sugar', 'butter', 'baking_powder', 'vanilla'],
     batterColorRaw: '#F7E7C2',
     batterColorMixed: '#F0CE84',
