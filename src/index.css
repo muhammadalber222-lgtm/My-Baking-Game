@@ -15,11 +15,13 @@
   body,
   #root {
     width: 100%;
+    max-width: 100%;
     height: 100%;
     height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overflow-x: clip;
     overscroll-behavior: none;
     touch-action: manipulation;
     -webkit-user-select: none;

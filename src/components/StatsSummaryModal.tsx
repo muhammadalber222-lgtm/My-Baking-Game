@@ -49,19 +49,19 @@ export const StatsSummaryModal: React.FC<StatsSummaryModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/65 backdrop-blur-sm p-3">
-      <div className="w-full max-w-lg max-h-[90vh] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/65 backdrop-blur-sm safe-area-pad">
+      <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-4 py-3.5 bg-gradient-to-r from-[#FEF3C7] via-[#FFEDD5] to-[#FDE68A] border-b border-[#E6C59C] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-[#9A3412] text-white flex items-center justify-center shadow">
+        <div className="px-4 py-3.5 bg-gradient-to-r from-[#FEF3C7] via-[#FFEDD5] to-[#FDE68A] border-b border-[#E6C59C] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#9A3412] text-white flex items-center justify-center shadow shrink-0">
               <BarChart3 className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-[#4A2511]">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black text-[#4A2511] truncate">
                 Bakery Stats &amp; Comfort
               </h2>
-              <p className="text-xs font-bold text-[#7A4B2B]">
+              <p className="text-xs font-bold text-[#7A4B2B] truncate">
                 Milestones, audio mode &amp; mobile ergonomics
               </p>
             </div>
@@ -70,13 +70,13 @@ export const StatsSummaryModal: React.FC<StatsSummaryModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close stats"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white border border-[#E6C59C] flex items-center justify-center text-[#5C3118]"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-white border border-[#E6C59C] flex items-center justify-center text-[#5C3118] shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto space-y-4">
+        <div className="p-4 pb-8 overflow-y-auto flex-1 min-h-0 space-y-4">
           {/* Favorite Dessert banner */}
           <div className="rounded-2xl bg-gradient-to-r from-[#FFF7ED] to-[#FEF3C7] border border-[#F59E0B]/40 p-3.5 flex items-center justify-between gap-2">
             <div className="min-w-0">

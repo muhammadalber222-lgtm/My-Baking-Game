@@ -225,10 +225,10 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/70 backdrop-blur-sm p-3 safe-area-pad">
-      <div className="w-full max-w-lg max-h-[90vh] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/70 backdrop-blur-sm safe-area-pad">
+      <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-4 py-3.5 bg-gradient-to-r from-[#4A2511] via-[#7C2D12] to-[#B45309] text-white flex items-center justify-between gap-2">
+        <div className="px-4 py-3.5 bg-gradient-to-r from-[#4A2511] via-[#7C2D12] to-[#B45309] text-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
               <Users className="w-5 h-5 text-amber-200" />
@@ -253,61 +253,61 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
         </div>
 
         {/* Resource + Chef Routing Bar */}
-        <div className="px-4 py-2.5 bg-[#FFF7EC] border-b border-[#E6C59C] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-black">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-              <Coins className="w-3.5 h-3.5" /> {save.coins}c
+        <div className="px-3.5 sm:px-4 py-2.5 bg-[#FFF7EC] border-b border-[#E6C59C] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 text-xs font-black min-w-0">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-mono-num">
+              <Coins className="w-3.5 h-3.5 shrink-0" /> {save.coins}c
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-900 border border-yellow-300">
-              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" /> {totalStars} ★
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-900 border border-yellow-300 font-mono-num">
+              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500 shrink-0" /> {totalStars} ★
             </span>
           </div>
 
           <button
             type="button"
             onClick={onToggleChefAutoHelp}
-            className={`min-h-[44px] px-3 rounded-xl border-2 text-xs font-black flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3 rounded-xl border-2 text-xs font-black flex items-center gap-1.5 cursor-pointer max-w-full ${
               save.chefAutoHelpPets
                 ? 'bg-[#0F766E] text-white border-[#0F766E]'
                 : 'bg-white text-[#5C3118] border-[#E6C59C]'
             }`}
           >
             <ChefHat className="w-4 h-4 shrink-0" />
-            <span>{save.chefAutoHelpPets ? 'Chef Auto-Helps Pets' : 'Manual Pet Focus'}</span>
+            <span className="truncate">{save.chefAutoHelpPets ? 'Chef Auto-Helps Pets' : 'Manual Pet Focus'}</span>
           </button>
         </div>
 
         {/* Sub-Tabs: Team Roster & Talk vs Today's Full Progress Report */}
-        <div className="px-4 pt-3 flex gap-2">
+        <div className="px-3.5 sm:px-4 pt-3 flex gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('team')}
-            className={`flex-1 min-h-[44px] rounded-2xl text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'team'
                 ? 'bg-[#4A2511] text-white border-[#4A2511] shadow-sm'
                 : 'bg-white text-[#5C3118] border-[#E6C59C]'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>Hire &amp; Talk ({hiredCount}/4)</span>
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">Hire &amp; Talk ({hiredCount}/4)</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('report')}
-            className={`flex-1 min-h-[44px] rounded-2xl text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'report'
                 ? 'bg-[#4A2511] text-white border-[#4A2511] shadow-sm'
                 : 'bg-white text-[#5C3118] border-[#E6C59C]'
             }`}
           >
-            <ClipboardCheck className="w-4 h-4" />
-            <span>Today&apos;s Report</span>
+            <ClipboardCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">Today&apos;s Report</span>
           </button>
         </div>
 
         {/* Live Spoken Chat Bubble (when Chef talks to staff or holds briefing) */}
         {chatPreview && (
-          <div className="mx-4 mt-3 rounded-2xl bg-gradient-to-r from-[#ECFDF5] to-[#FFFBEB] border border-[#6EE7B7] p-3 space-y-1.5">
+          <div className="mx-3.5 sm:mx-4 mt-3 rounded-2xl bg-gradient-to-r from-[#ECFDF5] to-[#FFFBEB] border border-[#6EE7B7] p-3 space-y-1.5 shrink-0">
             <div className="text-[11px] font-black text-[#065F46] flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 truncate">
                 <MessageCircle className="w-3.5 h-3.5 shrink-0" />
@@ -331,7 +331,7 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
         )}
 
         {/* Body */}
-        <div className="p-4 overflow-y-auto flex-1 space-y-3">
+        <div className="p-3.5 sm:p-4 pb-8 overflow-y-auto flex-1 min-h-0 space-y-3">
           {activeTab === 'report' ? (
             <div className="space-y-3">
               {/* Spoken Team Briefing CTA */}
@@ -448,16 +448,16 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
             </div>
           ) : (
             <>
-              <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 text-xs font-bold text-[#065F46] flex items-center justify-between gap-2">
+              <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 text-xs font-bold text-[#065F46] flex flex-col min-[380px]:flex-row min-[380px]:items-center justify-between gap-2">
                 <span>
                   Every hired worker knows all stations! Tap <strong>Team Help</strong> during baking for instant help.
                 </span>
                 <button
                   type="button"
                   onClick={handleBriefing}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-[#0F766E] text-white text-[11px] font-black shrink-0 flex items-center gap-1 cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-xl bg-[#0F766E] text-white text-xs font-black shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Volume2 className="w-3.5 h-3.5" />
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
                   <span>Briefing</span>
                 </button>
               </div>
@@ -598,6 +598,10 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
             </>
           )}
         </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none h-6 -mt-6 relative z-10 bg-gradient-to-t from-[#FFFDF8] via-[#FFFDF8]/80 to-transparent shrink-0"
+        />
       </div>
     </div>
   );

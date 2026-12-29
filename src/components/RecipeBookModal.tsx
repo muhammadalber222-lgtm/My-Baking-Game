@@ -44,8 +44,8 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/60 backdrop-blur-sm p-3 sm:p-4 pointer-events-auto">
-      <div className="w-full max-w-2xl max-h-[88vh] bg-[#FFFDF9] border-2 border-[#E5D2BC] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/60 backdrop-blur-sm safe-area-pad pointer-events-auto">
+      <div className="w-full max-w-2xl max-h-[min(88dvh,calc(100dvh-2rem))] bg-[#FFFDF9] border-2 border-[#E5D2BC] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 bg-gradient-to-r from-[#FFF7E2] via-[#FFF4E6] to-[#FEF3C7] border-b border-[#E5D2BC]">
           <div className="flex items-center gap-2.5 min-w-0">

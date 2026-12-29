@@ -910,7 +910,7 @@ export default function App() {
     (snapshot.phase === 'ORDER' || isGameplayPhase);
 
   return (
-    <main className="relative w-screen h-dvh overflow-hidden bg-[#231712]">
+    <main className="relative w-full max-w-full h-dvh overflow-hidden overflow-x-clip bg-[#231712]">
       {/* Full-Screen 60fps Interactive HTML5 Bakery Game Canvas */}
       <canvas
         ref={canvasRef}

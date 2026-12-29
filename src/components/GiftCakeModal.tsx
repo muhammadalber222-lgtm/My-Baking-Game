@@ -54,8 +54,8 @@ export const GiftCakeModal: React.FC<GiftCakeModalProps> = ({ defaultRecipeName,
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/65 backdrop-blur-sm p-3">
-      <div className="w-full max-w-md max-h-[90vh] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/65 backdrop-blur-sm safe-area-pad">
+      <div className="w-full max-w-md max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 py-3 bg-gradient-to-r from-[#FCE7F3] via-[#FEF3C7] to-[#FFEDD5] border-b border-[#E6C59C] flex items-center justify-between">
           <div className="flex items-center gap-2">

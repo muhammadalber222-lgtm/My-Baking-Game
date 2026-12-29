@@ -14,15 +14,18 @@ import {
   Heart,
   Lock,
   MapPin,
+  Menu,
   MessageSquareHeart,
   Mic,
   MicOff,
   Music,
   Palette,
+  PanelLeftClose,
   PawPrint,
   PhoneCall,
   Play,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
@@ -188,6 +191,16 @@ export function HubOverlay({
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
   const [shopTab, setShopTab] = useState<'equipment' | 'decorate' | 'flavors'>('equipment');
   const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth >= 1024
+  );
+  const [utilitiesOpen, setUtilitiesOpen] = useState(false);
+
+  const closeDrawerOnCompact = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setDrawerOpen(false);
+    }
+  };
 
   const todayKey = getTodayDateKey();
   const canClaimDailyBonus = save.dailyBonusClaimedDate !== todayKey;
@@ -223,123 +236,320 @@ export function HubOverlay({
   const selectedMapUnlocked = isVenueUnlocked(levelMapTab, save.highestStageUnlocked);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-pad sm:p-7">
-      {/* Slim Clean Top Utility Bar — overflow-proof even on narrow 360px mobile screens */}
-      <div className="pointer-events-auto flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
-        <div className="flex items-center gap-1.5 sm:gap-3.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-4 py-2 sm:py-2.5 shadow-sm min-w-0 shrink">
-          <div className="flex items-center gap-1 text-[#2B1D16] shrink-0">
-            <Coins className="w-4 h-4 text-[#C98A2E]" />
-            <span className="font-mono-num text-xs sm:text-sm font-bold">{save.coins}</span>
-            <span className="text-xs text-[#7D6352] hidden sm:inline">Coins</span>
-          </div>
-          <span className="text-[#D4BEA2]" aria-hidden="true">·</span>
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap">
-              Lv.{save.level}
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-pad sm:p-5 lg:p-6 overflow-x-clip">
+      {/* TOP HUD BAR — Zero-overlap flex layout with min-w-0, clean gaps & mobile utilities popover */}
+      <header className="pointer-events-auto relative z-30 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0 w-full">
+        {/* Left Zone: Drawer Toggle + Essential Bakery Stats */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              setUtilitiesOpen(false);
+              setDrawerOpen((prev) => !prev);
+            }}
+            aria-expanded={drawerOpen}
+            aria-label={drawerOpen ? 'Hide Bakery Menu' : 'Open Bakery Menu'}
+            title={drawerOpen ? 'Hide Bakery Menu' : 'Open Bakery Menu'}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-bold text-[#2B1D16] hover:bg-[#FFF2E0] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {drawerOpen ? (
+              <PanelLeftClose className="w-4 h-4 text-[#9A5A3A] shrink-0" />
+            ) : (
+              <Menu className="w-4 h-4 text-[#D94668] shrink-0" />
+            )}
+            <span className="hidden min-[380px]:inline">
+              {drawerOpen ? 'Hide' : 'Menu'}
             </span>
-            <div className="hidden min-[400px]:block w-12 sm:w-20 h-2 bg-[#EBDCC8] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#D94668] transition-all duration-300"
-                style={{ width: `${xpPct}%` }}
-              />
-            </div>
-          </div>
-          <span className="text-[#D4BEA2] hidden md:inline" aria-hidden="true">·</span>
-          <div className="hidden md:flex items-center gap-1.5 text-xs font-medium text-[#6E5646] whitespace-nowrap">
-            <Users className="w-3.5 h-3.5 text-[#9A5A3A]" />
-            <span>{waitingCustomersCount} Seated &amp; Waiting</span>
-          </div>
-        </div>
+          </button>
 
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <PWAInstallButton />
-          <button
-            type="button"
-            onClick={() => onOpenJukebox('songs')}
-            aria-label="Open Song List"
-            className="hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Music className={`w-4 h-4 ${save.musicMuted ? 'text-[#8C6D58] opacity-55' : 'text-[#D94668]'}`} />
-            <span className="hidden md:inline max-w-[110px] truncate">{activeTrack.title}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenJukebox('festivals')}
-            aria-label="Global Festivals and Offers"
-            className="hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Gift className="w-4 h-4 text-[#C81E3A]" />
-            <span className="hidden xl:inline">{activeFestival.name.split(' ')[0]}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenJukebox('themes')}
-            aria-label="Change Wallpapers, Festivals, and Songs"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2 sm:px-3 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Palette className="w-4 h-4 text-[#C97B4B]" />
-            <span className="hidden lg:inline">{activeTheme.name}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleVoice}
-            aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
-            title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
-            className="hidden min-[405px]:flex min-w-[44px] min-h-[44px] items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
-          >
-            {save.voiceMuted ? (
-              <MicOff className="w-4 h-4 text-[#8C6D58]" />
-            ) : (
-              <Mic className="w-4 h-4 text-[#1F8A5B]" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onCycleAudioMode}
-            aria-label="Cycle Audio Mode (Full, SFX Only, Mute)"
-            title={
-              save.audioMode === 'full'
-                ? 'Audio: Full'
-                : save.audioMode === 'sfx_only'
-                ? 'Audio: SFX Only'
-                : 'Audio: Muted'
-            }
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/94 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
-          >
-            {save.audioMode === 'mute' ? (
-              <VolumeX className="w-4 h-4 text-[#8C6D58]" />
-            ) : save.audioMode === 'sfx_only' ? (
-              <Volume1 className="w-4 h-4 text-[#D97706]" />
-            ) : (
-              <Volume2 className="w-4 h-4 text-[#D94668]" />
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Polished Patisserie Home Card — airy & compact so all 6 lounge seats & hero cake breathe cleanly */}
-      <div className="pointer-events-auto mt-auto sm:my-auto w-full max-w-[416px] max-h-[calc(100dvh-84px)] overflow-y-auto bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[11px] sm:text-xs font-bold flex items-center gap-1 truncate" style={{ color: activeVenue.accentColor }}>
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{activeVenue.name}</span>
-            </p>
-            <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#2B1D16] tracking-tight leading-tight">
-              Fafa Bakery
-            </h1>
-          </div>
-          <div className="text-right shrink-0">
-            <div className="font-mono-num text-[11px] sm:text-xs font-semibold text-[#6E5646]">
-              {save.ordersServed} served
+          <div className="flex items-center gap-1.5 sm:gap-2.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3.5 min-h-[44px] shadow-sm min-w-0 overflow-hidden">
+            <div className="flex items-center gap-1 text-[#2B1D16] shrink-0">
+              <Coins className="w-4 h-4 text-[#C98A2E] shrink-0" />
+              <span className="font-mono-num text-xs sm:text-sm font-bold whitespace-nowrap">
+                {save.coins}
+              </span>
+              <span className="text-xs text-[#7D6352] hidden xl:inline whitespace-nowrap">
+                Coins
+              </span>
             </div>
-            {save.bestStreak > 0 && (
-              <div className="font-mono-num text-[11px] text-[#9A6820]">
-                Streak {save.bestStreak}
+            <span className="text-[#D4BEA2] shrink-0" aria-hidden="true">·</span>
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+              <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap">
+                Lv.{save.level}
+              </span>
+              <div className="hidden md:block w-14 xl:w-20 h-2 bg-[#EBDCC8] rounded-full overflow-hidden shrink-0">
+                <div
+                  className="h-full bg-[#D94668] transition-all duration-300"
+                  style={{ width: `${xpPct}%` }}
+                />
               </div>
+            </div>
+            <span className="text-[#D4BEA2] hidden lg:inline shrink-0" aria-hidden="true">·</span>
+            <div className="hidden lg:flex items-center gap-1.5 text-xs font-medium text-[#6E5646] min-w-0 truncate">
+              <Users className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
+              <span className="truncate">{waitingCustomersCount} Seated &amp; Waiting</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Zone: Install + Desktop Utilities OR Clean Mobile Utilities Popover */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <PWAInstallButton />
+
+          {/* Desktop Inline Utility Controls (>= 1024px) */}
+          <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenJukebox('songs')}
+              aria-label="Open Song List"
+              title={`Music: ${activeTrack.title}`}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Music className={`w-4 h-4 shrink-0 ${save.musicMuted ? 'text-[#8C6D58] opacity-55' : 'text-[#D94668]'}`} />
+              <span className="hidden 2xl:inline max-w-[108px] truncate">{activeTrack.title}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenJukebox('festivals')}
+              aria-label="Global Festivals and Offers"
+              title={activeFestival.name}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Gift className="w-4 h-4 text-[#C81E3A] shrink-0" />
+              <span className="hidden 2xl:inline">{activeFestival.name.split(' ')[0]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenJukebox('themes')}
+              aria-label="Change Wallpapers, Festivals, and Songs"
+              title={`Theme: ${activeTheme.name}`}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Palette className="w-4 h-4 text-[#C97B4B] shrink-0" />
+              <span className="hidden xl:inline max-w-[96px] truncate">{activeTheme.name}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
+              title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+            >
+              {save.voiceMuted ? (
+                <MicOff className="w-4 h-4 text-[#8C6D58]" />
+              ) : (
+                <Mic className="w-4 h-4 text-[#1F8A5B]" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onCycleAudioMode}
+              aria-label="Cycle Audio Mode (Full, SFX Only, Mute)"
+              title={
+                save.audioMode === 'full'
+                  ? 'Audio: Full'
+                  : save.audioMode === 'sfx_only'
+                  ? 'Audio: SFX Only'
+                  : 'Audio: Muted'
+              }
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+            >
+              {save.audioMode === 'mute' ? (
+                <VolumeX className="w-4 h-4 text-[#8C6D58]" />
+              ) : save.audioMode === 'sfx_only' ? (
+                <Volume1 className="w-4 h-4 text-[#D97706]" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-[#D94668]" />
+              )}
+            </button>
+          </div>
+
+          {/* Mobile / Compact Utilities Popover Trigger (< 1024px) */}
+          <div className="relative flex lg:hidden items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => setUtilitiesOpen((prev) => !prev)}
+              aria-expanded={utilitiesOpen}
+              aria-label="Open Music, Theme, and Audio Controls"
+              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-all shadow-sm shrink-0 cursor-pointer ${
+                utilitiesOpen
+                  ? 'bg-[#2B1D16] text-[#FFFBF5] border-[#2B1D16]'
+                  : 'bg-[#FFFBF5]/95 backdrop-blur-md border-[#DFCBB0] text-[#2B1D16] hover:bg-[#FFF5E8]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+
+            {utilitiesOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close utilities menu"
+                  onClick={() => setUtilitiesOpen(false)}
+                  className="fixed inset-0 z-30 cursor-default"
+                />
+                <div
+                  role="dialog"
+                  aria-label="Bakery Utilities"
+                  className="panel-enter absolute top-[calc(100%+0.5rem)] right-0 z-40 w-[min(296px,calc(100vw-1.5rem))] rounded-2xl bg-[#FFFBF5] border border-[#DFCBB0] p-3 shadow-2xl space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EBDCC8]">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#5C4436] min-w-0">
+                      <Users className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
+                      <span className="truncate">{waitingCustomersCount} Seated &amp; Waiting</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setUtilitiesOpen(false)}
+                      aria-label="Close utilities"
+                      className="min-w-[44px] min-h-[44px] -my-1.5 -mr-1.5 flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUtilitiesOpen(false);
+                      onOpenJukebox('songs');
+                    }}
+                    className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] text-xs font-semibold text-[#2B1D16] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Music className={`w-4 h-4 shrink-0 ${save.musicMuted ? 'text-[#8C6D58]' : 'text-[#D94668]'}`} />
+                      <span className="truncate">{activeTrack.title}</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#9A5A3A] shrink-0">Songs</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUtilitiesOpen(false);
+                      onOpenJukebox('festivals');
+                    }}
+                    className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] text-xs font-semibold text-[#2B1D16] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Gift className="w-4 h-4 text-[#C81E3A] shrink-0" />
+                      <span className="truncate">{activeFestival.name}</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#9A5A3A] shrink-0">Offers</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUtilitiesOpen(false);
+                      onOpenJukebox('themes');
+                    }}
+                    className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] text-xs font-semibold text-[#2B1D16] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Palette className="w-4 h-4 text-[#C97B4B] shrink-0" />
+                      <span className="truncate">{activeTheme.name}</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#9A5A3A] shrink-0">Theme</span>
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={onToggleVoice}
+                      className="min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#FFF5E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] text-xs font-bold text-[#2B1D16] cursor-pointer"
+                    >
+                      {save.voiceMuted ? (
+                        <MicOff className="w-4 h-4 text-[#8C6D58] shrink-0" />
+                      ) : (
+                        <Mic className="w-4 h-4 text-[#1F8A5B] shrink-0" />
+                      )}
+                      <span>{save.voiceMuted ? 'Voice Off' : 'Voice On'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCycleAudioMode}
+                      className="min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#FFF5E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] text-xs font-bold text-[#2B1D16] cursor-pointer"
+                    >
+                      {save.audioMode === 'mute' ? (
+                        <VolumeX className="w-4 h-4 text-[#8C6D58] shrink-0" />
+                      ) : save.audioMode === 'sfx_only' ? (
+                        <Volume1 className="w-4 h-4 text-[#D97706] shrink-0" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-[#D94668] shrink-0" />
+                      )}
+                      <span>
+                        {save.audioMode === 'mute'
+                          ? 'Muted'
+                          : save.audioMode === 'sfx_only'
+                          ? 'SFX Only'
+                          : 'Full Sound'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
           </div>
         </div>
+      </header>
+
+      {/* Mobile Scrim when Left Drawer is expanded */}
+      {drawerOpen && (
+        <button
+          type="button"
+          aria-label="Close Bakery Menu Drawer"
+          onClick={() => setDrawerOpen(false)}
+          className="pointer-events-auto fixed inset-0 z-20 bg-[#231712]/35 backdrop-blur-[1px] lg:hidden cursor-default"
+        />
+      )}
+
+      {/* COLLAPSIBLE LEFT DRAWER / MENU PANEL — closed by default on phones, toggleable on desktop */}
+      <div className="pointer-events-none relative z-20 flex-1 min-h-0 flex items-end lg:items-center mt-2.5">
+        <aside
+          aria-hidden={!drawerOpen}
+          className={`w-[min(368px,calc(100vw-1.5rem))] sm:w-[376px] lg:w-[392px] max-h-full flex flex-col bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 ease-out ${
+            drawerOpen
+              ? 'pointer-events-auto translate-x-0 opacity-100'
+              : 'pointer-events-none -translate-x-[112%] opacity-0'
+          }`}
+        >
+          {/* Sticky Drawer Header */}
+          <div className="flex items-start justify-between gap-2 px-4 pt-3.5 pb-2.5 border-b border-[#EBDCC8] bg-[#FFFBF5] shrink-0">
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-bold flex items-center gap-1 truncate" style={{ color: activeVenue.accentColor }}>
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{activeVenue.name}</span>
+              </p>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#2B1D16] tracking-tight leading-tight">
+                Fafa Bakery
+              </h1>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="text-right">
+                <div className="font-mono-num text-[11px] sm:text-xs font-semibold text-[#6E5646]">
+                  {save.ordersServed} served
+                </div>
+                {save.bestStreak > 0 && (
+                  <div className="font-mono-num text-[11px] text-[#9A6820]">
+                    Streak {save.bestStreak}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Collapse Bakery Drawer"
+                className="min-w-[44px] min-h-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] active:scale-95 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4 lg:hidden" />
+                <PanelLeftClose className="w-4 h-4 hidden lg:block" />
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable Drawer Body with generous bottom padding & bottom scroll fade */}
+          <div className="relative flex-1 min-h-0 overflow-y-auto px-4 pt-2.5 pb-10">
 
         {/* Fafa Mascot Quick Helper Chip */}
         <div className="mt-2">
@@ -436,10 +646,13 @@ export function HubOverlay({
           </div>
           <button
             type="button"
-            onClick={() => setModal('levels')}
-            className="min-h-[44px] flex items-center gap-1 px-3 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FFFBF5] border border-[#D8C1A5] rounded-lg hover:bg-[#FFF2E0] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              setModal('levels');
+            }}
+            className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#3B2316] bg-[#F6E6D2] border border-[#D4AE82] rounded-xl hover:bg-[#EED9BE] active:scale-[0.97] transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Award className="w-3.5 h-3.5 text-[#D94668]" />
+            <Award className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
             <span>Levels</span>
           </button>
         </div>
@@ -459,8 +672,11 @@ export function HubOverlay({
           </div>
           <button
             type="button"
-            onClick={() => setModal('recipes')}
-            className="min-h-[44px] px-3 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FFFBF5] border border-[#D8C1A5] rounded-lg hover:bg-[#FFF2E0] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              setModal('recipes');
+            }}
+            className="min-h-[44px] px-3 py-2 text-xs font-bold text-[#3B2316] bg-[#F6E6D2] border border-[#D4AE82] rounded-xl hover:bg-[#EED9BE] active:scale-[0.97] transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
           >
             Flavors
           </button>
@@ -671,27 +887,73 @@ export function HubOverlay({
             <span aria-hidden="true">·</span>
             <span className="text-[#1F8A5B] font-medium">Offline Ready</span>
           </div>
-          <a
-            href="/privacy-policy.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 whitespace-nowrap"
-          >
-            Privacy
-          </a>
+            <a
+              href="/privacy-policy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 whitespace-nowrap"
+            >
+              Privacy
+            </a>
+          </div>
         </div>
+        {/* Subtle bottom scroll fade so last drawer items never look hard-clipped */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
+        />
+        </aside>
       </div>
 
-      {/* Bottom spacer for desktop visual balance */}
-      <div className="h-1 hidden sm:block" />
+      {/* Compact Quick-Play Bar when Left Drawer is collapsed — keeps full bakery floor & Pet Counter visible */}
+      {!drawerOpen && (
+        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex items-center gap-1.5 sm:gap-2 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-1.5 shadow-xl max-w-full">
+          <button
+            type="button"
+            onClick={() => onStartOrder(true)}
+            className="min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-xl shadow-sm transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>Serve · Lv.{activeLevelDef.level}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-[#3B2316] bg-[#F6E6D2] hover:bg-[#EED9BE] border border-[#D4AE82] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
+            <span>Bakery Menu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenPetCounter}
+            aria-label="Open Pet Treats Counter"
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-extrabold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
+              petOrdersCount > 0
+                ? 'bg-[#ECFDF5] border-[#10B981] text-[#065F46]'
+                : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1]'
+            }`}
+          >
+            <PawPrint className="w-4 h-4 text-[#059669] shrink-0" />
+            <span className="hidden min-[380px]:inline">Pets</span>
+            {petOrdersCount > 0 && (
+              <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#10B981] text-white">
+                {petOrdersCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* DAILY CHALLENGES & STREAK BONUS MODAL */}
       {modal === 'daily' && (
-        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs safe-area-pad modal-enter">
-          <div className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#EBDCC8]">
-              <div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16]">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs safe-area-pad modal-enter">
+          <div className="w-full max-w-md max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] truncate">
                   Daily Rewards &amp; Challenge
                 </h2>
                 <p className="text-xs text-[#7D6352] mt-0.5">
@@ -702,14 +964,14 @@ export function HubOverlay({
                 type="button"
                 onClick={() => setModal('none')}
                 aria-label="Close Daily Rewards"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 pb-10">
             {/* Daily Login Streak Bonus Card */}
-            <div className="mt-4 p-4 bg-[#FAF2E6] border border-[#E5D3BC] rounded-2xl space-y-3">
+            <div className="p-4 bg-[#FAF2E6] border border-[#E5D3BC] rounded-2xl space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="w-10 h-10 rounded-xl bg-[#FFF3D6] border border-[#E7C070] flex items-center justify-center text-[#C97B2B] shrink-0">
@@ -896,17 +1158,22 @@ export function HubOverlay({
                 )}
               </button>
             </div>
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
+            />
           </div>
         </div>
       )}
 
       {/* 45 CAREER LEVELS & 3 PROGRESSIVE VENUE MAPS MODAL */}
       {modal === 'levels' && (
-        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
-          <div className="w-full max-w-2xl max-h-[86vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#EBDCC8]">
-              <div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16]">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
+          <div className="w-full max-w-2xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] truncate">
                   World Maps &amp; Levels ({Math.min(save.highestStageUnlocked, CAREER_LEVELS.length)}/{CAREER_LEVELS.length})
                 </h2>
                 <p className="text-xs text-[#7D6352] mt-0.5 font-mono-num">
@@ -917,11 +1184,12 @@ export function HubOverlay({
                 type="button"
                 onClick={() => setModal('none')}
                 aria-label="Close Career Levels"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-3.5 pb-12">
 
             {/* 3 Progressive Venue Map Tabs */}
             <div className="mt-3.5 grid grid-cols-3 gap-1.5 p-1 bg-[#F3E5D3] rounded-xl">
@@ -1067,17 +1335,22 @@ export function HubOverlay({
                 );
               })}
             </div>
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none h-8 -mt-8 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
+            />
           </div>
         </div>
       )}
 
       {/* 10 CAKE FLAVORS / RECIPE BOOK MODAL */}
       {modal === 'recipes' && (
-        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs p-3.5 sm:p-4">
-          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#EBDCC8]">
-              <div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16]">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
+          <div className="w-full max-w-2xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] truncate">
                   Cake Flavors ({save.unlockedRecipes.length}/{RECIPE_ORDER.length})
                 </h2>
                 <p className="text-xs text-[#7D6352] mt-0.5">
@@ -1088,13 +1361,14 @@ export function HubOverlay({
                 type="button"
                 onClick={() => setModal('none')}
                 aria-label="Close Recipe Book"
-                className="p-2 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 pb-10">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {RECIPE_ORDER.map((id) => {
                 const recipe = RECIPES[id];
                 const unlocked = save.unlockedRecipes.includes(id);
@@ -1149,18 +1423,23 @@ export function HubOverlay({
                 );
               })}
             </div>
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
+            />
           </div>
         </div>
       )}
 
-      {/* REDESIGNED CLEAN 2-TAB UPGRADE SHOP MODAL */}
+      {/* REDESIGNED CLEAN 3-TAB UPGRADE SHOP MODAL */}
       {modal === 'shop' && (
-        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs p-3.5 sm:p-5">
-          <div className="w-full max-w-xl max-h-[86vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs safe-area-pad modal-enter">
+          <div className="w-full max-w-xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
             {/* Header + Coin Balance */}
-            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#EBDCC8]">
-              <div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16]">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#2B1D16] truncate">
                   Bakery Upgrade Shop
                 </h2>
                 <div className="flex items-center gap-1.5 text-xs text-[#7D6352] mt-0.5">
@@ -1177,11 +1456,12 @@ export function HubOverlay({
                 type="button"
                 onClick={() => setModal('none')}
                 aria-label="Close Upgrade Shop"
-                className="p-2 rounded-lg text-[#624B3D] hover:bg-[#F3E5D3] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#624B3D] hover:bg-[#F3E5D3] transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-3 pb-10">
 
             {/* Active Festival Shop Discount Callout */}
             {activeFestival.shopDiscountPct > 0 && (
@@ -1496,6 +1776,11 @@ export function HubOverlay({
                 )}
               </div>
             )}
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
+            />
           </div>
         </div>
       )}

@@ -2468,76 +2468,82 @@ export class BakingGameEngine {
         this.viewOffsetX = 16 + availW * 0.5 - 345 * this.viewScale;
         this.viewOffsetY = 44 + availH * 0.5 - 415 * this.viewScale;
       } else {
-        // HUB: keep full cozy bakery stage with hero display cake visible to the right of the left Home Card
-        const baseScale = Math.min(cssW / VIRTUAL_W, cssH / VIRTUAL_H);
-        this.viewScale = baseScale;
-        this.viewOffsetX = (cssW - VIRTUAL_W * this.viewScale) * 0.5;
-        this.viewOffsetY = (cssH - VIRTUAL_H * this.viewScale) * 0.5;
+        // HUB (Desktop): frame full cozy bakery floor, Waiting Lounge, chef, hero cake stand & Paw & Pet Patisserie cleanly below top HUD bar
+        const topInset = 44;
+        const availW = cssW;
+        const availH = Math.max(320, cssH - topInset);
+        const scale = Math.min(availW / VIRTUAL_W, availH / (VIRTUAL_H - 36));
+        this.viewScale = scale;
+        this.viewOffsetX = (cssW - VIRTUAL_W * scale) * 0.5;
+        this.viewOffsetY = topInset + (availH - (VIRTUAL_H - 36) * scale) * 0.5 - 18 * scale;
       }
     } else {
-      // Mobile Portrait: smart phase-focused zoom so bowl, oven, cake & toppings are 2x-2.8x larger!
-      let cx = 640;
-      let cy = 420;
-      let spanW = 540;
-      let spanH = 520;
-      let screenCenterY = cssH * 0.45;
+      // Mobile Portrait: smart phase-focused zoom so HUB scene stays open & gameplay stations stay 2x-2.8x larger
+      if (this.phase === 'HUB') {
+        // Drawer is collapsed by default on mobile: showcase Waiting Lounge (#1-#6), Chef, Cake Stand & Paw & Pet Patisserie cleanly between top bar and bottom Quick-Play strip
+        const topInset = 64;
+        const bottomInset = 84;
+        const openH = Math.max(260, cssH - topInset - bottomInset);
+        this.viewScale = Math.min((cssW * 0.96) / 836, openH / 540);
+        this.viewOffsetX = cssW * 0.5 - 865 * this.viewScale;
+        this.viewOffsetY = topInset + openH * 0.52 - 425 * this.viewScale;
+      } else {
+        let cx = 640;
+        let cy = 420;
+        let spanW = 540;
+        let spanH = 520;
+        let screenCenterY = cssH * 0.45;
 
-      switch (this.phase) {
-        case 'HUB':
-          cx = 920;
-          cy = 435;
-          spanW = 620;
-          spanH = 520;
-          screenCenterY = cssH * 0.25;
-          break;
-        case 'ORDER':
-          cx = 325;
-          cy = 345;
-          spanW = 460;
-          spanH = 440;
-          screenCenterY = cssH * 0.26;
-          break;
-        case 'PREP_MIX':
-          cx = 640;
-          cy = 442;
-          spanW = 540;
-          spanH = 520;
-          screenCenterY = cssH * 0.48;
-          break;
-        case 'POUR':
-          cx = 665;
-          cy = 420;
-          spanW = 540;
-          spanH = 480;
-          screenCenterY = cssH * 0.48;
-          break;
-        case 'BAKE':
-          cx = 650;
-          cy = 408;
-          spanW = 540;
-          spanH = 590;
-          screenCenterY = cssH * 0.45;
-          break;
-        case 'DECORATE':
-          cx = TURNTABLE_CENTER.x;
-          cy = TURNTABLE_CENTER.y;
-          spanW = 470;
-          spanH = 470;
-          screenCenterY = cssH * 0.46;
-          break;
-        case 'SERVE':
-          cx = 345;
-          cy = 435;
-          spanW = 475;
-          spanH = 490;
-          screenCenterY = cssH * 0.27;
-          break;
+        switch (this.phase) {
+          case 'ORDER':
+            cx = 325;
+            cy = 345;
+            spanW = 460;
+            spanH = 440;
+            screenCenterY = cssH * 0.26;
+            break;
+          case 'PREP_MIX':
+            cx = 640;
+            cy = 442;
+            spanW = 540;
+            spanH = 520;
+            screenCenterY = cssH * 0.48;
+            break;
+          case 'POUR':
+            cx = 665;
+            cy = 420;
+            spanW = 540;
+            spanH = 480;
+            screenCenterY = cssH * 0.48;
+            break;
+          case 'BAKE':
+            cx = 650;
+            cy = 408;
+            spanW = 540;
+            spanH = 590;
+            screenCenterY = cssH * 0.45;
+            break;
+          case 'DECORATE':
+            cx = TURNTABLE_CENTER.x;
+            cy = TURNTABLE_CENTER.y;
+            spanW = 470;
+            spanH = 470;
+            screenCenterY = cssH * 0.46;
+            break;
+          case 'SERVE':
+            cx = 345;
+            cy = 435;
+            spanW = 475;
+            spanH = 490;
+            screenCenterY = cssH * 0.27;
+            break;
+        }
+
+        const usableH = cssH * (this.phase === 'ORDER' || this.phase === 'SERVE' ? 0.44 : 0.72);
+        this.viewScale = Math.min((cssW * 0.94) / spanW, usableH / spanH);
+        this.viewOffsetX = cssW * 0.5 - cx * this.viewScale;
+        this.viewOffsetY = screenCenterY - cy * this.viewScale;
       }
-
-      const usableH = cssH * (this.phase === 'ORDER' || this.phase === 'SERVE' ? 0.44 : 0.72);
-      this.viewScale = Math.min((cssW * 0.94) / spanW, usableH / spanH);
-      this.viewOffsetX = cssW * 0.5 - cx * this.viewScale;
-      this.viewOffsetY = screenCenterY - cy * this.viewScale;
     }
 
     if (prevPortrait !== this.isPortrait) {

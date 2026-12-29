@@ -190,7 +190,7 @@ export function GameHUD({
       : PHASE_LABELS[snapshot.phase].full;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2 overflow-x-clip">
       {/* SLIM UNCROWDED TOP BAR — single compact row on laptops, overflow-proof at 360px */}
       <div className="pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 min-w-0">
         <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0 shrink">
