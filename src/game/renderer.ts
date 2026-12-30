@@ -32,6 +32,16 @@ import { VENUES, WALLPAPERS } from './worlds';
 export const VIRTUAL_W = 1280;
 export const VIRTUAL_H = 720;
 
+export interface SceneBubble {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  tone: 'warm' | 'happy' | 'urgent' | 'pet';
+  life: number;
+  maxLife: number;
+}
+
 export interface RenderState {
   time: number;
   phase: GamePhase;
@@ -44,6 +54,17 @@ export interface RenderState {
   lightingAccentId: LightingAccentId;
   feverActive: boolean;
   incomingCallRinging: boolean;
+  propBounce?: {
+    cake: number;
+    phone: number;
+    petStall: number;
+    shelf: number;
+    window: number;
+    booth: number;
+    boothSeatIdx: number;
+  };
+  actorBounce?: Record<string, number>;
+  sceneBubbles?: SceneBubble[];
   waitingCustomers: WaitingCustomer[];
   order: CustomerOrder | null;
   recipe: RecipeDef;
@@ -92,6 +113,49 @@ export interface RenderState {
   shiftEvent: ShiftEventId;
   petOrders: PetOrder[];
   kitchenActors: KitchenActorState[];
+}
+
+// Performance Safeguard: Single reusable offscreen canvas cache for static wall/tile & rich wood-grain counter layers.
+// Eliminates hundreds of per-frame pattern/plank draw calls on 360px-430px mobile GPUs with zero texture memory spikes.
+interface StaticLayerCache {
+  key: string;
+  canvas: HTMLCanvasElement;
+}
+let cachedWallLayer: StaticLayerCache | null = null;
+let cachedCounterLayer: StaticLayerCache | null = null;
+
+function getOrBuildStaticLayer(
+  slot: 'wall' | 'counter',
+  key: string,
+  w: number,
+  h: number,
+  painter: (offCtx: CanvasRenderingContext2D) => void
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const existing = slot === 'wall' ? cachedWallLayer : cachedCounterLayer;
+  if (existing && existing.key === key && existing.canvas.width === w && existing.canvas.height === h) {
+    return existing.canvas;
+  }
+  const canvas = existing?.canvas ?? document.createElement('canvas');
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const offCtx = canvas.getContext('2d');
+  if (!offCtx) return null;
+  offCtx.clearRect(0, 0, w, h);
+  painter(offCtx);
+  const next: StaticLayerCache = { key, canvas };
+  if (slot === 'wall') cachedWallLayer = next;
+  else cachedCounterLayer = next;
+  return canvas;
+}
+
+// Naturalistic human blink helper: brief ~135ms blink every ~3.8-4.5s (irregular per-character cadence)
+function isNaturalBlink(time: number, seed: number): boolean {
+  const period = 3.7 + (Math.abs(Math.sin(seed * 4.3)) * 1.3);
+  const phase = (time + seed * 1.73) % period;
+  return phase > period - 0.135;
 }
 
 // Color utilities
@@ -303,18 +367,25 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
       state.waitingCustomers,
       state.moodTime,
       state.counterStyleId,
-      state.lightingAccentId
+      state.lightingAccentId,
+      state.propBounce
     );
   }
 
   // Lifelike Head Chef & hired staff standing naturally behind the service counter (y <= 436)
   if (!isKitchenPhase) {
-    drawKitchenActors(ctx, state.time, state.kitchenActors);
+    drawKitchenActors(ctx, state.time, state.kitchenActors, state.actorBounce);
   }
 
   switch (state.phase) {
     case 'HUB':
-      drawHubDisplayCounter(ctx, state.time, state.incomingCallRinging);
+      drawHubDisplayCounter(
+        ctx,
+        state.time,
+        state.incomingCallRinging,
+        state.propBounce?.cake ?? 0,
+        state.propBounce?.phone ?? 0
+      );
       break;
     case 'ORDER':
       drawOrderCounterScene(ctx, state);
@@ -338,7 +409,15 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
 
   // Artisanal Walnut & Carrara Marble Pet Treats Counter in foreground right (front-of-house)
   if (!isKitchenPhase) {
-    drawPetTreatsCounter(ctx, state.time, state.petOrders);
+    drawPetTreatsCounter(ctx, state.time, state.petOrders, state.propBounce?.petStall ?? 0);
+    // Render crisp staff nameplates above counter lips so they stay legible & unobstructed
+    drawKitchenActorBadges(ctx, state.kitchenActors);
+    if (state.phase === 'HUB') {
+      drawStationStatusIndicators(ctx, state);
+    }
+    if (state.sceneBubbles && state.sceneBubbles.length > 0) {
+      drawSceneBubbles(ctx, state.sceneBubbles);
+    }
   }
 
   // Shift Event atmospheric tint (Warm Lamp golden glow / Rush Hour energetic rose-gold pulse)
@@ -832,10 +911,69 @@ function drawBakeryBackdrop(
   waitingCustomers: WaitingCustomer[],
   moodTime: MoodTimeId,
   counterStyleId: CounterStyleId,
-  lightingAccentId: LightingAccentId
+  lightingAccentId: LightingAccentId,
+  propBounce?: RenderState['propBounce']
 ): void {
-  // 1. Custom Wallpaper & Themed Interior Wall
-  drawWallpaperPattern(ctx, wallpaperId, theme);
+  // 1. Offscreen-Cached Custom Wallpaper, Soft Background Depth Veil & Wainscoting Base
+  const wallCacheKey = `${theme.id}|${wallpaperId}|${moodTime}`;
+  const wallImg = getOrBuildStaticLayer('wall', wallCacheKey, VIRTUAL_W, 450, (wctx) => {
+    drawWallpaperPattern(wctx, wallpaperId, theme);
+    // Subtle atmospheric depth veil softening far background wall so foreground stations pop forward
+    const depthVeil = wctx.createLinearGradient(0, 0, 0, 445);
+    depthVeil.addColorStop(
+      0,
+      theme.isNight ? 'rgba(18, 22, 42, 0.24)' : 'rgba(255, 246, 232, 0.16)'
+    );
+    depthVeil.addColorStop(
+      0.65,
+      theme.isNight ? 'rgba(16, 18, 34, 0.14)' : 'rgba(255, 243, 226, 0.08)'
+    );
+    depthVeil.addColorStop(1, 'rgba(42, 24, 14, 0.08)');
+    wctx.fillStyle = depthVeil;
+    wctx.fillRect(0, 0, VIRTUAL_W, 445);
+
+    // Subtle warm radial ambient spotlight from ceiling center
+    const ceilSpot = wctx.createRadialGradient(VIRTUAL_W * 0.56, 70, 30, VIRTUAL_W * 0.56, 180, 520);
+    ceilSpot.addColorStop(0, theme.isNight ? 'rgba(255, 224, 150, 0.11)' : 'rgba(255, 244, 214, 0.22)');
+    ceilSpot.addColorStop(1, 'rgba(255, 244, 214, 0)');
+    wctx.fillStyle = ceilSpot;
+    wctx.fillRect(0, 0, VIRTUAL_W, 445);
+
+    // Wainscoting subway tiles (cached once per theme change — huge mobile FPS win!)
+    const tileY = 294;
+    const tileH = 146;
+    wctx.fillStyle = theme.tileBg;
+    wctx.fillRect(0, tileY, VIRTUAL_W, tileH);
+    // Subtle vertical ceramic glaze gradient on tiles
+    const tileSheen = wctx.createLinearGradient(0, tileY, 0, tileY + tileH);
+    tileSheen.addColorStop(0, 'rgba(255, 255, 255, 0.12)');
+    tileSheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+    tileSheen.addColorStop(1, 'rgba(43, 25, 14, 0.12)');
+    wctx.fillStyle = tileSheen;
+    wctx.fillRect(0, tileY, VIRTUAL_W, tileH);
+
+    wctx.strokeStyle = theme.tileLine;
+    wctx.lineWidth = 1.4;
+    for (let row = 0; row < 6; row++) {
+      const y = tileY + row * 25;
+      wctx.beginPath();
+      wctx.moveTo(0, y);
+      wctx.lineTo(VIRTUAL_W, y);
+      wctx.stroke();
+      const offset = (row % 2) * 32;
+      for (let x = -32 + offset; x < VIRTUAL_W; x += 64) {
+        wctx.beginPath();
+        wctx.moveTo(x, y);
+        wctx.lineTo(x, y + 25);
+        wctx.stroke();
+      }
+    }
+  });
+  if (wallImg) {
+    ctx.drawImage(wallImg, 0, 0);
+  } else {
+    drawWallpaperPattern(ctx, wallpaperId, theme);
+  }
 
   // 1B. Venue-Specific Grand Architecture (Map 2 Restaurant / Map 3 Luxury Mall)
   if (venueId === 'luxury_mall') {
@@ -1125,6 +1263,24 @@ function drawBakeryBackdrop(
     }
   }
 
+  // Subtle diagonal window glass specular reflections inside panes
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.13)';
+  ctx.beginPath();
+  ctx.moveTo(winX + 24, winY + 12);
+  ctx.lineTo(winX + 68, winY + 12);
+  ctx.lineTo(winX + 18, winY + winH);
+  ctx.lineTo(winX - 10, winY + winH);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.beginPath();
+  ctx.moveTo(winX + 92, winY + 12);
+  ctx.lineTo(winX + 114, winY + 12);
+  ctx.lineTo(winX + 64, winY + winH);
+  ctx.lineTo(winX + 44, winY + winH);
+  ctx.closePath();
+  ctx.fill();
+
   // Window mullions
   ctx.strokeStyle = theme.windowMullion;
   ctx.lineWidth = 8;
@@ -1136,9 +1292,9 @@ function drawBakeryBackdrop(
   ctx.stroke();
   ctx.restore();
 
-  // Window outer trim
-  ctx.strokeStyle = theme.windowTrim;
-  ctx.lineWidth = 10;
+  // Recessed shadow around arched window reveal + outer trim
+  ctx.strokeStyle = 'rgba(38, 22, 14, 0.16)';
+  ctx.lineWidth = 15;
   ctx.beginPath();
   ctx.moveTo(winX, winY + winH);
   ctx.lineTo(winX, winY + 95);
@@ -1147,70 +1303,207 @@ function drawBakeryBackdrop(
   ctx.closePath();
   ctx.stroke();
 
-  // Soft diagonal window light shaft (tinted by mood!)
+  ctx.strokeStyle = theme.windowTrim;
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  // Crisp window sill ledge with contact shadow underneath
+  ctx.fillStyle = 'rgba(38, 22, 14, 0.22)';
+  roundRectPath(ctx, winX - 10, winY + winH + 6, winW + 20, 8, 4);
+  ctx.fill();
+  ctx.fillStyle = theme.windowTrim;
+  roundRectPath(ctx, winX - 12, winY + winH - 2, winW + 24, 11, 4);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 250, 240, 0.42)';
+  ctx.fillRect(winX - 8, winY + winH - 1, winW + 16, 2.5);
+
+  // Layered directional window light shafts (primary warm shaft + inner soft volumetric ray!)
   ctx.save();
-  const beamGrad = ctx.createLinearGradient(winX + 40, winY + 60, winX + 460, 560);
+  const beamGrad = ctx.createLinearGradient(winX + 40, winY + 60, winX + 490, 620);
   if (moodTime === 'golden_evening') {
-    beamGrad.addColorStop(0, 'rgba(255, 185, 102, 0.34)');
+    beamGrad.addColorStop(0, 'rgba(255, 192, 110, 0.34)');
+    beamGrad.addColorStop(0.55, 'rgba(255, 178, 92, 0.13)');
     beamGrad.addColorStop(1, 'rgba(255, 185, 102, 0)');
   } else if (moodTime === 'cozy_rainy') {
-    beamGrad.addColorStop(0, 'rgba(176, 206, 232, 0.18)');
+    beamGrad.addColorStop(0, 'rgba(182, 212, 238, 0.18)');
+    beamGrad.addColorStop(0.6, 'rgba(176, 206, 232, 0.06)');
     beamGrad.addColorStop(1, 'rgba(176, 206, 232, 0)');
   } else {
     beamGrad.addColorStop(0, theme.beamColor);
+    beamGrad.addColorStop(0.55, 'rgba(255, 244, 210, 0.11)');
     beamGrad.addColorStop(1, 'rgba(255, 246, 214, 0)');
   }
   ctx.fillStyle = beamGrad;
   ctx.beginPath();
-  ctx.moveTo(winX + 20, winY + 60);
-  ctx.lineTo(winX + winW, winY + 40);
-  ctx.lineTo(winX + winW + 260, 560);
-  ctx.lineTo(winX + 120, 560);
+  ctx.moveTo(winX + 16, winY + 60);
+  ctx.lineTo(winX + winW, winY + 38);
+  ctx.lineTo(winX + winW + 290, 620);
+  ctx.lineTo(winX + 115, 620);
+  ctx.closePath();
+  ctx.fill();
+
+  // Secondary narrower sunlit ribbon for directional crispness
+  const rayGrad = ctx.createLinearGradient(winX + 90, winY + 70, winX + 390, 520);
+  rayGrad.addColorStop(
+    0,
+    moodTime === 'golden_evening'
+      ? 'rgba(255, 224, 150, 0.24)'
+      : moodTime === 'cozy_rainy'
+      ? 'rgba(210, 230, 248, 0.1)'
+      : 'rgba(255, 250, 226, 0.2)'
+  );
+  rayGrad.addColorStop(1, 'rgba(255, 250, 226, 0)');
+  ctx.fillStyle = rayGrad;
+  ctx.beginPath();
+  ctx.moveTo(winX + 74, winY + 56);
+  ctx.lineTo(winX + 172, winY + 48);
+  ctx.lineTo(winX + 395, 520);
+  ctx.lineTo(winX + 265, 520);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 
-  // 3. Wooden Wall Shelf on Right Side with Pastry Cloche & Canisters
+  // Subtle glass shimmer pulse when player taps the bakery window to switch weather/time!
+  const winBounce = propBounce?.window ?? 0;
+  if (winBounce > 0) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 248, 220, ${(winBounce * 0.85).toFixed(3)})`;
+    ctx.lineWidth = 4 + winBounce * 3;
+    ctx.beginPath();
+    ctx.moveTo(winX, winY + winH);
+    ctx.lineTo(winX, winY + 95);
+    ctx.arc(winX + winW / 2, winY + 95, winW / 2, Math.PI, 0);
+    ctx.lineTo(winX + winW, winY + winH);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. Wooden Wall Shelf on Right Side with Pastry Cloche & Canisters (squash-and-stretch jiggle on tap!)
   const shelfX = 875;
   const shelfY = 178;
-  ctx.fillStyle = theme.shelfWood;
+  const shelfBounce = propBounce?.shelf ?? 0;
+  const shelfSpring = Math.sin(shelfBounce * Math.PI * 2.2) * shelfBounce;
+
+  // Grounded wall drop shadow beneath shelf & brackets
+  ctx.fillStyle = 'rgba(34, 18, 10, 0.16)';
+  roundRectPath(ctx, shelfX + 4, shelfY + 14, 326, 14, 6);
+  ctx.fill();
+
+  // Wooden shelf plank with subtle wood-grain bevel
+  const shelfGrad = ctx.createLinearGradient(shelfX, shelfY, shelfX, shelfY + 18);
+  shelfGrad.addColorStop(0, lerpColor(theme.shelfWood, '#FFF3DF', 0.18));
+  shelfGrad.addColorStop(0.45, theme.shelfWood);
+  shelfGrad.addColorStop(1, lerpColor(theme.shelfWood, '#24120A', 0.28));
+  ctx.fillStyle = shelfGrad;
   roundRectPath(ctx, shelfX, shelfY, 330, 18, 6);
   ctx.fill();
+  ctx.fillStyle = 'rgba(255, 248, 232, 0.28)';
+  ctx.fillRect(shelfX + 6, shelfY + 1.5, 318, 2.5);
   ctx.fillStyle = theme.shelfBracket;
   ctx.fillRect(shelfX + 34, shelfY + 18, 16, 26);
   ctx.fillRect(shelfX + 275, shelfY + 18, 16, 26);
 
-  // Glass cloche with mini cupcake
-  ctx.fillStyle = '#D9B68C';
-  ctx.fillRect(shelfX + 38, shelfY - 6, 76, 6);
+  // Glass cloche with mini cupcake, grounded contact shadow & crisp specular dome reflections
+  ctx.save();
+  ctx.translate(shelfX + 76, shelfY);
+  ctx.scale(1 + shelfSpring * 0.08, 1 - shelfSpring * 0.09);
+  ctx.translate(-(shelfX + 76), -shelfY);
+  // Contact shadow on wooden shelf
+  ctx.fillStyle = 'rgba(34, 18, 10, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(shelfX + 76, shelfY + 1, 40, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Walnut platter base
+  const platterGrad = ctx.createLinearGradient(shelfX + 38, shelfY - 6, shelfX + 114, shelfY - 6);
+  platterGrad.addColorStop(0, '#B99062');
+  platterGrad.addColorStop(0.5, '#E3C39B');
+  platterGrad.addColorStop(1, '#9E7346');
+  ctx.fillStyle = platterGrad;
+  roundRectPath(ctx, shelfX + 38, shelfY - 6, 76, 6.5, 3);
+  ctx.fill();
+  // Mini cupcake inside cloche
   ctx.fillStyle = '#E8A567';
   ctx.fillRect(shelfX + 58, shelfY - 26, 36, 20);
   ctx.fillStyle = '#F48FB1';
   ctx.beginPath();
   ctx.arc(shelfX + 76, shelfY - 28, 19, Math.PI, 0);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+  // Hand-blown glass dome + specular highlight arc + glass finial knob
+  const domeGrad = ctx.createRadialGradient(
+    shelfX + 64,
+    shelfY - 26,
+    4,
+    shelfX + 76,
+    shelfY - 12,
+    38
+  );
+  domeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.44)');
+  domeGrad.addColorStop(0.65, 'rgba(255, 252, 246, 0.14)');
+  domeGrad.addColorStop(1, 'rgba(210, 224, 232, 0.34)');
+  ctx.fillStyle = domeGrad;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(shelfX + 76, shelfY - 6, 35, Math.PI, 0);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  // Glass finial knob
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.beginPath();
+  ctx.arc(shelfX + 76, shelfY - 44, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Curved specular reflection highlight on dome glass
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(shelfX + 76, shelfY - 6, 28, Math.PI * 1.12, Math.PI * 1.42);
+  ctx.stroke();
+  ctx.restore();
 
-  // Ceramic canisters
+  // Glazed ceramic canisters (staggered lid hop, shaded cylinder volume & specular ceramic sheen)
   const canisters = [
     { x: shelfX + 145, w: 46, h: 64, color: '#E8D8C3', lid: theme.awningA },
     { x: shelfX + 204, w: 42, h: 52, color: '#D6E4DA', lid: theme.shelfWood },
     { x: shelfX + 258, w: 44, h: 72, color: '#F3D6D2', lid: theme.awningA },
   ];
-  canisters.forEach((c) => {
-    ctx.fillStyle = c.color;
+  canisters.forEach((c, idx) => {
+    const j = Math.sin(shelfBounce * Math.PI * 2.4 + idx * 0.7) * shelfBounce;
+    const lidLift = shelfBounce > 0 ? Math.max(0, Math.sin(shelfBounce * Math.PI * 2 + idx * 0.5)) * 7 : 0;
+    ctx.save();
+    ctx.translate(c.x + c.w / 2, shelfY);
+    ctx.scale(1 + j * 0.09, 1 - j * 0.1);
+    ctx.translate(-(c.x + c.w / 2), -shelfY);
+    // Grounded contact shadow on shelf
+    ctx.fillStyle = 'rgba(34, 18, 10, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(c.x + c.w / 2, shelfY + 1, c.w * 0.54, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Cylindrical shaded ceramic body
+    const jarGrad = ctx.createLinearGradient(c.x, shelfY - c.h, c.x + c.w, shelfY - c.h);
+    jarGrad.addColorStop(0, lerpColor(c.color, '#FFFFFF', 0.26));
+    jarGrad.addColorStop(0.5, c.color);
+    jarGrad.addColorStop(1, lerpColor(c.color, '#4A3022', 0.24));
+    ctx.fillStyle = jarGrad;
     roundRectPath(ctx, c.x, shelfY - c.h, c.w, c.h, 8);
     ctx.fill();
-    ctx.fillStyle = c.lid;
-    roundRectPath(ctx, c.x - 3, shelfY - c.h - 8, c.w + 6, 12, 5);
+    // Ceramic glaze specular streak
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    roundRectPath(ctx, c.x + 6, shelfY - c.h + 8, 5, c.h - 16, 2.5);
     ctx.fill();
+    // Shadow under lid overhang
+    ctx.fillStyle = 'rgba(34, 18, 10, 0.18)';
+    ctx.fillRect(c.x, shelfY - c.h + 3, c.w, 4);
+    // Lid with rounded highlight
+    ctx.fillStyle = c.lid;
+    roundRectPath(ctx, c.x - 3, shelfY - c.h - 8 - lidLift, c.w + 6, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    roundRectPath(ctx, c.x + 1, shelfY - c.h - 6.5 - lidLift, c.w - 2, 3, 2);
+    ctx.fill();
+    ctx.restore();
   });
 
   // 4. Striped Café Awning Scallops Across Top Edge (Bakery Shop Map 1)
@@ -1352,122 +1645,181 @@ function drawBakeryBackdrop(
   // 4B. Active Global Cultural/National Festival Decorations & Arrangements!
   drawFestivalDecorations(ctx, time, festivalId);
 
-  // 5. Expanded Lounge Wainscoting & Tile Strip Behind the Big 6-Seat Waiting Hall
-  const tileY = 294;
-  const tileH = 146;
-  ctx.fillStyle = theme.tileBg;
-  ctx.fillRect(0, tileY, VIRTUAL_W, tileH);
-  ctx.strokeStyle = theme.tileLine;
-  ctx.lineWidth = 1.5;
-  for (let row = 0; row < 6; row++) {
-    const y = tileY + row * 25;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(VIRTUAL_W, y);
-    ctx.stroke();
-    const offset = (row % 2) * 32;
-    for (let x = -32 + offset; x < VIRTUAL_W; x += 64) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 25);
-      ctx.stroke();
-    }
-  }
+  // 5. (Wainscoting subway tiles are already baked into the cached wall layer above!)
 
   // 6. BIGGER 6-SEAT LINE-WISE CUSTOMER WAITING LOUNGE (Front-of-House ONLY!)
-  drawCustomerWaitingLounge(ctx, time, phase, theme, venueId, waitingCustomers);
+  drawCustomerWaitingLounge(
+    ctx,
+    time,
+    phase,
+    theme,
+    venueId,
+    waitingCustomers,
+    propBounce?.booth ?? 0,
+    propBounce?.boothSeatIdx ?? -1
+  );
 
   // 7. Theme-Specific Floating Ambient Motes (Sakura petals, sunlit dust, fireflies, leaves, snowflakes)
   drawThemeAmbientParticles(ctx, time, theme);
 
-  // 8. Warm Wooden / Marble / Cosmetic Countertop (lower 39% of screen)
+  // 8. Offscreen-Cached Rich Wood-Grain / Marble / Velvet Countertop (lower 39% of screen)
   const counterTopY = 435;
-  const counterGrad = ctx.createLinearGradient(0, counterTopY, 0, VIRTUAL_H);
-  if (counterStyleId === 'marble_luxe' || (counterStyleId === 'warm_oak' && venueId === 'luxury_mall')) {
-    counterGrad.addColorStop(0, '#FAF8F5');
-    counterGrad.addColorStop(0.25, '#EFECE6');
-    counterGrad.addColorStop(0.85, '#DDD6CA');
-    counterGrad.addColorStop(1, '#C5BCB0');
-  } else if (counterStyleId === 'gingham_rose') {
-    counterGrad.addColorStop(0, '#FFF5F8');
-    counterGrad.addColorStop(1, '#FDE2EB');
-  } else if (counterStyleId === 'royal_velvet') {
-    counterGrad.addColorStop(0, '#7B2440');
-    counterGrad.addColorStop(0.35, '#5D1A30');
-    counterGrad.addColorStop(1, '#3D1020');
-  } else if (venueId === 'grand_restaurant') {
-    counterGrad.addColorStop(0, '#7C4B32');
-    counterGrad.addColorStop(0.2, '#623722');
-    counterGrad.addColorStop(0.85, '#4A2717');
-    counterGrad.addColorStop(1, '#361B0F');
-  } else {
-    counterGrad.addColorStop(0, theme.counterTop);
-    counterGrad.addColorStop(0.12, theme.counterMid);
-    counterGrad.addColorStop(0.85, theme.counterDark);
-    counterGrad.addColorStop(1, theme.counterEdge);
-  }
-  ctx.fillStyle = counterGrad;
-  ctx.fillRect(0, counterTopY, VIRTUAL_W, VIRTUAL_H - counterTopY);
-
-  // Cosmetic Countertop Patterns (Gingham cloth, Velvet gold trim, or Marble veins)
-  if (counterStyleId === 'gingham_rose') {
-    ctx.save();
-    ctx.fillStyle = 'rgba(232, 121, 158, 0.22)';
-    const sq = 44;
-    for (let y = counterTopY; y < VIRTUAL_H; y += sq) {
-      for (let x = 0; x < VIRTUAL_W; x += sq * 2) {
-        const shift = ((Math.floor((y - counterTopY) / sq) % 2) * sq);
-        ctx.fillRect(x + shift, y, sq, sq);
+  const counterH = VIRTUAL_H - counterTopY;
+  const counterCacheKey = `${theme.id}|${venueId}|${counterStyleId}|${moodTime}`;
+  const counterImg = getOrBuildStaticLayer(
+    'counter',
+    counterCacheKey,
+    VIRTUAL_W,
+    counterH,
+    (cctx) => {
+      const counterGrad = cctx.createLinearGradient(0, 0, 0, counterH);
+      if (
+        counterStyleId === 'marble_luxe' ||
+        (counterStyleId === 'warm_oak' && venueId === 'luxury_mall')
+      ) {
+        counterGrad.addColorStop(0, '#FAF8F5');
+        counterGrad.addColorStop(0.25, '#EFECE6');
+        counterGrad.addColorStop(0.85, '#DDD6CA');
+        counterGrad.addColorStop(1, '#C5BCB0');
+      } else if (counterStyleId === 'gingham_rose') {
+        counterGrad.addColorStop(0, '#FFF5F8');
+        counterGrad.addColorStop(1, '#FDE2EB');
+      } else if (counterStyleId === 'royal_velvet') {
+        counterGrad.addColorStop(0, '#7B2440');
+        counterGrad.addColorStop(0.35, '#5D1A30');
+        counterGrad.addColorStop(1, '#3D1020');
+      } else if (venueId === 'grand_restaurant') {
+        counterGrad.addColorStop(0, '#7C4B32');
+        counterGrad.addColorStop(0.2, '#623722');
+        counterGrad.addColorStop(0.85, '#4A2717');
+        counterGrad.addColorStop(1, '#361B0F');
+      } else {
+        counterGrad.addColorStop(0, theme.counterTop);
+        counterGrad.addColorStop(0.14, theme.counterMid);
+        counterGrad.addColorStop(0.84, theme.counterDark);
+        counterGrad.addColorStop(1, theme.counterEdge);
       }
-    }
-    // Delicate cream lace scallop border
-    ctx.fillStyle = '#FFFFFF';
-    for (let sx = 0; sx < VIRTUAL_W; sx += 28) {
-      ctx.beginPath();
-      ctx.arc(sx + 14, counterTopY + 12, 12, 0, Math.PI);
-      ctx.fill();
-    }
-    ctx.restore();
-  } else if (counterStyleId === 'royal_velvet') {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(234, 179, 8, 0.65)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(18, counterTopY + 16, VIRTUAL_W - 36, VIRTUAL_H - counterTopY - 28);
-    ctx.restore();
-  } else if (counterStyleId === 'marble_luxe') {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(202, 168, 102, 0.28)';
-    ctx.lineWidth = 2.2;
-    for (let i = 0; i < 4; i++) {
-      const sy = counterTopY + 42 + i * 64;
-      ctx.beginPath();
-      ctx.moveTo(0, sy);
-      ctx.bezierCurveTo(360, sy + 24, 880, sy - 22, VIRTUAL_W, sy + 12);
-      ctx.stroke();
-    }
-    ctx.restore();
-  } else {
-    // Wood plank subtle grain lines
-    ctx.strokeStyle = 'rgba(42, 22, 10, 0.14)';
-    ctx.lineWidth = 2;
-    for (let y = counterTopY + 42; y < VIRTUAL_H; y += 52) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(VIRTUAL_W, y);
-      ctx.stroke();
-    }
-  }
+      cctx.fillStyle = counterGrad;
+      cctx.fillRect(0, 0, VIRTUAL_W, counterH);
 
-  // Countertop beveled edge highlight
-  ctx.fillStyle =
-    counterStyleId === 'marble_luxe' || counterStyleId === 'royal_velvet' || venueId === 'luxury_mall'
-      ? '#EAB308'
-      : counterStyleId === 'gingham_rose'
-      ? '#F48FB1'
-      : theme.counterHighlight;
-  ctx.fillRect(0, counterTopY, VIRTUAL_W, 8);
-  ctx.fillStyle = 'rgba(43, 29, 22, 0.2)';
-  ctx.fillRect(0, counterTopY + 8, VIRTUAL_W, 4);
+      if (counterStyleId === 'gingham_rose') {
+        cctx.fillStyle = 'rgba(232, 121, 158, 0.22)';
+        const sq = 44;
+        for (let y = 0; y < counterH; y += sq) {
+          for (let x = 0; x < VIRTUAL_W; x += sq * 2) {
+            const shift = (Math.floor(y / sq) % 2) * sq;
+            cctx.fillRect(x + shift, y, sq, sq);
+          }
+        }
+        cctx.fillStyle = '#FFFFFF';
+        for (let sx = 0; sx < VIRTUAL_W; sx += 28) {
+          cctx.beginPath();
+          cctx.arc(sx + 14, 12, 12, 0, Math.PI);
+          cctx.fill();
+        }
+      } else if (counterStyleId === 'royal_velvet') {
+        cctx.strokeStyle = 'rgba(234, 179, 8, 0.65)';
+        cctx.lineWidth = 3;
+        cctx.strokeRect(18, 16, VIRTUAL_W - 36, counterH - 28);
+      } else if (counterStyleId === 'marble_luxe') {
+        cctx.strokeStyle = 'rgba(202, 168, 102, 0.28)';
+        cctx.lineWidth = 2.2;
+        for (let i = 0; i < 4; i++) {
+          const sy = 42 + i * 64;
+          cctx.beginPath();
+          cctx.moveTo(0, sy);
+          cctx.bezierCurveTo(360, sy + 24, 880, sy - 22, VIRTUAL_W, sy + 12);
+          cctx.stroke();
+        }
+      } else {
+        // Rich organic oak/walnut wood-grain plank seams + subtle flowing grain fibers + knots (cached once!)
+        const plankH = 54;
+        for (let p = 0; p < 6; p++) {
+          const py = 40 + p * plankH;
+          // Plank seam groove + subtle top catchlight
+          cctx.strokeStyle = 'rgba(32, 15, 6, 0.2)';
+          cctx.lineWidth = 1.8;
+          cctx.beginPath();
+          cctx.moveTo(0, py);
+          cctx.lineTo(VIRTUAL_W, py);
+          cctx.stroke();
+          cctx.strokeStyle = 'rgba(255, 232, 198, 0.1)';
+          cctx.lineWidth = 1.2;
+          cctx.beginPath();
+          cctx.moveTo(0, py + 2);
+          cctx.lineTo(VIRTUAL_W, py + 2);
+          cctx.stroke();
+
+          // Staggered vertical plank end-joints
+          const jointX = 210 + ((p * 337) % 860);
+          cctx.strokeStyle = 'rgba(32, 15, 6, 0.15)';
+          cctx.lineWidth = 1.4;
+          cctx.beginPath();
+          cctx.moveTo(jointX, Math.max(10, py - plankH));
+          cctx.lineTo(jointX, py);
+          cctx.stroke();
+
+          // Organic wavy wood-grain fibers within each plank
+          for (let g = 0; g < 3; g++) {
+            const gy = py - plankH + 13 + g * 14;
+            if (gy < 10) continue;
+            cctx.strokeStyle = g % 2 === 0 ? 'rgba(42, 20, 9, 0.085)' : 'rgba(255, 234, 202, 0.065)';
+            cctx.lineWidth = 1.1;
+            cctx.beginPath();
+            cctx.moveTo(0, gy);
+            cctx.bezierCurveTo(
+              320,
+              gy + Math.sin(p * 1.7 + g) * 6,
+              860,
+              gy - Math.cos(p * 1.3 + g) * 5,
+              VIRTUAL_W,
+              gy + (g - 1) * 2
+            );
+            cctx.stroke();
+          }
+        }
+      }
+
+      // Soft warm directional sunlight reflection pool cast from the bakery window across the polished counter
+      const reflectPool = cctx.createRadialGradient(390, 68, 22, 430, 108, 360);
+      reflectPool.addColorStop(
+        0,
+        moodTime === 'golden_evening'
+          ? 'rgba(255, 210, 138, 0.24)'
+          : moodTime === 'cozy_rainy'
+          ? 'rgba(204, 228, 248, 0.11)'
+          : 'rgba(255, 248, 224, 0.2)'
+      );
+      reflectPool.addColorStop(1, 'rgba(255, 248, 224, 0)');
+      cctx.fillStyle = reflectPool;
+      cctx.fillRect(0, 0, VIRTUAL_W, counterH);
+
+      // Soft overhead specular varnish reflection along front-mid counter strip
+      const varnishGrad = cctx.createLinearGradient(0, 12, 0, 82);
+      varnishGrad.addColorStop(0, 'rgba(255, 250, 240, 0.14)');
+      varnishGrad.addColorStop(1, 'rgba(255, 250, 240, 0)');
+      cctx.fillStyle = varnishGrad;
+      cctx.fillRect(0, 12, VIRTUAL_W, 70);
+
+      // Countertop beveled edge highlight + crisp under-lip shadow
+      cctx.fillStyle =
+        counterStyleId === 'marble_luxe' ||
+        counterStyleId === 'royal_velvet' ||
+        venueId === 'luxury_mall'
+          ? '#EAB308'
+          : counterStyleId === 'gingham_rose'
+          ? '#F48FB1'
+          : theme.counterHighlight;
+      cctx.fillRect(0, 0, VIRTUAL_W, 8);
+      cctx.fillStyle = 'rgba(255, 252, 244, 0.32)';
+      cctx.fillRect(0, 0, VIRTUAL_W, 2);
+      cctx.fillStyle = 'rgba(32, 16, 10, 0.24)';
+      cctx.fillRect(0, 8, VIRTUAL_W, 5);
+    }
+  );
+  if (counterImg) {
+    ctx.drawImage(counterImg, 0, counterTopY);
+  }
 
   // 9. Mood / Time-of-Day Ambient Lighting Overlay across Front-of-House
   if (moodTime === 'golden_evening') {
@@ -1818,22 +2170,27 @@ function drawCustomerWaitingLounge(
   phase: GamePhase,
   theme: BakeryThemeDef,
   venueId: VenueId,
-  waitingCustomers: WaitingCustomer[]
+  waitingCustomers: WaitingCustomer[],
+  boothBounce = 0,
+  boothSeatIdx = -1
 ): void {
-  // Single clean, architectural 6-Seat Banquette Waiting Lounge!
-  // Starts at x=466 so HubOverlay (ends ~446) AND Order/Serve counter guest (ends ~450) NEVER collide with Seat #1.
+  // Recessed architectural 6-Seat Banquette Waiting Lounge positioned cleanly BEHIND the staff service lane
+  // Elevated perspective (backTopY=278, tableY=358) + oak/brass partition rail at y=388 ensures seated guests
+  // remain naturally behind booths/tables and NEVER poke or clip through foreground staff sprites.
   const startX = 532;
   const stepX = 132;
   const seatCount = 6;
   const banquetteLeft = startX - stepX / 2; // 466
   const banquetteW = stepX * seatCount; // 792 -> ends at 1258
-  const backTopY = 310;
-  const seatY = 376;
-  const tableY = 400;
+  const chairRailY = 264;
+  const backTopY = 278;
+  const seatY = 334;
+  const tableY = 358;
+  const partitionY = 388;
 
   ctx.save();
 
-  // 1. Subtle Lounge Floor Depth & Crisp Horizontal Chair-Rail Molding
+  // 1. Subtle Recessed Lounge Floor Depth & Crisp Horizontal Chair-Rail Molding
   ctx.fillStyle =
     venueId === 'luxury_mall'
       ? 'rgba(196, 162, 92, 0.11)'
@@ -1842,17 +2199,17 @@ function drawCustomerWaitingLounge(
       : theme.isNight
       ? 'rgba(18, 20, 34, 0.28)'
       : 'rgba(92, 58, 36, 0.07)';
-  ctx.fillRect(0, 294, VIRTUAL_W, 141);
+  ctx.fillRect(0, chairRailY + 2, VIRTUAL_W, partitionY - chairRailY);
 
   // Clean horizontal wainscoting chair-rail separating upper wall from seating lounge
   ctx.fillStyle = venueId === 'luxury_mall' ? '#D4A14E' : theme.seatWood;
-  ctx.fillRect(0, 291, VIRTUAL_W, 6);
+  ctx.fillRect(0, chairRailY, VIRTUAL_W, 5);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.fillRect(0, 291, VIRTUAL_W, 2);
+  ctx.fillRect(0, chairRailY, VIRTUAL_W, 1.8);
 
   // Small classy brass "WAITING LOUNGE" plaque neatly centered on the rail (zero overlap!)
   ctx.fillStyle = venueId === 'luxury_mall' ? '#1E1B2E' : '#3E2723';
-  roundRectPath(ctx, banquetteLeft + banquetteW / 2 - 86, 276, 172, 20, 6);
+  roundRectPath(ctx, banquetteLeft + banquetteW / 2 - 88, chairRailY - 14, 176, 20, 6);
   ctx.fill();
   ctx.strokeStyle = '#D4A14E';
   ctx.lineWidth = 1.4;
@@ -1860,9 +2217,9 @@ function drawCustomerWaitingLounge(
   ctx.fillStyle = '#FEF3C7';
   ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('WAITING LOUNGE · LINE #1–#6', banquetteLeft + banquetteW / 2, 289.5);
+  ctx.fillText('WAITING LOUNGE · LINE #1–#6', banquetteLeft + banquetteW / 2, chairRailY - 0.5);
 
-  // 2. Continuous Tailored Upholstered Banquette Backrest Frame (neat, cohesive café sofa!)
+  // 2. Continuous Tailored Upholstered Banquette Backrest Frame (recessed café sofa!)
   const woodColor = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
   const cushionColor =
     venueId === 'luxury_mall'
@@ -1875,61 +2232,76 @@ function drawCustomerWaitingLounge(
 
   // Soft floor drop shadow under banquette
   ctx.fillStyle = 'rgba(32, 18, 12, 0.14)';
-  roundRectPath(ctx, banquetteLeft - 4, backTopY + 84, banquetteW + 8, 18, 8);
+  roundRectPath(ctx, banquetteLeft - 4, backTopY + 72, banquetteW + 8, 16, 8);
   ctx.fill();
 
   // Outer wooden/brass banquette frame
   ctx.fillStyle = woodColor;
-  roundRectPath(ctx, banquetteLeft - 6, backTopY, banquetteW + 12, 88, 14);
+  roundRectPath(ctx, banquetteLeft - 6, backTopY, banquetteW + 12, 76, 12);
   ctx.fill();
 
   // Inner plush continuous cushion gradient
-  const cushGrad = ctx.createLinearGradient(0, backTopY + 8, 0, backTopY + 82);
+  const cushGrad = ctx.createLinearGradient(0, backTopY + 7, 0, backTopY + 70);
   cushGrad.addColorStop(0, cushionHighlight);
   cushGrad.addColorStop(0.28, cushionColor);
   cushGrad.addColorStop(1, cushionShadow);
   ctx.fillStyle = cushGrad;
-  roundRectPath(ctx, banquetteLeft + 2, backTopY + 8, banquetteW - 4, 74, 10);
+  roundRectPath(ctx, banquetteLeft + 2, backTopY + 7, banquetteW - 4, 64, 9);
   ctx.fill();
 
   // Subtle top highlight piping along banquette crest
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.moveTo(banquetteLeft + 14, backTopY + 13);
-  ctx.lineTo(banquetteLeft + banquetteW - 14, backTopY + 13);
+  ctx.moveTo(banquetteLeft + 14, backTopY + 12);
+  ctx.lineTo(banquetteLeft + banquetteW - 14, backTopY + 12);
   ctx.stroke();
 
   // Clean wooden/brass booth bay dividers + subtle quilted tufting per bay
   for (let i = 0; i < seatCount; i++) {
     const sx = startX + i * stepX;
+    const occupant = waitingCustomers[i];
+    const isVipSeat = Boolean(occupant?.isVip);
+    const isUrgentSeat = Boolean(occupant && occupant.waitSec >= 42);
 
-    // Gentle warm highlight behind Seat #1 ("NEXT UP")
-    if (i === 0) {
-      ctx.fillStyle = 'rgba(252, 211, 77, 0.14)';
-      roundRectPath(ctx, sx - stepX / 2 + 4, backTopY + 10, stepX - 8, 70, 8);
+    // Warm gold glow behind VIP seat, soft amber behind #1 NEXT or urgent seat
+    if (isVipSeat) {
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.24)';
+      roundRectPath(ctx, sx - stepX / 2 + 4, backTopY + 9, stepX - 8, 60, 7);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(234, 179, 8, 0.65)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (isUrgentSeat) {
+      const pulse = 0.14 + Math.sin(time * 3.8 + i) * 0.06;
+      ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
+      roundRectPath(ctx, sx - stepX / 2 + 4, backTopY + 9, stepX - 8, 60, 7);
+      ctx.fill();
+    } else if (i === 0) {
+      ctx.fillStyle = 'rgba(252, 211, 77, 0.13)';
+      roundRectPath(ctx, sx - stepX / 2 + 4, backTopY + 9, stepX - 8, 60, 7);
       ctx.fill();
     }
 
     // Subtle channel stitching inside each seat bay
     ctx.strokeStyle = 'rgba(26, 13, 10, 0.16)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(sx - 23, backTopY + 16);
-    ctx.lineTo(sx - 23, backTopY + 72);
-    ctx.moveTo(sx + 23, backTopY + 16);
-    ctx.lineTo(sx + 23, backTopY + 72);
+    ctx.moveTo(sx - 23, backTopY + 14);
+    ctx.lineTo(sx - 23, backTopY + 62);
+    ctx.moveTo(sx + 23, backTopY + 14);
+    ctx.lineTo(sx + 23, backTopY + 62);
     ctx.stroke();
 
     // Brass / oak armrest divider between bays
     if (i > 0) {
       const divX = banquetteLeft + i * stepX;
       ctx.fillStyle = woodColor;
-      roundRectPath(ctx, divX - 4, backTopY + 4, 8, 82, 4);
+      roundRectPath(ctx, divX - 4, backTopY + 3, 8, 72, 4);
       ctx.fill();
       ctx.fillStyle = '#E6C27A';
       ctx.beginPath();
-      ctx.arc(divX, backTopY + 8, 3, 0, Math.PI * 2);
+      ctx.arc(divX, backTopY + 7, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1937,156 +2309,224 @@ function drawCustomerWaitingLounge(
   // Neat single brass queue stanchion post cleanly to the LEFT of Seat #1 (zero overlap!)
   const postX = banquetteLeft - 14;
   ctx.fillStyle = '#D4A14E';
-  ctx.fillRect(postX - 2.5, 388, 5, 46);
+  ctx.fillRect(postX - 2.5, 344, 5, 44);
   ctx.beginPath();
-  ctx.arc(postX, 386, 5, 0, Math.PI * 2);
+  ctx.arc(postX, 342, 4.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // 3. Seated Guests + Crisp Individual Bistro Tables (#1 NEXT -> #6)
+  // 3. Seated Guests strictly clipped inside their booth bay & behind their tabletop + Individual Bistro Tables
   for (let i = 0; i < seatCount; i++) {
     const sx = startX + i * stepX;
     const occupant = waitingCustomers[i];
     const isNext = i === 0;
-    const isImpatient = Boolean(occupant && occupant.waitSec > 55);
+    const isVipSeat = Boolean(occupant?.isVip);
+    const isUrgentSeat = Boolean(occupant && occupant.waitSec >= 42);
     const queueLabel = occupant
-      ? isNext
+      ? isVipSeat
+        ? `★ VIP #${occupant.queueNumber}`
+        : isNext
         ? `#${occupant.queueNumber} NEXT`
         : `#${occupant.queueNumber}`
       : `#${i + 1}`;
 
     ctx.save();
 
-    // A. Seated Customer — strictly clipped at tabletop height so ZERO torso leaks below the table!
+    // A. Seated Customer — strictly clipped inside booth walls AND above tabletop height so ZERO leakage!
+    const seatSpring =
+      boothBounce > 0 && boothSeatIdx === i ? Math.sin(boothBounce * Math.PI * 2) * boothBounce : 0;
+    const seatHopY =
+      boothBounce > 0 && boothSeatIdx === i ? -Math.sin(boothBounce * Math.PI) * 6 : 0;
+
     if (occupant) {
       ctx.save();
       ctx.beginPath();
-      ctx.rect(sx - stepX / 2 + 4, 240, stepX - 8, tableY - 240 + 2);
+      ctx.rect(sx - stepX / 2 + 8, backTopY - 22, stepX - 16, tableY - (backTopY - 22) - 1);
       ctx.clip();
 
       if (occupant.customer.partner) {
         // Cozy couple seated snugly side-by-side inside their single booth bay!
         ctx.save();
-        ctx.translate(sx - 21, seatY + 4);
-        ctx.scale(0.3, 0.3);
+        ctx.translate(sx - 18, seatY + 4 + seatHopY);
+        ctx.scale(0.25 * (1 + seatSpring * 0.08), 0.25 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer,
           0,
           0,
           time + occupant.seed * 6,
-          isImpatient ? 'mid' : 'neutral'
+          isUrgentSeat ? 'mid' : 'neutral'
         );
         ctx.restore();
 
         ctx.save();
-        ctx.translate(sx + 21, seatY + 6);
-        ctx.scale(0.29, 0.29);
+        ctx.translate(sx + 18, seatY + 5 + seatHopY);
+        ctx.scale(0.24 * (1 + seatSpring * 0.08), 0.24 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer.partner,
           0,
           0,
           time + occupant.seed * 6 + 0.7,
-          isImpatient ? 'mid' : 'neutral'
+          isUrgentSeat ? 'mid' : 'neutral'
         );
         ctx.restore();
       } else {
         // Solo guest seated comfortably centered behind their bistro table
         ctx.save();
-        ctx.translate(sx, seatY);
-        ctx.scale(0.4, 0.4);
+        ctx.translate(sx, seatY + seatHopY);
+        ctx.scale(0.32 * (1 + seatSpring * 0.08), 0.32 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer,
           0,
           0,
           time + occupant.seed * 6,
-          isImpatient ? 'mid' : 'neutral'
+          isUrgentSeat ? 'mid' : 'neutral'
         );
         ctx.restore();
       }
       ctx.restore();
     }
 
-    // B. Crisp Round Bistro Table in front of each seat bay (44px clean aisle between tables!)
-    ctx.fillStyle = 'rgba(43, 24, 16, 0.16)';
+    // B. Crisp Round Bistro Table in front of each seat bay (completely covers lower torso!)
+    // Grounded dual-layer floor contact shadow under bistro pedestal
+    ctx.fillStyle = 'rgba(34, 18, 10, 0.14)';
     ctx.beginPath();
-    ctx.ellipse(sx, tableY + 30, 22, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx + 2, tableY + 25, 28, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(28, 14, 8, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(sx, tableY + 24, 16, 3.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pedestal leg
-    ctx.fillStyle = woodColor;
-    ctx.fillRect(sx - 5, tableY + 6, 10, 24);
+    // Shaded turned pedestal leg
+    const legGrad = ctx.createLinearGradient(sx - 5, tableY + 5, sx + 5, tableY + 5);
+    legGrad.addColorStop(0, lerpColor(woodColor, '#FFF2DC', 0.22));
+    legGrad.addColorStop(0.55, woodColor);
+    legGrad.addColorStop(1, lerpColor(woodColor, '#1A0D08', 0.34));
+    ctx.fillStyle = legGrad;
+    ctx.fillRect(sx - 4.5, tableY + 5, 9, 19);
 
-    // Tabletop rim + surface
-    ctx.fillStyle = venueId === 'luxury_mall' ? '#FFFFFF' : theme.tableTop;
+    // Tabletop rim + softly lit porcelain/marble surface
+    const tableBase = venueId === 'luxury_mall' ? '#FFFFFF' : theme.tableTop;
+    const topGrad = ctx.createLinearGradient(sx - 42, tableY - 8, sx + 42, tableY + 9);
+    topGrad.addColorStop(0, lerpColor(tableBase, '#FFFFFF', 0.28));
+    topGrad.addColorStop(0.55, tableBase);
+    topGrad.addColorStop(1, lerpColor(tableBase, '#6E4C36', 0.14));
+    ctx.fillStyle = topGrad;
     ctx.beginPath();
-    ctx.ellipse(sx, tableY, 44, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, tableY, 44, 10.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = venueId === 'luxury_mall' ? '#D4A14E' : theme.seatWood;
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = isVipSeat
+      ? '#D4A14E'
+      : venueId === 'luxury_mall'
+      ? '#D4A14E'
+      : theme.seatWood;
+    ctx.lineWidth = isVipSeat ? 2.5 : 2;
     ctx.stroke();
 
-    // Tiny porcelain teacup neatly on left side of tabletop
+    // Subtle tabletop specular sheen arc
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(sx - 6, tableY - 2, 26, 4.2, -0.05, Math.PI * 1.1, Math.PI * 1.75);
+    ctx.stroke();
+
+    // Tiny porcelain teacup neatly on left side of tabletop with contact shadow
+    ctx.fillStyle = 'rgba(38, 22, 12, 0.18)';
+    ctx.beginPath();
+    ctx.ellipse(sx - 20.5, tableY + 0.5, 8, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.ellipse(sx - 21, tableY - 1, 8, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx - 21, tableY - 1, 7.5, 2.8, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = theme.awningA;
-    roundRectPath(ctx, sx - 26, tableY - 8, 10, 7, 3);
+    roundRectPath(ctx, sx - 25.5, tableY - 7.5, 9, 6.5, 2.8);
     ctx.fill();
 
-    // C. Crisp Line-Order Tabletop Number Stand (#1 NEXT, #2..#6)
-    const badgeW = isNext ? 48 : 26;
-    const badgeX = sx + 2;
-    const badgeY = tableY - 14;
-    if (isNext) {
-      // Gentle pulsing gold aura around #1 NEXT stand
-      const glowPulse = 0.22 + Math.sin(time * 3.2) * 0.12;
-      ctx.fillStyle = `rgba(252, 211, 77, ${glowPulse})`;
-      roundRectPath(ctx, badgeX - 3, badgeY - 3, badgeW + 6, 22, 6);
+    // C. Crisp Line-Order / VIP / Urgent Tabletop Number Stand
+    const badgeW = isVipSeat ? 54 : isNext ? 48 : 26;
+    const badgeX = sx - 2;
+    const badgeY = tableY - 13;
+    if (isVipSeat || isNext || isUrgentSeat) {
+      const glowPulse = 0.24 + Math.sin(time * 3.6 + i) * 0.12;
+      ctx.fillStyle = isVipSeat
+        ? `rgba(250, 204, 21, ${glowPulse + 0.1})`
+        : isUrgentSeat
+        ? `rgba(244, 63, 94, ${glowPulse + 0.08})`
+        : `rgba(252, 211, 77, ${glowPulse})`;
+      roundRectPath(ctx, badgeX - 3, badgeY - 3, badgeW + 6, 21, 6);
       ctx.fill();
     }
-    ctx.fillStyle = isNext ? '#D94668' : '#FFF8EC';
-    ctx.strokeStyle = isNext ? '#9F1239' : theme.seatWood;
+    ctx.fillStyle = isVipSeat
+      ? '#92400E'
+      : isUrgentSeat
+      ? '#E11D48'
+      : isNext
+      ? '#D94668'
+      : '#FFF8EC';
+    ctx.strokeStyle = isVipSeat
+      ? '#FCD34D'
+      : isUrgentSeat
+      ? '#881337'
+      : isNext
+      ? '#9F1239'
+      : theme.seatWood;
     ctx.lineWidth = 1.5;
-    roundRectPath(ctx, badgeX, badgeY, badgeW, 16, 4);
+    roundRectPath(ctx, badgeX, badgeY, badgeW, 15, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isNext ? '#FFFFFF' : '#5C3B28';
+    ctx.fillStyle = isVipSeat ? '#FEF3C7' : isNext || isUrgentSeat ? '#FFFFFF' : '#5C3B28';
     ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 11);
+    ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 10.5);
 
-    // D. Minimal, Non-Cluttered Impatient Alert Pill ONLY if waiting too long (> 55s)
-    if (isImpatient) {
-      const bob = Math.sin(time * 4.2 + i) * 2.5;
-      const py = backTopY - 8 + bob;
+    // D. Compact Urgent Alert Pill ONLY if waiting too long (>= 42s)
+    if (isUrgentSeat) {
+      const bob = Math.sin(time * 4.2 + i) * 2;
+      const py = backTopY - 6 + bob;
       ctx.fillStyle = '#FEF3C7';
-      ctx.strokeStyle = '#D97706';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(sx + 24, py, 9.5, 0, Math.PI * 2);
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 1.6;
+      roundRectPath(ctx, sx + 12, py - 8, 38, 14, 5);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#B45309';
-      ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = '#B91C1C';
+      ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('!', sx + 24, py + 4);
+      ctx.fillText('HURRY', sx + 31, py + 1.5);
     }
 
     ctx.restore();
   }
 
+  // 4. Architectural Café Partition Rail & Staff Service Walkway Strip (clean depth separation from foreground staff!)
+  ctx.save();
+  // Soft depth floor walkway between lounge and service counter
+  const walkwayGrad = ctx.createLinearGradient(0, partitionY, 0, 435);
+  walkwayGrad.addColorStop(0, theme.isNight ? 'rgba(14, 16, 28, 0.34)' : 'rgba(54, 30, 18, 0.14)');
+  walkwayGrad.addColorStop(0.55, theme.isNight ? 'rgba(14, 16, 28, 0.14)' : 'rgba(54, 30, 18, 0.05)');
+  walkwayGrad.addColorStop(1, 'rgba(54, 30, 18, 0)');
+  ctx.fillStyle = walkwayGrad;
+  ctx.fillRect(0, partitionY, VIRTUAL_W, 435 - partitionY);
+
+  // Low oak & brushed-brass divider rail cleanly closing off the Waiting Lounge floor
+  ctx.fillStyle = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
+  ctx.fillRect(banquetteLeft - 16, partitionY - 3, banquetteW + 24, 5.5);
+  ctx.fillStyle = '#E6C27A';
+  ctx.fillRect(banquetteLeft - 16, partitionY - 3, banquetteW + 24, 1.6);
+  ctx.restore();
+
   // Subtle atmospheric depth separation during Order/Serve so the foreground counter customer pops cleanly
   if (phase === 'ORDER' || phase === 'SERVE') {
     ctx.save();
     ctx.fillStyle = theme.isNight
-      ? 'rgba(18, 22, 38, 0.16)'
-      : 'rgba(255, 249, 240, 0.14)';
-    ctx.fillRect(banquetteLeft - 10, 274, banquetteW + 20, 161);
+      ? 'rgba(18, 22, 38, 0.18)'
+      : 'rgba(255, 249, 240, 0.16)';
+    ctx.fillRect(banquetteLeft - 12, chairRailY - 16, banquetteW + 24, partitionY - chairRailY + 18);
     ctx.restore();
   }
 }
@@ -2094,26 +2534,43 @@ function drawCustomerWaitingLounge(
 function drawHubDisplayCounter(
   ctx: CanvasRenderingContext2D,
   time: number,
-  incomingCallRinging = false
+  incomingCallRinging = false,
+  cakeBounce = 0,
+  phoneBounce = 0
 ): void {
   // Showcase a gorgeous illustrated hero cake on a brass pedestal on the foreground counter
   // Positioned cleanly between the retro telephone and the artisanal Pet Patisserie bar
   const cx = 865;
   const cy = 534;
 
-  // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings!)
+  // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings or tapped!)
   const px = 656;
   const py = 568;
   const ringShake = incomingCallRinging ? Math.sin(time * 38) * 3.5 : 0;
+  const phoneScale = 1 + Math.sin(phoneBounce * Math.PI * 2) * phoneBounce * 0.11;
   ctx.save();
   ctx.translate(px + ringShake, py);
-  ctx.fillStyle = 'rgba(54, 29, 14, 0.25)';
+  ctx.scale(phoneScale, 2 - phoneScale * 0.5 - 0.5 + (phoneScale - 1) * 0.6);
+  // Grounded two-tier contact shadow under retro counter telephone
+  ctx.fillStyle = 'rgba(34, 16, 8, 0.18)';
   ctx.beginPath();
-  ctx.ellipse(0, 24, 38, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(3, 25, 42, 11.5, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Phone base
-  ctx.fillStyle = incomingCallRinging ? '#DC2626' : '#C84B66';
+  ctx.fillStyle = 'rgba(26, 12, 6, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(0, 23, 30, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Shaded enamel phone body
+  const phoneGrad = ctx.createLinearGradient(-28, -4, 28, 22);
+  phoneGrad.addColorStop(0, incomingCallRinging ? '#EF4444' : '#DC5F7A');
+  phoneGrad.addColorStop(0.55, incomingCallRinging ? '#DC2626' : '#C84B66');
+  phoneGrad.addColorStop(1, incomingCallRinging ? '#991B1B' : '#8F2B42');
+  ctx.fillStyle = phoneGrad;
   roundRectPath(ctx, -28, -4, 56, 26, 10);
+  ctx.fill();
+  // Specular enamel highlight on top shoulder of phone
+  ctx.fillStyle = 'rgba(255, 240, 244, 0.3)';
+  roundRectPath(ctx, -22, -2, 44, 4, 2);
   ctx.fill();
   ctx.fillStyle = '#FFF7ED';
   ctx.beginPath();
@@ -2126,9 +2583,16 @@ function drawHubDisplayCounter(
   ctx.fillStyle = '#D4A14E';
   ctx.fillRect(-16, -12, 5, 10);
   ctx.fillRect(11, -12, 5, 10);
-  const handsetLift = incomingCallRinging ? -4 + Math.abs(Math.sin(time * 24)) * -4 : 0;
+  const handsetLift = incomingCallRinging
+    ? -4 + Math.abs(Math.sin(time * 24)) * -4
+    : phoneBounce > 0
+    ? -Math.sin(phoneBounce * Math.PI) * 5
+    : 0;
   ctx.fillStyle = incomingCallRinging ? '#EF4444' : '#B83A56';
   roundRectPath(ctx, -34, -22 + handsetLift, 68, 12, 6);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 242, 245, 0.28)';
+  roundRectPath(ctx, -28, -20 + handsetLift, 56, 3, 1.5);
   ctx.fill();
   // Acoustic ring arcs when ringing!
   if (incomingCallRinging) {
@@ -2145,38 +2609,87 @@ function drawHubDisplayCounter(
   }
   ctx.restore();
 
-  // Gently scaled hero cake stand so it sits richly on the foreground counter without blocking the lounge
+  // Gently scaled hero cake stand with tactile tap spring bounce
+  const cakeSpring = Math.sin(cakeBounce * Math.PI * 2) * cakeBounce * 0.075;
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(0.88, 0.88);
-  ctx.translate(-cx, -cy);
+  ctx.translate(cx, cy + 40);
+  ctx.scale(0.88 * (1 + cakeSpring), 0.88 * (1 - cakeSpring * 0.6));
+  ctx.translate(-cx, -(cy + 40));
 
-  // Soft shadow on counter
-  ctx.fillStyle = 'rgba(54, 29, 14, 0.28)';
+  // Grounded multi-layer contact shadow + soft warm brass reflection pool on polished wood counter
+  const standAmbGrad = ctx.createRadialGradient(cx + 8, cy + 88, 22, cx + 8, cy + 88, 168);
+  standAmbGrad.addColorStop(0, 'rgba(32, 16, 8, 0.34)');
+  standAmbGrad.addColorStop(0.55, 'rgba(38, 20, 10, 0.16)');
+  standAmbGrad.addColorStop(1, 'rgba(38, 20, 10, 0)');
+  ctx.fillStyle = standAmbGrad;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 88, 150, 32, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + 8, cy + 88, 168, 36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Tight contact occlusion shadow directly under brass pedestal foot
+  ctx.fillStyle = 'rgba(24, 12, 6, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 82, 74, 17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Soft warm reflected glint on counter right in front of pedestal
+  ctx.fillStyle = 'rgba(255, 232, 178, 0.13)';
+  ctx.beginPath();
+  ctx.ellipse(cx - 18, cy + 94, 52, 8, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Brass pedestal stand
-  ctx.fillStyle = '#C9964C';
+  // Shaded Brushed-Brass Pedestal Stand with metallic cylindrical sheen
+  const footGrad = ctx.createLinearGradient(cx - 72, cy + 78, cx + 72, cy + 78);
+  footGrad.addColorStop(0, '#9E6B2C');
+  footGrad.addColorStop(0.35, '#F2CF84');
+  footGrad.addColorStop(0.65, '#C9964C');
+  footGrad.addColorStop(1, '#7D511E');
+  ctx.fillStyle = footGrad;
   ctx.beginPath();
   ctx.ellipse(cx, cy + 78, 72, 18, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#B57F39';
+
+  const stemGrad = ctx.createLinearGradient(cx - 16, cy + 25, cx + 16, cy + 25);
+  stemGrad.addColorStop(0, '#8E5F25');
+  stemGrad.addColorStop(0.38, '#F6DA98');
+  stemGrad.addColorStop(0.7, '#B57F39');
+  stemGrad.addColorStop(1, '#6E4518');
+  ctx.fillStyle = stemGrad;
   ctx.fillRect(cx - 16, cy + 25, 32, 54);
-  ctx.fillStyle = '#E6BF7A';
+  // Subtle collar shadow under platter
+  ctx.fillStyle = 'rgba(42, 22, 10, 0.28)';
+  ctx.fillRect(cx - 16, cy + 25, 32, 9);
+
+  const rimGrad = ctx.createLinearGradient(cx - 136, cy + 24, cx + 136, cy + 24);
+  rimGrad.addColorStop(0, '#B57F39');
+  rimGrad.addColorStop(0.35, '#F8DFA2');
+  rimGrad.addColorStop(0.7, '#D4A14E');
+  rimGrad.addColorStop(1, '#8C5B22');
+  ctx.fillStyle = rimGrad;
   ctx.beginPath();
   ctx.ellipse(cx, cy + 24, 136, 30, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#FFF9F0';
+
+  const plateGrad = ctx.createRadialGradient(cx - 26, cy + 12, 12, cx, cy + 18, 128);
+  plateGrad.addColorStop(0, '#FFFFFF');
+  plateGrad.addColorStop(0.75, '#FFF8EC');
+  plateGrad.addColorStop(1, '#E8DAC2');
+  ctx.fillStyle = plateGrad;
   ctx.beginPath();
   ctx.ellipse(cx, cy + 18, 126, 26, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Layered showcase cake with gentle bobbing warmth
+  // Layered showcase cake with warm directional lighting & contact shadow on porcelain plate
   const bob = Math.sin(time * 1.8) * 1.5;
-  // Sponge body
-  ctx.fillStyle = '#E8B468';
+  ctx.fillStyle = 'rgba(54, 29, 14, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 3, cy + 13, 98, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cylindrical shaded sponge body
+  const spongeGrad = ctx.createLinearGradient(cx - 95, cy - 84, cx + 95, cy - 84);
+  spongeGrad.addColorStop(0, '#F5CB84');
+  spongeGrad.addColorStop(0.45, '#E8B468');
+  spongeGrad.addColorStop(1, '#C48A42');
+  ctx.fillStyle = spongeGrad;
   roundRectPath(ctx, cx - 95, cy - 84 + bob, 190, 96, 18);
   ctx.fill();
   // Cream filling stripe
@@ -2185,8 +2698,12 @@ function drawHubDisplayCounter(
   ctx.fillStyle = '#F48FB1';
   ctx.fillRect(cx - 95, cy - 26 + bob, 190, 8);
 
-  // Glossy strawberry frosting drip top
-  ctx.fillStyle = '#F48FB1';
+  // Glossy strawberry frosting drip top with sunlit highlight
+  const frostGrad = ctx.createLinearGradient(cx - 96, cy - 102 + bob, cx + 96, cy - 62 + bob);
+  frostGrad.addColorStop(0, '#F9ABC6');
+  frostGrad.addColorStop(0.55, '#F48FB1');
+  frostGrad.addColorStop(1, '#D8678F');
+  ctx.fillStyle = frostGrad;
   ctx.beginPath();
   ctx.ellipse(cx, cy - 82 + bob, 98, 28, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -2198,6 +2715,13 @@ function drawHubDisplayCounter(
     ctx.roundRect(cx + dx - 9, cy - 80 + bob, 18, len, 9);
     ctx.fill();
   });
+  // Glossy frosting highlight rim
+  ctx.strokeStyle = 'rgba(255, 245, 250, 0.5)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.ellipse(cx - 12, cy - 84 + bob, 72, 16, -0.05, Math.PI * 1.08, Math.PI * 1.55);
+  ctx.stroke();
 
   // Cream rosettes & fresh strawberries on top
   for (let i = 0; i < 6; i++) {
@@ -2361,6 +2885,15 @@ function drawSingleCustomer(
   ctx.closePath();
   ctx.fill();
 
+  // Directional sunlit window rim light along left shoulder & upper sleeve
+  ctx.strokeStyle = 'rgba(255, 245, 224, 0.3)';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - shoulderW + 1, y + 86);
+  ctx.bezierCurveTo(cx - shoulderW, y + 48, cx - shoulderW * 0.72, y + 21, cx - 30, y + 12);
+  ctx.stroke();
+
   // Soft shoulder-seam & sleeve crease shading (makes fabric feel real & dimensional)
   ctx.strokeStyle = 'rgba(20, 12, 8, 0.22)';
   ctx.lineWidth = 2;
@@ -2369,6 +2902,11 @@ function drawSingleCustomer(
   ctx.quadraticCurveTo(cx - shoulderW * 0.75, y + 76, cx - shoulderW * 0.72, y + 120);
   ctx.moveTo(cx + shoulderW * 0.68, y + 36);
   ctx.quadraticCurveTo(cx + shoulderW * 0.75, y + 76, cx + shoulderW * 0.72, y + 120);
+  // Subtle diagonal fabric drape folds near waist/elbow
+  ctx.moveTo(cx - shoulderW * 0.56, y + 84);
+  ctx.quadraticCurveTo(cx - shoulderW * 0.44, y + 96, cx - shoulderW * 0.5, y + 114);
+  ctx.moveTo(cx + shoulderW * 0.56, y + 82);
+  ctx.quadraticCurveTo(cx + shoulderW * 0.44, y + 95, cx + shoulderW * 0.5, y + 112);
   ctx.stroke();
 
   // Inner shirt / blouse / chef double-breasted front
@@ -2803,13 +3341,23 @@ function drawSingleCustomer(
     ctx.globalAlpha = 1;
   }
 
-  // Soft under-chin highlight & jaw rim light
+  // Soft under-chin highlight, directional left-cheek window rim light & subtle hairline cast shadow
   ctx.strokeStyle = skinLight;
-  ctx.globalAlpha = 0.26;
+  ctx.globalAlpha = 0.28;
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.arc(cx, y - 12, 10, 0.2 * Math.PI, 0.8 * Math.PI);
   ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 246, 228, 0.34)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(cx - headW + 2, y - 64);
+  ctx.quadraticCurveTo(cx - headW + 2.5, y - 34, cx - 20, y - 13);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(42, 22, 14, 0.13)';
+  ctx.beginPath();
+  ctx.ellipse(cx, y - 78, headW * 0.82, 7.5, 0, 0, Math.PI);
+  ctx.fill();
   ctx.globalAlpha = 1;
 
   // =========================================================================
@@ -2848,8 +3396,8 @@ function drawSingleCustomer(
   // =========================================================================
   // 5. REALISTIC ALMOND EYES (Upper crease, lashes, colored radial iris, blink)
   // =========================================================================
-  const blinkPhase = Math.sin(time * 1.45 + cx * 0.01);
-  const isBlinking = blinkPhase > 0.968 && mood !== 'shocked';
+  const blinkSeed = (customer.name.charCodeAt(0) || 7) * 0.37 + cx * 0.013;
+  const isBlinking = isNaturalBlink(time, blinkSeed) && mood !== 'shocked';
   const eyeSpacing = isMale ? 17.5 : 16.8;
   const eyeY = y - 51.5;
 
@@ -5261,7 +5809,49 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
       ctx.fillStyle = mistG;
       ctx.fillRect(cx, doorTopY + doorH - 42, cw, 42);
     }
+
+    // Subtle golden perfect-zone shimmer OR pulsing amber/red near-burn warning glow on oven glass
+    if (state.bakingActive && state.bakeProgress >= perfMin && state.bakeProgress <= perfMax) {
+      const goldPulse = (0.12 + Math.sin(state.time * 7.5) * 0.06) * closedT;
+      ctx.strokeStyle = `rgba(110, 231, 183, ${goldPulse * 3.2})`;
+      ctx.lineWidth = 6;
+      roundRectPath(ctx, cx + 6, doorTopY + 10, cw - 12, Math.max(8, doorH - 20), 6);
+      ctx.stroke();
+    } else if (state.bakingActive && state.bakeProgress > perfMax) {
+      const dangerPulse = (0.18 + Math.abs(Math.sin(state.time * 11)) * 0.24) * closedT;
+      ctx.fillStyle =
+        state.bakeProgress > 1.0
+          ? `rgba(220, 38, 38, ${dangerPulse * 0.65})`
+          : `rgba(234, 88, 12, ${dangerPulse * 0.55})`;
+      ctx.fillRect(cx + 4, doorTopY + 8, cw - 8, Math.max(8, doorH - 16));
+      ctx.strokeStyle = `rgba(248, 113, 113, ${Math.min(0.95, dangerPulse * 2.2)})`;
+      ctx.lineWidth = 7;
+      roundRectPath(ctx, cx + 6, doorTopY + 10, cw - 12, Math.max(8, doorH - 20), 6);
+      ctx.stroke();
+    }
     ctx.restore();
+
+    // Subtle rising warm steam wisps escaping top oven vent while baking
+    if (state.bakingActive && state.bakeProgress > 0.32 && closedT > 0.7) {
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        const vx = cx + 82 + i * 110;
+        const cycle = (state.time * 0.55 + i * 0.33) % 1;
+        const vy = cy - 12 - cycle * 44;
+        const a = Math.sin(cycle * Math.PI) * (state.bakeProgress > perfMax ? 0.34 : 0.22);
+        ctx.strokeStyle =
+          state.bakeProgress > 0.98
+            ? `rgba(110, 100, 96, ${a * 1.4})`
+            : `rgba(255, 248, 236, ${a})`;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(vx, vy + 14);
+        ctx.quadraticCurveTo(vx + Math.sin(state.time * 3.8 + i * 2) * 8, vy + 4, vx - 2, vy - 8);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Heavy Pro-Style Tubular Stainless Handle with end standoff mounts & drop shadow
     const hY = doorTopY + 12;
@@ -5369,6 +5959,18 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
     ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('PERFECT! Pull Out Now!', cx + cw / 2, cy + ch + 42);
+    ctx.restore();
+  } else if (state.bakingActive && state.bakeProgress > perfMax && state.bakeProgress <= 1.03) {
+    const pulse = 0.78 + Math.abs(Math.sin(state.time * 12)) * 0.22;
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#DC2626';
+    roundRectPath(ctx, cx + cw / 2 - 124, cy + ch + 20, 248, 34, 9);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 13.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ALMOST BURNING! Pull Out Fast!', cx + cw / 2, cy + ch + 42);
     ctx.restore();
   }
 
@@ -7913,28 +8515,40 @@ function drawRealisticPet(
 function drawPetTreatsCounter(
   ctx: CanvasRenderingContext2D,
   time: number,
-  petOrders: PetOrder[]
+  petOrders: PetOrder[],
+  stallBounce = 0
 ): void {
   ctx.save();
-  const baseX = 1038;
+  const baseX = 1012;
   const baseY = 434;
-  const w = 228;
+  const w = 222;
   const h = 152;
+  if (stallBounce > 0) {
+    const s = Math.sin(stallBounce * Math.PI * 2) * stallBounce * 0.035;
+    ctx.translate(baseX + w / 2, baseY + h);
+    ctx.scale(1 + s, 1 - s * 0.55);
+    ctx.translate(-(baseX + w / 2), -(baseY + h));
+  }
 
-  // Deep realistic ambient shadow cast on the bakery counter/floor
+  // Deep two-tier grounded contact shadow + ambient penumbra cast on bakery counter/floor
   const shadowGrad = ctx.createRadialGradient(
-    baseX + w / 2,
-    baseY + h + 10,
+    baseX + w / 2 + 4,
+    baseY + h + 11,
     18,
-    baseX + w / 2,
-    baseY + h + 10,
-    w * 0.6
+    baseX + w / 2 + 4,
+    baseY + h + 11,
+    w * 0.64
   );
-  shadowGrad.addColorStop(0, 'rgba(30, 16, 10, 0.34)');
+  shadowGrad.addColorStop(0, 'rgba(24, 12, 6, 0.42)');
+  shadowGrad.addColorStop(0.58, 'rgba(30, 16, 10, 0.22)');
   shadowGrad.addColorStop(1, 'rgba(30, 16, 10, 0)');
   ctx.fillStyle = shadowGrad;
   ctx.beginPath();
-  ctx.ellipse(baseX + w / 2, baseY + h + 10, w * 0.56, 18, 0, 0, Math.PI * 2);
+  ctx.ellipse(baseX + w / 2 + 4, baseY + h + 11, w * 0.6, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Tight occlusion strip right beneath walnut baseboard
+  ctx.fillStyle = 'rgba(18, 9, 5, 0.44)';
+  roundRectPath(ctx, baseX + 4, baseY + h - 2, w - 8, 8, 4);
   ctx.fill();
 
   // Oiled Walnut Wood & Deep Botanical Sage Cabinetry Body
@@ -8035,9 +8649,9 @@ function drawPetTreatsCounter(
   ctx.stroke();
 
   // Engraved Brass & Cream Boutique Nameplate ("PAW PATISSERIE")
-  const plaqueX = baseX + 26;
+  const plaqueX = baseX + 22;
   const plaqueY = baseY + 46;
-  const plaqueW = w - 52;
+  const plaqueW = w - 44;
   const plaqueH = 30;
   const plaqueGrad = ctx.createLinearGradient(plaqueX, plaqueY, plaqueX, plaqueY + plaqueH);
   plaqueGrad.addColorStop(0, '#FFFDF7');
@@ -8106,13 +8720,19 @@ function drawPetTreatsCounter(
     ctx.ellipse(jx + 9, jy + 11, 4.2, 2.9, -0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glass specular highlight streak
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 2;
+    // Glass dual specular highlight streaks + top rim catchlight
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = 2.1;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(jx + 4.5, jy + 5);
     ctx.lineTo(jx + 4.5, jy + 24);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(jx + 19.5, jy + 7);
+    ctx.lineTo(jx + 19.5, jy + 22);
     ctx.stroke();
 
     // Natural tapered cork stopper
@@ -8129,26 +8749,22 @@ function drawPetTreatsCounter(
   const visiblePets = petOrders.slice(0, 2);
   for (let i = 0; i < visiblePets.length; i++) {
     const p = visiblePets[i];
-    const px = baseX + 60 + i * 108;
+    const px = baseX + 58 + i * 106;
     const py = baseY + 132;
     const recipe = PET_RECIPES[p.recipeId];
 
     drawRealisticPet(ctx, p.species, p.furColor, px, py, time, i * 2.1 + 0.5);
 
-    // Refined cream & brass order tag bubble with patience meter
+    // Refined cream & brass order tag bubble with zero-blur mobile-fast offset shadow
     const ratio = Math.max(0, Math.min(1, p.patienceSec / Math.max(1, p.maxPatienceSec)));
     const bx = px - 36;
     const by = py - 58;
-    ctx.save();
-    ctx.shadowColor = 'rgba(30, 18, 12, 0.2)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = 'rgba(30, 18, 12, 0.2)';
+    roundRectPath(ctx, bx + 1, by + 3, 72, 24, 9);
+    ctx.fill();
     roundRectPath(ctx, bx, by, 72, 24, 9);
     ctx.fillStyle = '#FFFDF9';
     ctx.fill();
-    ctx.restore();
-
-    roundRectPath(ctx, bx, by, 72, 24, 9);
     ctx.strokeStyle = ratio > 0.35 ? '#2F6F60' : '#DC2626';
     ctx.lineWidth = 1.6;
     ctx.stroke();
@@ -8356,7 +8972,16 @@ function drawRealisticStaffPortrait(
   ctx.closePath();
   ctx.fill();
 
-  // Subtle fabric shoulder seam & arm creases
+  // Directional sunlit window rim highlight along left shoulder & upper sleeve
+  ctx.strokeStyle = 'rgba(255, 246, 226, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-shW - 4, 68);
+  ctx.bezierCurveTo(-shW - 6, 22, -shW + 3, torsoTopY + 3, -23, torsoTopY - 6);
+  ctx.stroke();
+
+  // Subtle fabric shoulder seam & arm creases + draped waist folds
   ctx.strokeStyle = lerpColor(jacketBase, '#2A1D16', 0.24);
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -8364,6 +8989,10 @@ function drawRealisticStaffPortrait(
   ctx.quadraticCurveTo(-shW + 6, 46, -shW + 12, 82);
   ctx.moveTo(shW - 10, torsoTopY + 12);
   ctx.quadraticCurveTo(shW - 6, 46, shW - 12, 82);
+  ctx.moveTo(-shW + 18, 48);
+  ctx.quadraticCurveTo(-shW + 24, 58, -shW + 20, 74);
+  ctx.moveTo(shW - 18, 46);
+  ctx.quadraticCurveTo(shW - 24, 56, shW - 20, 72);
   ctx.stroke();
 
   if (app.uniformStyle === 'chef_coat') {
@@ -8440,8 +9069,12 @@ function drawRealisticStaffPortrait(
     ctx.closePath();
     ctx.fill();
 
-    // Waist apron tie & top bib edge
-    ctx.fillStyle = app.accentColor;
+    // Waist apron tie & top bib edge with subtle vertical cloth pleats
+    const waistApronGrad = ctx.createLinearGradient(-32, 62, 32, 86);
+    waistApronGrad.addColorStop(0, lerpColor(app.accentColor, '#FFFFFF', 0.1));
+    waistApronGrad.addColorStop(0.6, app.accentColor);
+    waistApronGrad.addColorStop(1, lerpColor(app.accentColor, '#120806', 0.24));
+    ctx.fillStyle = waistApronGrad;
     ctx.fillRect(-32, 62, 64, 24);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
     ctx.lineWidth = 1.2;
@@ -8449,14 +9082,38 @@ function drawRealisticStaffPortrait(
     ctx.moveTo(-32, 66);
     ctx.lineTo(32, 66);
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(20, 10, 8, 0.22)';
+    ctx.lineWidth = 1.1;
+    [-18, -4, 12, 22].forEach((px) => {
+      ctx.beginPath();
+      ctx.moveTo(px, 67);
+      ctx.lineTo(px + (px < 0 ? -1.5 : 1.5), 85);
+      ctx.stroke();
+    });
   } else if (app.uniformStyle === 'pet_apron') {
     // Crisp linen blouse under a tailored botanical sage canvas patisserie apron
     const apronGrad = ctx.createLinearGradient(-28, 8, 28, 86);
-    apronGrad.addColorStop(0, lerpColor(app.accentColor, '#FFFFFF', 0.12));
-    apronGrad.addColorStop(1, lerpColor(app.accentColor, '#0A1E18', 0.25));
+    apronGrad.addColorStop(0, lerpColor(app.accentColor, '#FFFFFF', 0.14));
+    apronGrad.addColorStop(0.6, app.accentColor);
+    apronGrad.addColorStop(1, lerpColor(app.accentColor, '#0A1E18', 0.28));
     ctx.fillStyle = apronGrad;
     roundRectPath(ctx, -28, 12, 56, 74, 8);
     ctx.fill();
+    // Subtle canvas drape pleats & left-edge sunlit highlight
+    ctx.strokeStyle = 'rgba(255, 252, 242, 0.22)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-26, 18);
+    ctx.lineTo(-26, 80);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(8, 26, 20, 0.2)';
+    ctx.lineWidth = 1.1;
+    [-14, 10, 20].forEach((px) => {
+      ctx.beginPath();
+      ctx.moveTo(px, 50);
+      ctx.quadraticCurveTo(px + 1.2, 68, px - 0.8, 84);
+      ctx.stroke();
+    });
     // Leather cross-back apron straps with brass eyelets
     ctx.strokeStyle = '#7C4A27';
     ctx.lineWidth = 4.2;
@@ -8471,8 +9128,11 @@ function drawRealisticStaffPortrait(
     ctx.arc(-22, 16, 2.5, 0, Math.PI * 2);
     ctx.arc(22, 16, 2.5, 0, Math.PI * 2);
     ctx.fill();
-    // Stitched chest pocket
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    // Stitched chest pocket with soft underside pocket shadow
+    ctx.fillStyle = 'rgba(10, 30, 24, 0.2)';
+    roundRectPath(ctx, -11, 28, 24, 16, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
     ctx.lineWidth = 1.2;
     roundRectPath(ctx, -12, 26, 24, 16, 3);
     ctx.stroke();
@@ -8646,6 +9306,15 @@ function drawRealisticStaffPortrait(
   ctx.closePath();
   ctx.fill();
 
+  // Directional left-cheek warm window rim light & subtle chin/jaw highlight
+  ctx.strokeStyle = 'rgba(255, 247, 228, 0.38)';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-headW + 1.5, -10);
+  ctx.quadraticCurveTo(-headW + 2, 12, -14, 28);
+  ctx.stroke();
+
   // Subtle natural cheekbone warmth
   ctx.fillStyle = 'rgba(214, 102, 104, 0.17)';
   ctx.beginPath();
@@ -8676,8 +9345,8 @@ function drawRealisticStaffPortrait(
   ctx.fill();
   ctx.globalAlpha = 1;
 
-  // Realistic Almond Eyes (upper eyelid crease, sclera, radial iris, catchlights, blinking)
-  const isBlinking = Math.sin(time * 1.4 + seed * 3.1) > 0.968;
+  // Realistic Almond Eyes (upper eyelid crease, sclera, radial iris, catchlights, natural blink)
+  const isBlinking = isNaturalBlink(time, seed);
   const eyeSpacing = isMale ? 13.8 : 13.2;
   const eyeY = -1.5;
 
@@ -8713,7 +9382,7 @@ function drawRealisticStaffPortrait(
       ctx.fill();
       ctx.clip();
 
-      const gazeX = actor.walking ? actor.facing * 1.1 : 0;
+      const gazeX = actor.walking ? actor.facing * 1.1 : Math.sin(time * 0.72 + seed) * 0.65;
       const irisGrad = ctx.createRadialGradient(ex + gazeX, eyeY + 0.8, 0.8, ex + gazeX, eyeY, 3.6);
       irisGrad.addColorStop(0, lerpColor(app.eyeColor, '#FFF4D8', 0.26));
       irisGrad.addColorStop(0.65, app.eyeColor);
@@ -8786,6 +9455,12 @@ function drawRealisticStaffPortrait(
     ctx.fill();
   }
 
+  // Soft hairline cast shadow onto upper forehead so bangs sit dimensionally over skin
+  ctx.fillStyle = 'rgba(42, 22, 14, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(0, -24, headW * 0.84, 6.2, 0, 0, Math.PI);
+  ctx.fill();
+
   // Front Sculpted Hairline with Specular Sheen
   const frontHairGrad = ctx.createLinearGradient(-headW, -44, headW, -8);
   frontHairGrad.addColorStop(0, hairDark);
@@ -8818,12 +9493,17 @@ function drawRealisticStaffPortrait(
   ctx.quadraticCurveTo(headW + 2, 2, headW - 2, isMale ? 4 : 16);
   ctx.stroke();
 
-  // Hair gloss sheen
+  // Dual-ribbon hair gloss sheen & sunlit warm crown rim
   ctx.strokeStyle = hairSheen;
-  ctx.globalAlpha = 0.4;
+  ctx.globalAlpha = 0.44;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.arc(0, -14, 26, Math.PI * 1.2, Math.PI * 1.48);
+  ctx.arc(0, -14, 26, Math.PI * 1.18, Math.PI * 1.46);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 246, 224, 0.34)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, -14, 22.5, Math.PI * 1.52, Math.PI * 1.72);
   ctx.stroke();
   ctx.globalAlpha = 1;
 
@@ -8898,7 +9578,8 @@ function drawRealisticStaffPortrait(
 function drawKitchenActors(
   ctx: CanvasRenderingContext2D,
   time: number,
-  actors: KitchenActorState[]
+  actors: KitchenActorState[],
+  actorBounce?: Record<string, number>
 ): void {
   if (!actors || actors.length === 0) return;
 
@@ -8915,7 +9596,10 @@ function drawKitchenActors(
     const a = sortedActors[i];
     const app = STAFF_APPEARANCES[a.id] ?? STAFF_APPEARANCES.head_chef;
     const actorScale = a.id === 'head_chef' ? 0.68 : 0.63;
-    const anchorY = counterHorizonY - 34; // waist smoothly meets counter edge at y=436
+    const bounce = actorBounce?.[a.id] ?? 0;
+    const spring = Math.sin(bounce * Math.PI * 2) * bounce * 0.085;
+    const hopY = bounce > 0 ? -Math.sin(bounce * Math.PI) * 10 : 0;
+    const anchorY = counterHorizonY - 34 + hopY; // waist smoothly meets counter edge at y=436
 
     // 1. Clipped human portrait standing naturally behind the service counter
     ctx.save();
@@ -8924,18 +9608,23 @@ function drawKitchenActors(
     ctx.clip();
 
     ctx.translate(a.x, anchorY);
-    ctx.scale(actorScale, actorScale);
+    ctx.scale(actorScale * (1 + spring), actorScale * (1 - spring * 0.85));
     drawRealisticStaffPortrait(ctx, a, app, time, i * 1.7 + 0.4);
     ctx.restore();
 
-    // 2. Subtle ambient depth shadow along counter rim right in front of the staff member
+    // 2. Grounded two-tier waist/counter contact shadow so staff never float behind the counter
     ctx.save();
-    const rimGrad = ctx.createRadialGradient(a.x, counterHorizonY + 2, 4, a.x, counterHorizonY + 2, 34);
-    rimGrad.addColorStop(0, 'rgba(38, 22, 14, 0.24)');
-    rimGrad.addColorStop(1, 'rgba(38, 22, 14, 0)');
+    const rimGrad = ctx.createRadialGradient(a.x, counterHorizonY + 2, 4, a.x, counterHorizonY + 2, 38);
+    rimGrad.addColorStop(0, 'rgba(34, 18, 10, 0.28)');
+    rimGrad.addColorStop(1, 'rgba(34, 18, 10, 0)');
     ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.ellipse(a.x, counterHorizonY + 2, 34, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(a.x, counterHorizonY + 2, 38, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tight occlusion crease right along the counter top rim
+    ctx.fillStyle = 'rgba(28, 14, 8, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(a.x, counterHorizonY + 0.5, 22, 2.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // 3. Gleaming Silver Patisserie Tray held slightly over the counter when carrying a pet treat
@@ -8978,24 +9667,303 @@ function drawKitchenActors(
       ctx.fill();
     }
 
-    // 4. Refined Small Brass-Trimmed Espresso Nameplate right on the counter lip
-    const labelW = a.id === 'head_chef' ? 68 : 66;
-    const labelH = 16;
-    const lx = a.x - labelW / 2;
-    const ly = counterHorizonY + 4;
-    roundRectPath(ctx, lx, ly, labelW, labelH, 5);
-    ctx.fillStyle = 'rgba(42, 24, 16, 0.86)';
-    ctx.fill();
-    ctx.strokeStyle = a.id === 'head_chef' ? '#E5B95C' : 'rgba(218, 184, 124, 0.55)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFF8EB';
-    ctx.font = '700 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(app.badgeTitle, a.x, ly + labelH / 2 + 0.5);
     ctx.restore();
   }
 }
+
+function drawKitchenActorBadges(
+  ctx: CanvasRenderingContext2D,
+  actors: KitchenActorState[]
+): void {
+  if (!actors || actors.length === 0) return;
+
+  const counterHorizonY = 436;
+  // Anchor Chef Fafa & Maya · Pets dead-center first, then place remaining staff cleanly left-to-right
+  const priorityOrder = (id: KitchenActorState['id']): number =>
+    id === 'head_chef' ? 0 : id === 'pet_attendant' ? 1 : 2;
+  const sortedActors = [...actors].sort((a, b) => {
+    const pa = priorityOrder(a.id);
+    const pb = priorityOrder(b.id);
+    return pa !== pb ? pa - pb : a.x - b.x;
+  });
+
+  // Track placed badge bounding boxes so NO two labels can ever collide or drift awkwardly off-center
+  const placed: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+
+  for (let i = 0; i < sortedActors.length; i++) {
+    const a = sortedActors[i];
+    const app = STAFF_APPEARANCES[a.id] ?? STAFF_APPEARANCES.head_chef;
+    const isChef = a.id === 'head_chef';
+
+    ctx.save();
+    ctx.font = '800 13.5px "Plus Jakarta Sans", system-ui, sans-serif';
+    const textW = Math.ceil(ctx.measureText(app.badgeTitle).width);
+    const labelW = Math.max(isChef ? 92 : 88, textW + 20);
+    const labelH = 24;
+
+    const minCenter = labelW / 2 + 12;
+    const maxCenter = VIRTUAL_W - labelW / 2 - 12;
+    const anchorCenterX = Math.max(minCenter, Math.min(maxCenter, a.x));
+    const nearPetStall = anchorCenterX > 975;
+
+    const rowBase = counterHorizonY + 6;
+    const rowBelow = counterHorizonY + labelH + 10;
+    const rowAbove = counterHorizonY - labelH - 5;
+    const rowLower2 = counterHorizonY + (labelH + 4) * 2 + 6;
+
+    const candidatePositions: Array<{ cx: number; y: number }> = nearPetStall
+      ? [
+          { cx: anchorCenterX, y: rowBase },
+          { cx: anchorCenterX, y: rowAbove },
+          { cx: Math.max(minCenter, anchorCenterX - 24), y: rowBase },
+          { cx: Math.min(maxCenter, anchorCenterX + 24), y: rowBase },
+          { cx: Math.max(minCenter, anchorCenterX - 24), y: rowAbove },
+          { cx: Math.min(maxCenter, anchorCenterX + 24), y: rowAbove },
+        ]
+      : [
+          { cx: anchorCenterX, y: rowBase },
+          { cx: Math.max(minCenter, anchorCenterX - 18), y: rowBase },
+          { cx: Math.min(maxCenter, anchorCenterX + 18), y: rowBase },
+          { cx: anchorCenterX, y: rowBelow },
+          { cx: Math.max(minCenter, anchorCenterX - 22), y: rowBelow },
+          { cx: Math.min(maxCenter, anchorCenterX + 22), y: rowBelow },
+          { cx: anchorCenterX, y: rowAbove },
+          { cx: anchorCenterX, y: rowLower2 },
+        ];
+
+    const collides = (cx: number, yTop: number) => {
+      const x1 = cx - labelW / 2;
+      const x2 = cx + labelW / 2;
+      const y2 = yTop + labelH;
+      return placed.some(
+        (p) => x1 < p.x2 + 8 && x2 > p.x1 - 8 && yTop < p.y2 + 4 && y2 > p.y1 - 4
+      );
+    };
+
+    let chosen = candidatePositions[0];
+    for (const cand of candidatePositions) {
+      if (!collides(cand.cx, cand.y)) {
+        chosen = cand;
+        break;
+      }
+    }
+
+    const lx = chosen.cx - labelW / 2;
+    const ly = chosen.y;
+    placed.push({ x1: lx, x2: lx + labelW, y1: ly, y2: ly + labelH });
+
+    // Mobile-fast crisp drop shadow (zero shadowBlur overhead)
+    roundRectPath(ctx, lx + 1, ly + 2.5, labelW, labelH, 7.5);
+    ctx.fillStyle = 'rgba(18, 9, 5, 0.32)';
+    ctx.fill();
+
+    roundRectPath(ctx, lx, ly, labelW, labelH, 7.5);
+    ctx.fillStyle = isChef ? 'rgba(36, 18, 12, 0.96)' : 'rgba(32, 19, 13, 0.94)';
+    ctx.fill();
+
+    ctx.strokeStyle = isChef ? '#ECC169' : '#D9B574';
+    ctx.lineWidth = isChef ? 1.8 : 1.5;
+    ctx.stroke();
+
+    // Subtle warm sunlit top inner highlight bevel
+    ctx.strokeStyle = 'rgba(255, 246, 222, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lx + 7, ly + 1.5);
+    ctx.lineTo(lx + labelW - 7, ly + 1.5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFDF7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(app.badgeTitle, chosen.cx, ly + labelH / 2 + 0.5);
+    ctx.restore();
+  }
+}
+
+function drawStatusPill(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  label: string,
+  dotColor: string,
+  bgColor: string,
+  borderColor: string,
+  textColor: string,
+  pulse = 0
+): void {
+  ctx.save();
+  ctx.font = '800 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
+  const textW = Math.ceil(ctx.measureText(label).width);
+  const w = textW + 24;
+  const h = 20;
+  const x = Math.max(10, Math.min(VIRTUAL_W - w - 10, cx - w / 2));
+  const y = cy - h / 2;
+
+  // Mobile-fast offset shadow (avoids per-frame shadowBlur)
+  roundRectPath(ctx, x + 0.8, y + 2, w, h, 10);
+  ctx.fillStyle = 'rgba(24, 14, 9, 0.22)';
+  ctx.fill();
+
+  roundRectPath(ctx, x, y, w, h, 10);
+  ctx.fillStyle = bgColor;
+  ctx.fill();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Live dot indicator
+  const dotR = 3.2 + pulse * 0.9;
+  ctx.fillStyle = dotColor;
+  ctx.beginPath();
+  ctx.arc(x + 10, cy, dotR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + 17, cy + 0.5);
+  ctx.restore();
+}
+
+function drawStationStatusIndicators(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(state.time * 5.2);
+
+  // 1. Main Pastry Counter / Head Chef Station
+  const chef = state.kitchenActors.find((a) => a.id === 'head_chef');
+  const chefX = chef ? chef.x : 690;
+  if (state.incomingCallRinging) {
+    drawStatusPill(
+      ctx,
+      656,
+      516,
+      'CALL RINGING',
+      '#EF4444',
+      'rgba(255, 245, 245, 0.96)',
+      '#EF4444',
+      '#991B1B',
+      pulse
+    );
+  } else if (chef && chef.station === 'pet_counter') {
+    drawStatusPill(
+      ctx,
+      chefX,
+      308,
+      'BUSY · PETS',
+      '#D97706',
+      'rgba(255, 251, 240, 0.95)',
+      '#E5B95C',
+      '#78350F',
+      pulse * 0.6
+    );
+  } else {
+    drawStatusPill(
+      ctx,
+      chefX,
+      308,
+      'READY',
+      '#1F8A5B',
+      'rgba(255, 251, 245, 0.94)',
+      '#CBB292',
+      '#2B1D16',
+      0
+    );
+  }
+
+  // 2. Paw & Pet Patisserie Station (centered neatly above the linen canopy)
+  const petCount = state.petOrders.length;
+  const petPrepping = petCount > 0 && state.petOrders[0].prepProgress > 0;
+  if (petCount > 0) {
+    drawStatusPill(
+      ctx,
+      1123,
+      354,
+      petPrepping
+        ? 'BUSY · PREPPING'
+        : `${petCount} PET${petCount > 1 ? 'S' : ''} WAITING`,
+      petPrepping ? '#D97706' : '#2B644D',
+      petPrepping ? 'rgba(255, 248, 232, 0.96)' : 'rgba(235, 245, 238, 0.96)',
+      petPrepping ? '#E0A13B' : '#4E8269',
+      petPrepping ? '#78350F' : '#1B3E2F',
+      pulse
+    );
+  } else {
+    drawStatusPill(
+      ctx,
+      1123,
+      354,
+      'PETS READY',
+      '#2F6F60',
+      'rgba(255, 251, 245, 0.92)',
+      '#B4C5B2',
+      '#26473A',
+      0
+    );
+  }
+}
+
+function drawSceneBubbles(ctx: CanvasRenderingContext2D, bubbles: SceneBubble[]): void {
+  for (const b of bubbles) {
+    const t = Math.max(0, Math.min(1, b.life / Math.max(0.2, b.maxLife)));
+    // Snappy pop-in over first 14%, gentle fade-out over last 24%
+    const popScale = t < 0.14 ? 0.72 + (t / 0.14) * 0.28 : 1;
+    const alpha = t < 0.1 ? t / 0.1 : t > 0.76 ? Math.max(0, (1 - t) / 0.24) : 1;
+    const floatY = -t * 14;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '700 12px "Plus Jakarta Sans", system-ui, sans-serif';
+    const textW = Math.ceil(ctx.measureText(b.text).width);
+    const padX = 12;
+    const w = Math.min(240, Math.max(82, textW + padX * 2));
+    const h = 28;
+    const cx = Math.max(w / 2 + 16, Math.min(VIRTUAL_W - w / 2 - 16, b.x));
+    const cy = Math.max(58, b.y + floatY);
+
+    ctx.translate(cx, cy);
+    ctx.scale(popScale, popScale);
+
+    const palette =
+      b.tone === 'urgent'
+        ? { bg: '#FFF1F2', border: '#FB7185', text: '#9F1239' }
+        : b.tone === 'pet'
+        ? { bg: '#ECFDF5', border: '#34D399', text: '#065F46' }
+        : b.tone === 'happy'
+        ? { bg: '#FFFBEB', border: '#F59E0B', text: '#78350F' }
+        : { bg: '#FFFDF8', border: '#D8BE9E', text: '#2B1D16' };
+
+    ctx.shadowColor = 'rgba(28, 16, 10, 0.22)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    roundRectPath(ctx, -w / 2, -h / 2, w, h, 11);
+    ctx.fillStyle = palette.bg;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Small downward speech pointer tail
+    ctx.beginPath();
+    ctx.moveTo(-6, h / 2 - 1);
+    ctx.lineTo(0, h / 2 + 6);
+    ctx.lineTo(6, h / 2 - 1);
+    ctx.closePath();
+    ctx.fillStyle = palette.bg;
+    ctx.fill();
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.text, 0, 0.5, w - 16);
+    ctx.restore();
+  }
+}
+
 

@@ -2506,10 +2506,33 @@ class SoundEngine {
     }
   }
 
+  private phoneRingGain: GainNode | null = null;
+
+  public stopPhoneRing(): void {
+    if (!this.phoneRingGain) return;
+    try {
+      const ctx = this.ctx;
+      if (ctx) {
+        this.phoneRingGain.gain.cancelScheduledValues(ctx.currentTime);
+        this.phoneRingGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      }
+      this.phoneRingGain.disconnect();
+    } catch {
+      // ignore audio teardown errors
+    }
+    this.phoneRingGain = null;
+  }
+
   public playPhoneRing(): void {
     const s = this.readySfx();
     if (!s) return;
     const { ctx, out } = s;
+    this.stopPhoneRing();
+    const ringBus = ctx.createGain();
+    ringBus.gain.setValueAtTime(1, ctx.currentTime);
+    ringBus.connect(out);
+    this.phoneRingGain = ringBus;
+
     const now = ctx.currentTime;
     // Classic warm rotary bakery telephone double-ring trill
     for (let burst = 0; burst < 2; burst++) {
@@ -2528,13 +2551,69 @@ class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
         oscA.connect(g);
         oscB.connect(g);
-        g.connect(out);
+        g.connect(ringBus);
         oscA.start(t);
         oscB.start(t);
         oscA.stop(t + 0.06);
         oscB.stop(t + 0.06);
       }
     }
+  }
+
+  public playGlassPop(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.07);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  public playWindowChime(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    [659.25, 880, 1046.5].forEach((freq, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  public playBoothPop(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.08);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.12, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.13);
   }
 
   public playCustomerImpatient(): void {
@@ -2797,6 +2876,48 @@ class SoundEngine {
       osc.connect(g).connect(out);
       osc.start(t);
       osc.stop(t + 0.45);
+    });
+  }
+
+  public playComboChime(comboStep: number): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    // Warm C-major pentatonic ascent capped at step 8 so rapid taps feel musical, never shrill
+    const pentatonicHz = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const idx = Math.max(0, Math.min(pentatonicHz.length - 1, comboStep - 1));
+    const freq = pentatonicHz[idx];
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.03, now + 0.08);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  public playNearBurnBeep(): void {
+    const s = this.readySfx();
+    if (!s) return;
+    const { ctx, out } = s;
+    const now = ctx.currentTime;
+    [740, 880].forEach((freq, i) => {
+      const t = now + i * 0.09;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.13);
     });
   }
 }

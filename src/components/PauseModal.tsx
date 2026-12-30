@@ -45,7 +45,10 @@ export function PauseModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-modal-title"
-      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/65 backdrop-blur-xs p-4 safe-area-pad modal-enter"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/65 backdrop-blur-xs p-4 safe-area-pad modal-enter"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onResume();
+      }}
     >
       <div className="w-full max-w-sm bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-5 sm:p-6 shadow-2xl">
         <div className="text-center pb-4 border-b border-[#EBDCC8]">

@@ -314,6 +314,7 @@ export interface WaitingCustomer {
   cravingRecipeId: RecipeId;
   seed: number;
   waitSec: number;
+  isVip?: boolean;
 }
 
 export interface DialogueMessage {
@@ -628,6 +629,11 @@ export interface UISnapshot {
   counterStyleId: CounterStyleId;
   lightingAccentId: LightingAccentId;
   waitingCustomersCount: number;
+  urgentWaitingCount: number;
+  vipWaitingCount: number;
+  nextCustomerIsVip: boolean;
+  nextCustomerUrgent: boolean;
+  nextCustomerName: string | null;
   activeDialogue: DialogueMessage | null;
   incomingCall: IncomingPhoneOrder | null;
   // Prep & Mix

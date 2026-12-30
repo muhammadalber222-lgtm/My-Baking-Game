@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   Camera,
@@ -23,7 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { GAME_SHARE_URL } from '../game/extras';
-import { RECIPES } from '../game/recipes';
+import { FROSTINGS, RECIPES } from '../game/recipes';
 import { CustomerOrder, ScoreBreakdown } from '../game/types';
 import { VENUES } from '../game/worlds';
 import { FafaMascot } from './FafaMascot';
@@ -52,6 +53,12 @@ export function ServeSummaryOverlay({
   onOpenGiftCard,
 }: ServeSummaryOverlayProps) {
   const [shareCopied, setShareCopied] = useState(false);
+  const navSubmittedRef = useRef(false);
+  const runOnce = (fn: () => void) => {
+    if (navSubmittedRef.current) return;
+    navSubmittedRef.current = true;
+    fn();
+  };
   const recipe = RECIPES[order.recipeId];
   const isEndless = Boolean(order.isEndless);
   const isEndlessOver = Boolean(score.endlessGameOver);
@@ -301,6 +308,45 @@ export function ServeSummaryOverlay({
           </p>
         </div>
 
+        {/* Clear Order Mismatch Callout (especially helpful for Express Call Orders) */}
+        {!isEndlessOver &&
+          (() => {
+            const mismatches: string[] = [];
+            if (!score.frostingColorMatch) {
+              const reqFrosting = FROSTINGS[order.frostingId]?.name ?? 'requested';
+              mismatches.push(`Wrong frosting (asked for ${reqFrosting})`);
+            }
+            if (score.wrongToppingsPenalty > 0 || score.toppingsPct < 60) {
+              mismatches.push(
+                score.wrongToppingsPenalty > 0
+                  ? 'Extra or wrong toppings added'
+                  : 'Missing requested toppings'
+              );
+            }
+            if (
+              score.bakingStatus === 'Burnt' ||
+              score.bakingStatus === 'Raw' ||
+              score.bakingStatus === 'Underbaked'
+            ) {
+              mismatches.push(`Oven bake was ${score.bakingStatus.toLowerCase()}`);
+            }
+            if (score.inscriptionRequested && !score.inscriptionMatched) {
+              mismatches.push(`Missing cake writing "${score.inscriptionRequested}"`);
+            }
+            if (mismatches.length === 0) return null;
+            return (
+              <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2.5 text-xs text-[#991B1B]">
+                <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-extrabold leading-tight">
+                    {order.isPhoneDelivery ? 'Call Order Mismatch:' : 'Order Check:'}
+                  </div>
+                  <p className="mt-0.5 leading-snug font-medium">{mismatches.join(' · ')}</p>
+                </div>
+              </div>
+            );
+          })()}
+
         {/* Better Luck Next Time Banner (shown on rough/burnt/raw cakes) */}
         {score.betterLuckMessage && (
           <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[#FFF3E6] border border-[#EAB885] px-3 py-2.5 text-xs text-[#7C3A12]">
@@ -458,7 +504,7 @@ export function ServeSummaryOverlay({
         <div className="mt-2.5 flex items-center gap-2">
           <button
             type="button"
-            onClick={onReturnToHub}
+            onClick={() => runOnce(onReturnToHub)}
             aria-label="Home / Level Select"
             className="min-w-[46px] min-h-[46px] flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#F3E5D3] hover:bg-[#E8D5BC] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -469,7 +515,7 @@ export function ServeSummaryOverlay({
           {!isEndless && score.passedLevel && (
             <button
               type="button"
-              onClick={onRetryLevel}
+              onClick={() => runOnce(onRetryLevel)}
               className="min-h-[46px] flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#2B1D16] bg-[#FAF2E6] hover:bg-[#EFE1CE] border border-[#DFCBB0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4 text-[#9A5A3A]" />
@@ -479,21 +525,23 @@ export function ServeSummaryOverlay({
 
           <button
             type="button"
-            onClick={() => {
-              if (isEndless) {
-                if (isEndlessOver) {
-                  onRetryLevel();
-                } else if (onNextEndlessOrder) {
-                  onNextEndlessOrder();
+            onClick={() =>
+              runOnce(() => {
+                if (isEndless) {
+                  if (isEndlessOver) {
+                    onRetryLevel();
+                  } else if (onNextEndlessOrder) {
+                    onNextEndlessOrder();
+                  } else {
+                    onNextCustomer();
+                  }
+                } else if (score.passedLevel) {
+                  onNextCustomer(score.unlockedNextStage ?? order.stageLevel);
                 } else {
-                  onNextCustomer();
+                  onRetryLevel();
                 }
-              } else if (score.passedLevel) {
-                onNextCustomer(score.unlockedNextStage ?? order.stageLevel);
-              } else {
-                onRetryLevel();
-              }
-            }}
+              })
+            }
             className="flex-1 min-h-[46px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
           >
             <span>{nextLevelLabel}</span>

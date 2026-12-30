@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Coins,
   MessageSquareText,
@@ -27,8 +27,20 @@ export const PhoneCallModal: React.FC<Props> = ({
   onDecline,
 }) => {
   const [showBusyMessages, setShowBusyMessages] = useState(false);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    submittedRef.current = false;
+    setShowBusyMessages(false);
+  }, [call?.id]);
 
   if (!call) return null;
+
+  const runOnce = (fn: () => void) => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    fn();
+  };
 
   const recipe = RECIPES[call.recipeId];
   const frosting = FROSTINGS[call.frostingId];
@@ -38,15 +50,38 @@ export const PhoneCallModal: React.FC<Props> = ({
     Math.min(100, (call.ringTimeLeftSec / Math.max(1, call.ringMaxSec)) * 100)
   );
   const attemptNum = call.attemptNumber ?? 1;
+  const isRingUrgent = ringLeft <= 4;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1E1008]/60 backdrop-blur-sm safe-area-pad">
-      <div className="w-full max-w-sm max-h-[92vh] rounded-3xl bg-[#FFFDF9] border-2 border-[#E6A948] shadow-2xl overflow-hidden flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1E1008]/60 backdrop-blur-sm safe-area-pad pointer-events-auto"
+    >
+      <div
+        className={`ticket-slide-in w-full max-w-sm max-h-[92vh] rounded-3xl bg-[#FFFDF9] border-2 shadow-2xl overflow-hidden flex flex-col transition-colors ${
+          isRingUrgent
+            ? 'border-[#EF4444] ring-4 ring-[#EF4444]/30'
+            : 'border-[#E6A948]'
+        }`}
+      >
         {/* Animated Urgent Call Header */}
-        <div className="bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C] px-4 py-3 text-white shrink-0">
+        <div
+          className={`px-4 py-3 text-white shrink-0 transition-colors ${
+            isRingUrgent
+              ? 'bg-gradient-to-r from-[#B91C1C] via-[#DC2626] to-[#EA580C]'
+              : 'bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C]'
+          }`}
+        >
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center animate-bounce shrink-0">
-              <PhoneCall className="w-5 h-5 text-white" />
+            <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+              <span
+                className="call-ring-ripple absolute inset-0 rounded-2xl border-2 border-white/60 pointer-events-none"
+                aria-hidden="true"
+              />
+              <div className="call-ring-wiggle relative w-11 h-11 rounded-2xl bg-white/20 border border-white/35 flex items-center justify-center">
+                <PhoneCall className="w-5 h-5 text-white" />
+              </div>
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1.5">
@@ -54,7 +89,11 @@ export const PhoneCallModal: React.FC<Props> = ({
                   <Truck className="w-3 h-3 shrink-0" />
                   {attemptNum > 1 ? `Calling Again (#${attemptNum})` : 'Express Delivery Call'}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono-num font-extrabold bg-black/25 px-2 py-0.5 rounded-full shrink-0">
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-mono-num font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                    isRingUrgent ? 'bg-red-950/60 text-amber-200 animate-pulse' : 'bg-black/25'
+                  }`}
+                >
                   <Timer className="w-3 h-3" />
                   {ringLeft}s
                 </span>
@@ -62,14 +101,18 @@ export const PhoneCallModal: React.FC<Props> = ({
               <h3 className="font-display text-lg font-extrabold leading-tight truncate mt-0.5">
                 {call.customer.name} is calling!
               </h3>
-              <p className="text-[11px] text-white/90 truncate">{call.customer.title}</p>
+              <p className="text-[11px] text-white/90 truncate">
+                {isRingUrgent ? 'Hurry! Caller is about to hang up...' : call.customer.title}
+              </p>
             </div>
           </div>
 
           {/* Ring Timeout Countdown Bar */}
           <div className="mt-2.5 h-1.5 w-full rounded-full bg-black/25 overflow-hidden">
             <div
-              className="h-full rounded-full bg-amber-200 transition-all duration-300"
+              className={`h-full rounded-full transition-all duration-300 ${
+                isRingUrgent ? 'bg-[#FCA5A5] animate-pulse' : 'bg-amber-200'
+              }`}
               style={{ width: `${ringPct}%` }}
             />
           </div>
@@ -129,20 +172,24 @@ export const PhoneCallModal: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setShowBusyMessages(false);
-                  onReplyBusy('call_back_soon');
-                }}
+                onClick={() =>
+                  runOnce(() => {
+                    setShowBusyMessages(false);
+                    onReplyBusy('call_back_soon');
+                  })
+                }
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
               >
                 &ldquo;We&apos;re busy right now — we&apos;ll call you back soon!&rdquo;
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setShowBusyMessages(false);
-                  onReplyBusy('please_call_later');
-                }}
+                onClick={() =>
+                  runOnce(() => {
+                    setShowBusyMessages(false);
+                    onReplyBusy('please_call_later');
+                  })
+                }
                 className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
               >
                 &ldquo;Handling a rush — please call us back in a few minutes!&rdquo;
@@ -154,7 +201,7 @@ export const PhoneCallModal: React.FC<Props> = ({
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               type="button"
-              onClick={onDecline}
+              onClick={() => runOnce(onDecline)}
               className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#F4E6D6] hover:bg-[#EAD4BE] text-[#6B442C] font-bold text-sm transition active:scale-95 cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
@@ -162,7 +209,7 @@ export const PhoneCallModal: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={onAnswer}
+              onClick={() => runOnce(onAnswer)}
               className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#16A34A] to-[#15803D] hover:brightness-105 text-white font-extrabold text-sm shadow-md transition active:scale-95 cursor-pointer"
             >
               <PhoneCall className="w-4 h-4" />

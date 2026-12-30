@@ -107,7 +107,7 @@ export default defineConfig(() => {
             }
           }
           const shortHash = hash.digest('hex').slice(0, 8);
-          const cacheVersion = `fafa-bakery-v5-${shortHash}`;
+          const cacheVersion = `fafa-bakery-v6-${shortHash}`;
 
           fs.writeFileSync(
             path.resolve(distDir, 'precache-manifest.json'),

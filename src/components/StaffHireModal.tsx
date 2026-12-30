@@ -225,7 +225,14 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/70 backdrop-blur-sm safe-area-pad">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/70 backdrop-blur-sm safe-area-pad"
+    >
       <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 py-3.5 bg-gradient-to-r from-[#4A2511] via-[#7C2D12] to-[#B45309] text-white flex items-center justify-between gap-2 shrink-0">

@@ -1,4 +1,5 @@
 import { sound } from './audio';
+import { triggerHaptic } from './haptics';
 import {
   CUSTOMERS,
   FROSTING_ORDER,
@@ -18,6 +19,7 @@ import {
   OVEN_DIAL,
   POUR_MOLD_CENTER,
   RenderState,
+  SceneBubble,
   TURNTABLE_CENTER,
   VIRTUAL_H,
   VIRTUAL_W,
@@ -30,6 +32,7 @@ import {
 } from './renderer';
 import { applyOrderToDailyProgress } from './challenges';
 import {
+  MOOD_TIME_ORDER,
   buildShortReviewComment,
   detectSecretRecipe,
 } from './extras';
@@ -169,6 +172,22 @@ export class BakingGameEngine {
   private staffTipTimer = 0;
   private staffAssistCooldownSec = 0;
   private lastAssistDisplaySec = 0;
+  private propBounce = {
+    cake: 0,
+    phone: 0,
+    petStall: 0,
+    shelf: 0,
+    window: 0,
+    booth: 0,
+    boothSeatIdx: -1,
+  };
+  private actorBounce: Record<string, number> = {};
+  private sceneBubbles: SceneBubble[] = [];
+  private bubbleIdCounter = 1;
+  private lastPropTapAt = 0;
+  private propTapCombo = 0;
+  private idleCheerTimer = 7.5;
+  private nearBurnWarned = false;
 
   // Spoken dialogue & urgent phone delivery state
   private activeDialogue: DialogueMessage | null = null;
@@ -306,8 +325,12 @@ export class BakingGameEngine {
     this.emitSnapshot(true);
   }
 
+  private destroyed = false;
+
   public destroy(): void {
+    this.destroyed = true;
     sound.setOvenHum(0, true);
+    sound.stopPhoneRing();
     voice.stop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -383,9 +406,9 @@ export class BakingGameEngine {
       id: 'head_chef',
       name: 'Fafa',
       roleLabel: 'Head Chef',
-      x: 645,
+      x: 690,
       y: 446,
-      targetX: 645,
+      targetX: 690,
       targetY: 446,
       facing: 1 as const,
       walking: false,
@@ -401,10 +424,10 @@ export class BakingGameEngine {
       StaffRoleId,
       { x: number; y: number; station: KitchenActorState['station'] }
     > = {
-      salesman: { x: 465, y: 448, station: 'front_counter' },
-      pet_attendant: { x: 1126, y: 448, station: 'pet_counter' },
-      assistant_baker: { x: 762, y: 446, station: 'oven' },
-      shift_manager: { x: 558, y: 448, station: 'bakery' },
+      salesman: { x: 394, y: 448, station: 'front_counter' },
+      pet_attendant: { x: 1132, y: 448, station: 'pet_counter' },
+      assistant_baker: { x: 846, y: 446, station: 'oven' },
+      shift_manager: { x: 542, y: 448, station: 'bakery' },
     };
 
     for (const role of STAFF_ROLE_ORDER) {
@@ -482,17 +505,19 @@ export class BakingGameEngine {
   }
 
   public prepPetOrder(orderId: string): void {
+    if (this.isPaused) return;
     sound.unlock();
     const order = this.petOrders.find((p) => p.id === orderId);
-    if (!order) return;
+    if (!order || order.prepProgress >= 100) return;
     const recipe = PET_RECIPES[order.recipeId];
+    if (!recipe) return;
     const stepPct = Math.ceil(100 / Math.max(1, recipe.prepTapsNeeded));
     order.prepProgress = Math.min(100, order.prepProgress + stepPct);
 
     // Route Head Chef smoothly over to the Pet Treats Counter!
     const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
     if (headChef) {
-      headChef.targetX = 1104;
+      headChef.targetX = 1054;
       headChef.targetY = 448;
       headChef.station = 'pet_counter';
       headChef.carryingPetTreat = true;
@@ -502,7 +527,7 @@ export class BakingGameEngine {
       this.completePetOrder(orderId, 'chef');
     } else {
       sound.playCatchGood();
-      this.spawnSparkleBurst(1128, 425, 6, recipe.colorAccent);
+      this.spawnSparkleBurst(1122, 425, 6, recipe.colorAccent);
       this.emitSnapshot(true);
     }
   }
@@ -536,7 +561,9 @@ export class BakingGameEngine {
     this.onSaveChange(updated);
 
     sound.playOvenPerfectChime();
+    triggerHaptic('success');
     this.spawnSparkleBurst(1128, 405, 16, '#86EFAC');
+    this.spawnSceneBubble(1124, 326, `Happy paws! +${totalCoins}c ♥`, 'pet', 2.6);
     this.particles.push({
       x: 1128,
       y: 392,
@@ -561,7 +588,7 @@ export class BakingGameEngine {
     const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
     if (headChef && servedBy === 'chef') {
       headChef.carryingPetTreat = false;
-      headChef.targetX = this.phase === 'BAKE' ? 765 : 645;
+      headChef.targetX = this.phase === 'BAKE' ? 765 : 690;
       headChef.station = this.phase === 'BAKE' ? 'oven' : 'bakery';
     }
 
@@ -612,9 +639,13 @@ export class BakingGameEngine {
     const nextUp = this.popNextWaitingCustomer();
 
     this.isPaused = false;
+    sound.stopPhoneRing();
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     this.impatientWarnedHalf = false;
     this.impatientWarnedLow = false;
     this.burntWarned = false;
@@ -630,6 +661,10 @@ export class BakingGameEngine {
       nextUp?.customer,
       this.save.upgrades.patienceLevel ?? 1
     );
+    if (nextUp?.isVip && !this.order.isVip) {
+      this.order.isVip = true;
+      this.order.isMysteryVip = true;
+    }
     this.order.shiftEvent = this.shiftEvent;
     this.selectedRecipeId = this.order.recipeId;
     this.rushTimeLeftSec = this.order.rushTimerSec;
@@ -671,9 +706,13 @@ export class BakingGameEngine {
     this.gameMode = 'endless';
     const nextUp = this.popNextWaitingCustomer();
     this.isPaused = false;
+    sound.stopPhoneRing();
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     this.impatientWarnedHalf = false;
     this.impatientWarnedLow = false;
     this.burntWarned = false;
@@ -807,11 +846,22 @@ export class BakingGameEngine {
         ? PRESET_INSCRIPTIONS[Math.floor(Math.random() * PRESET_INSCRIPTIONS.length)]
         : undefined;
 
+    const isRepeatCaller = this.save.ordersServed >= 1 && Math.random() < 0.42;
     const urgentNotes = hasReferencePhoto
+      ? isRepeatCaller
+        ? [
+            `Loved your last bake! Sent a photo to your number — could we repeat this treat today?`,
+            `Calling back for another Fafa Bakery favorite! Sent a picture for our family gathering!`,
+          ]
+        : [
+            `Just sent a photo to your bakery number! Can you make it look just like this picture?`,
+            `Hi Fafa Bakery! Check the picture I sent — need this fresh for our celebration!`,
+            `Sent you a reference photo on your number! Please rush it straight to our party!`,
+          ]
+      : isRepeatCaller
       ? [
-          `Just sent a photo to your bakery number! Can you make it look just like this picture?`,
-          `Hi Fafa Bakery! Check the picture I sent — need this fresh for our celebration!`,
-          `Sent you a reference photo on your number! Please rush it straight to our party!`,
+          `We couldn't stop talking about your last cake! Can we repeat an express order right now?`,
+          `Calling back for more! Please rush another fresh Fafa special straight to our door!`,
         ]
       : [
           'Surprise party starts in 20 minutes — please bake and send express!',
@@ -842,15 +892,22 @@ export class BakingGameEngine {
     this.phoneRingRepeatTimer = 4.6;
     this.lastCallRingDisplaySec = ringMaxSec;
     sound.playPhoneRing();
+    triggerHaptic('ring');
+    this.spawnSceneBubble(656, 488, 'Express Call ringing!', 'urgent', 2.6);
     this.emitSnapshot(true);
   }
 
   public answerPhoneCall(): void {
-    if (!this.incomingCall) return;
+    if (!this.incomingCall || this.phase !== 'HUB') return;
     const call = this.incomingCall;
+    sound.stopPhoneRing();
+    triggerHaptic('medium');
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     sound.unlock();
     voice.unlock();
     sound.playClick();
@@ -860,11 +917,20 @@ export class BakingGameEngine {
     }));
     this.onSaveChange(this.save);
 
+    this.gameMode = 'career';
     this.isPaused = false;
+    this.lastTimestamp = performance.now();
     this.impatientWarnedHalf = false;
     this.impatientWarnedLow = false;
     this.burntWarned = false;
     this.queuedChefReply = null;
+    this.grabMiniGamePending = false;
+    this.grabBonusCoins = 0;
+    this.goldenCrustEarned = false;
+    this.ovenPullFeedback = 'none';
+    this.activeOops = null;
+    this.oopsTriggeredThisOrder = false;
+    this.oopsRecoveryCoins = 0;
     this.selectedStageLevel = call.stageLevel;
 
     this.order = generateCustomerOrder(
@@ -896,9 +962,13 @@ export class BakingGameEngine {
   public replyBusyToPhoneCall(preset: 'call_back_soon' | 'please_call_later'): void {
     if (!this.incomingCall) return;
     const call = this.incomingCall;
+    sound.stopPhoneRing();
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     sound.unlock();
     voice.unlock();
     sound.playClick();
@@ -914,6 +984,8 @@ export class BakingGameEngine {
         : `Hi ${call.customer.name}, we're handling a big rush right now! Please call us back in a few minutes!`;
 
     this.sayDialogue('Chef Fafa (Message Sent)', 'chef', chefMsg, 'happy', 4.6);
+    this.spawnSceneBubble(690, 294, 'Polite message sent!', 'happy', 2.4);
+    triggerHaptic('light');
     this.staffTipNotice =
       preset === 'call_back_soon'
         ? `Quick reply sent to ${call.customer.name}: "Busy now, we'll call back soon!"`
@@ -925,9 +997,15 @@ export class BakingGameEngine {
 
   public declinePhoneCall(): void {
     if (!this.incomingCall) return;
+    sound.stopPhoneRing();
+    triggerHaptic('light');
+    this.spawnSceneBubble(656, 488, 'Call declined', 'warm', 2.0);
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     this.nextPhoneCallTimer = 42;
     sound.playClick();
     this.emitSnapshot(true);
@@ -1205,15 +1283,19 @@ export class BakingGameEngine {
     this.draggingTopping = null;
     if (paused) {
       sound.setOvenHum(0, false);
+      sound.stopPhoneRing();
       voice.stop();
-    } else if (
-      this.phase === 'BAKE' &&
-      this.panInOven &&
-      this.ovenDoorClosed &&
-      this.ovenTemp > 0 &&
-      !this.bakeFinished
-    ) {
-      sound.setOvenHum(this.ovenTemp, true);
+    } else {
+      this.lastTimestamp = performance.now();
+      if (
+        this.phase === 'BAKE' &&
+        this.panInOven &&
+        this.ovenDoorClosed &&
+        this.ovenTemp > 0 &&
+        !this.bakeFinished
+      ) {
+        sound.setOvenHum(this.ovenTemp, true);
+      }
     }
     this.emitSnapshot(true);
   }
@@ -1221,8 +1303,17 @@ export class BakingGameEngine {
   public restartCurrentOrder(): void {
     const stage = this.order?.stageLevel ?? this.selectedStageLevel;
     sound.setOvenHum(0, true);
+    sound.stopPhoneRing();
     voice.stop();
     this.isPaused = false;
+    this.lastTimestamp = performance.now();
+    this.pointerDown = false;
+    this.activeDrag = null;
+    this.draggingTopping = null;
+    this.grabMiniGamePending = false;
+    this.rushTimeLeftSec = null;
+    this.chefAutoPetBusy = false;
+    this.particles = [];
     this.activeDialogue = null;
     this.dialogueTimer = 0;
     this.queuedChefReply = null;
@@ -1232,6 +1323,9 @@ export class BakingGameEngine {
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     if (this.gameMode === 'endless') {
       this.startEndlessRush();
     } else {
@@ -1241,21 +1335,47 @@ export class BakingGameEngine {
 
   public returnToHub(): void {
     sound.setOvenHum(0, true);
+    sound.stopPhoneRing();
     voice.stop();
     sound.playClick();
     this.isPaused = false;
+    this.lastTimestamp = performance.now();
     this.gameMode = 'career';
     this.phase = 'HUB';
+    this.order = null;
+    this.score = null;
+    this.rushTimeLeftSec = null;
+    this.grabMiniGamePending = false;
+    this.chefAutoPetBusy = false;
     this.activeDrag = null;
     this.draggingTopping = null;
     this.pointerDown = false;
+    this.eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
+    this.pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
+    this.particles = [];
+    this.propBounce = {
+      cake: 0,
+      phone: 0,
+      petStall: 0,
+      shelf: 0,
+      window: 0,
+      booth: 0,
+      boothSeatIdx: -1,
+    };
+    this.actorBounce = {};
+    this.sceneBubbles = [];
     this.activeDialogue = null;
     this.dialogueTimer = 0;
     this.queuedChefReply = null;
     this.activeOops = null;
+    this.staffTipNotice = null;
+    this.staffTipTimer = 0;
     this.incomingCall = null;
     this.pendingRetryCall = null;
     this.phoneRetryTimer = 0;
+    this.phoneRingCount = 0;
+    this.phoneRingRepeatTimer = 0;
+    this.lastCallRingDisplaySec = -1;
     this.nextPhoneCallTimer = 18;
     this.updateViewportCamera();
     this.emitSnapshot(true);
@@ -1264,7 +1384,12 @@ export class BakingGameEngine {
   public acceptOrderAndStartPrep(): void {
     if (!this.order || this.phase !== 'ORDER') return;
     sound.playClick();
+    this.isPaused = false;
+    this.lastTimestamp = performance.now();
     this.phase = 'PREP_MIX';
+    this.pointerDown = false;
+    this.activeDrag = null;
+    this.draggingTopping = null;
     this.updateViewportCamera();
     this.resetIngredients();
     this.smoothness = 0;
@@ -1282,7 +1407,7 @@ export class BakingGameEngine {
 
     const headChef = this.kitchenActors.find((a) => a.id === 'head_chef');
     if (headChef) {
-      headChef.targetX = 645;
+      headChef.targetX = 690;
       headChef.station = 'bakery';
       headChef.carryingPetTreat = false;
     }
@@ -1820,14 +1945,38 @@ export class BakingGameEngine {
 
   public serveCake(): void {
     if (!this.order || this.phase !== 'DECORATE') return;
+    sound.setOvenHum(0, true);
     this.phase = 'SERVE';
+    this.isPaused = false;
     this.updateViewportCamera();
     this.pointerDown = false;
+    this.activeDrag = null;
     this.draggingTopping = null;
     this.lastScatterPt = null;
+    this.activeOops = null;
+    this.grabMiniGamePending = false;
+    this.eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
+    this.pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
 
     const score = this.evaluateOrder();
     this.score = score;
+    this.rushTimeLeftSec = null;
+    triggerHaptic(score.stars >= 3 && score.bakingStatus !== 'Burnt' ? 'success' : 'oops');
+    this.spawnSceneBubble(
+      585,
+      292,
+      score.stars >= 4 && score.bakingStatus !== 'Burnt'
+        ? `${score.stars}★ Delicious!`
+        : score.stars === 3
+        ? 'Warm & tasty!'
+        : 'Next batch will shine!',
+      score.stars >= 4 && score.bakingStatus !== 'Burnt'
+        ? 'happy'
+        : score.stars === 3
+        ? 'warm'
+        : 'urgent',
+      2.8
+    );
 
     // Combo / Fever Mode tracking (3 consecutive perfect = x2, 5+ = x3 Fever Mode!)
     const isPerfectOrder = score.stars >= 4 && score.bakingStatus !== 'Burnt';
@@ -2047,21 +2196,33 @@ export class BakingGameEngine {
 
     if (score.secretRecipeDiscovered) {
       sound.playSecretUnlock();
+      triggerHaptic('success');
       this.spawnServeCelebration();
       this.spawnSparkleBurst(325, 320, 32, '#A78BFA');
     } else if (score.vipDoubleCoins) {
       sound.playVipFanfare();
+      triggerHaptic('success');
       this.spawnServeCelebration();
       this.spawnSparkleBurst(325, 340, 28, '#FCD34D');
     } else if (justEnteredComboOrFever) {
       sound.playFeverActivate();
+      triggerHaptic('success');
       this.spawnServeCelebration();
+      this.spawnSparkleBurst(325, 360, 18, '#FCD34D');
     } else {
       sound.playServeFanfare(score.stars);
       if (score.stars >= 4) {
+        triggerHaptic('success');
         this.spawnServeCelebration();
-      } else if (score.bakingStatus === 'Burnt') {
-        this.spawnSmoke(325, 510, 18);
+        this.spawnSparkleBurst(325, 370, 16, '#FDE68A');
+      } else if (score.stars === 3) {
+        triggerHaptic('light');
+        this.spawnSparkleBurst(325, 380, 12, '#FDE68A');
+      } else {
+        triggerHaptic('oops');
+        if (score.bakingStatus === 'Burnt') {
+          this.spawnSmoke(325, 510, 18);
+        }
       }
     }
 
@@ -2087,13 +2248,26 @@ export class BakingGameEngine {
   }
 
   private handleEndlessTimeout(): void {
-    if (!this.order || this.gameMode !== 'endless') return;
+    if (
+      !this.order ||
+      this.gameMode !== 'endless' ||
+      this.phase === 'SERVE' ||
+      this.phase === 'HUB' ||
+      this.phase === 'ORDER'
+    ) {
+      return;
+    }
     sound.setOvenHum(0, true);
     this.phase = 'SERVE';
+    this.isPaused = false;
     this.updateViewportCamera();
     this.pointerDown = false;
     this.activeDrag = null;
     this.draggingTopping = null;
+    this.activeOops = null;
+    this.grabMiniGamePending = false;
+    this.rushTimeLeftSec = null;
+    this.queuedChefReply = null;
     this.comboStreak = 0;
     this.endlessHearts = Math.max(0, this.endlessHearts - 1);
 
@@ -2250,13 +2424,15 @@ export class BakingGameEngine {
   private initWaitingCustomers(): void {
     const shuffled = [...CUSTOMERS].sort(() => Math.random() - 0.5);
     const pool = this.save.unlockedRecipes;
+    const vipSeat = this.save.highestStageUnlocked >= 2 ? 1 : 2;
     this.waitingCustomers = [0, 1, 2, 3, 4, 5].map((seatIndex) => ({
       customer: shuffled[seatIndex % shuffled.length],
       seatIndex,
       queueNumber: seatIndex + 1,
       cravingRecipeId: pool[seatIndex % pool.length] ?? 'vanilla_cupcake',
       seed: Math.random(),
-      waitSec: (5 - seatIndex) * 14,
+      waitSec: (5 - seatIndex) * 10,
+      isVip: seatIndex === vipSeat,
     }));
   }
 
@@ -2273,6 +2449,7 @@ export class BakingGameEngine {
         ? candidates[Math.floor(Math.random() * candidates.length)]
         : CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
     const pool = this.save.unlockedRecipes;
+    const hasVipAlready = this.waitingCustomers.some((w) => w.isVip);
     this.waitingCustomers.push({
       customer: newcomer,
       seatIndex: 5,
@@ -2280,6 +2457,7 @@ export class BakingGameEngine {
       cravingRecipeId: pool[Math.floor(Math.random() * pool.length)] ?? 'vanilla_cupcake',
       seed: Math.random(),
       waitSec: 0,
+      isVip: !hasVipAlready && Math.random() < 0.35,
     });
     this.waitingCustomers.forEach((w, i) => {
       w.seatIndex = i;
@@ -2468,9 +2646,10 @@ export class BakingGameEngine {
         this.viewOffsetX = 16 + availW * 0.5 - 345 * this.viewScale;
         this.viewOffsetY = 44 + availH * 0.5 - 415 * this.viewScale;
       } else {
-        // HUB (Desktop): frame full cozy bakery floor, Waiting Lounge, chef, hero cake stand & Paw & Pet Patisserie cleanly below top HUD bar
+        // HUB (Desktop): frame full cozy bakery floor, Waiting Lounge, chef, hero cake stand & Paw & Pet Patisserie cleanly with comfortable side breathing room
         const topInset = 44;
-        const availW = cssW;
+        const sidePad = 16;
+        const availW = Math.max(480, cssW - sidePad * 2);
         const availH = Math.max(320, cssH - topInset);
         const scale = Math.min(availW / VIRTUAL_W, availH / (VIRTUAL_H - 36));
         this.viewScale = scale;
@@ -2480,13 +2659,13 @@ export class BakingGameEngine {
     } else {
       // Mobile Portrait: smart phase-focused zoom so HUB scene stays open & gameplay stations stay 2x-2.8x larger
       if (this.phase === 'HUB') {
-        // Drawer is collapsed by default on mobile: showcase Waiting Lounge (#1-#6), Chef, Cake Stand & Paw & Pet Patisserie cleanly between top bar and bottom Quick-Play strip
+        // Drawer is collapsed by default on mobile: frame all spaced staff stations, Waiting Lounge, Cake Stand & Paw & Pet Patisserie with clean side margins
         const topInset = 64;
-        const bottomInset = 84;
+        const bottomInset = 88;
         const openH = Math.max(260, cssH - topInset - bottomInset);
-        this.viewScale = Math.min((cssW * 0.96) / 836, openH / 540);
-        this.viewOffsetX = cssW * 0.5 - 865 * this.viewScale;
-        this.viewOffsetY = topInset + openH * 0.52 - 425 * this.viewScale;
+        this.viewScale = Math.min((cssW * 0.96) / 900, openH / 540);
+        this.viewOffsetX = cssW * 0.5 - 808 * this.viewScale;
+        this.viewOffsetY = topInset + openH * 0.52 - 420 * this.viewScale;
       } else {
         let cx = 640;
         let cy = 420;
@@ -2579,6 +2758,170 @@ export class BakingGameEngine {
     this.pointerX = pt.x;
     this.pointerY = pt.y;
     this.pointerDown = true;
+
+    if (this.phase === 'HUB') {
+      // 1. Hero Showcase Cake Stand
+      if (Math.hypot(pt.x - 865, pt.y - 522) < 96) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.propBounce.cake = 1;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playToppingPop();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(865, 478, 10, '#FCD34D');
+        this.spawnSceneBubble(
+          865,
+          412,
+          combo >= 3 ? `Sweet combo ×${combo}!` : 'Freshly frosted!',
+          'happy',
+          2.2
+        );
+        return;
+      }
+      // 2. Retro Bakery Counter Telephone
+      if (Math.hypot(pt.x - 656, pt.y - 564) < 54) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.propBounce.phone = 1;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playDialClick();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(656, 546, 8, '#F472B6');
+        this.spawnSceneBubble(
+          656,
+          496,
+          this.incomingCall ? 'Answer Express Call!' : 'Express Phone ready!',
+          this.incomingCall ? 'urgent' : 'warm',
+          2.2
+        );
+        return;
+      }
+      // 3. Paw & Pet Patisserie Stall
+      if (pt.x >= 1004 && pt.x <= 1242 && pt.y >= 368 && pt.y <= 590) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.propBounce.petStall = 1;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playCatchGood();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(1122, 434, 10, '#6EE7B7');
+        this.spawnSceneBubble(
+          1122,
+          334,
+          this.petOrders.length > 0
+            ? `${this.petOrders[0].petName} wants a treat!`
+            : '100% Pet-Safe Treats!',
+          'pet',
+          2.4
+        );
+        return;
+      }
+      // 4. Interactive Staff Sprites (Chef Fafa, Nora, Leo, Henri, Maya)
+      for (let i = this.kitchenActors.length - 1; i >= 0; i--) {
+        const actor = this.kitchenActors[i];
+        if (Math.abs(pt.x - actor.x) <= 42 && pt.y >= 306 && pt.y <= 446) {
+          const combo = this.tryAcquirePropTap();
+          if (combo === 0) return;
+          this.actorBounce[actor.id] = 1;
+          if (combo >= 2) sound.playComboChime(combo);
+          else sound.playToppingPop();
+          triggerHaptic('light');
+          this.spawnSparkleBurst(
+            actor.x,
+            355,
+            8,
+            actor.id === 'pet_attendant' ? '#6EE7B7' : '#FDE68A'
+          );
+          const greetings: Record<string, string[]> = {
+            head_chef: ['Ready to bake!', 'Fresh out of the oven!', 'Chef Fafa at your service!'],
+            assistant_baker: ['Whisking smoothly!', 'Oven temp is cozy!', 'Batter is silky!'],
+            salesman: ['Welcome to Fafa Bakery!', 'Warm smiles all day!', 'Fresh pastries ahead!'],
+            shift_manager: ['5★ service today!', 'Team is running great!', 'Tips are climbing!'],
+            pet_attendant: ['Good boy treats ready!', 'Paws & whiskers welcome!', 'Fresh pet biscuits!'],
+          };
+          const lines = greetings[actor.id] ?? ['Welcome in!'];
+          const pick = lines[Math.floor(Math.random() * lines.length)];
+          this.spawnSceneBubble(
+            actor.x,
+            290,
+            pick,
+            actor.id === 'pet_attendant' ? 'pet' : 'happy',
+            2.4
+          );
+          return;
+        }
+      }
+      // 5. Wooden Wall Shelf & Ceramic Canisters / Glass Cloche
+      if (pt.x >= 870 && pt.x <= 1212 && pt.y >= 92 && pt.y <= 216) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.propBounce.shelf = 1;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playGlassPop();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(Math.max(915, Math.min(1170, pt.x)), 152, 9, '#FDE68A');
+        this.spawnSceneBubble(1040, 102, 'Sugar, vanilla & spice!', 'warm', 2.2);
+        return;
+      }
+      // 6. Arched Bakery Window — Cycles Live Weather & Time of Day!
+      if (pt.x >= 112 && pt.x <= 368 && pt.y >= 58 && pt.y <= 304) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.propBounce.window = 1;
+        const curMood = this.save.moodTime ?? 'sunny_morning';
+        const nextIdx = (MOOD_TIME_ORDER.indexOf(curMood) + 1) % MOOD_TIME_ORDER.length;
+        const nextMood = MOOD_TIME_ORDER[nextIdx];
+        this.save = { ...this.save, moodTime: nextMood };
+        this.onSaveChange(this.save);
+        sound.playWindowChime();
+        triggerHaptic('light');
+        const moodMeta: Record<string, { label: string; color: string }> = {
+          sunny_morning: { label: 'Sunny Morning!', color: '#FCD34D' },
+          golden_evening: { label: 'Golden Evening!', color: '#FB923C' },
+          cozy_rainy: { label: 'Cozy Rainy Day!', color: '#93C5FD' },
+        };
+        const info = moodMeta[nextMood] ?? { label: 'Fresh Breeze!', color: '#FCD34D' };
+        this.spawnSparkleBurst(240, 175, 11, info.color);
+        this.spawnSceneBubble(240, 96, info.label, 'warm', 2.4);
+        this.emitSnapshot(true);
+        return;
+      }
+      // 7. Waiting Lounge Booths & Seated Customers
+      if (pt.x >= 466 && pt.x <= 1258 && pt.y >= 264 && pt.y <= 388) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        const seatIdx = Math.max(0, Math.min(5, Math.floor((pt.x - 466) / 132)));
+        const seatCenterX = 532 + seatIdx * 132;
+        const occupant = this.waitingCustomers[seatIdx];
+        this.propBounce.booth = 1;
+        this.propBounce.boothSeatIdx = seatIdx;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playBoothPop();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(seatCenterX, 326, 8, occupant?.isVip ? '#FACC15' : '#F9A8D4');
+        if (occupant) {
+          const isUrgent = occupant.waitSec >= 42;
+          const line = isUrgent
+            ? 'In a little hurry!'
+            : occupant.isVip
+            ? 'VIP dessert please! ★'
+            : seatIdx === 0
+            ? 'Ready to order next!'
+            : 'Smells so good here!';
+          this.spawnSceneBubble(
+            seatCenterX,
+            262,
+            line,
+            isUrgent ? 'urgent' : occupant.isVip ? 'happy' : 'warm',
+            2.4
+          );
+        } else {
+          this.spawnSceneBubble(seatCenterX, 272, 'Cozy booth ready!', 'warm', 1.9);
+        }
+        return;
+      }
+      return;
+    }
 
     if (this.phase === 'PREP_MIX') {
       const recipe = this.getCurrentRecipe();
@@ -2766,8 +3109,8 @@ export class BakingGameEngine {
               this.forceEmit = true;
             }
 
-            // Tactile batter splash droplets
-            if (Math.random() < 0.45) {
+            // Tactile batter splash droplets + subtle whisk sparkles (capped for 60fps mobile)
+            if (Math.random() < 0.45 && this.particles.length < 130) {
               const recipe = this.getCurrentRecipe();
               this.particles.push({
                 x: pt.x + (Math.random() - 0.5) * 26,
@@ -2778,12 +3121,29 @@ export class BakingGameEngine {
                 color: recipe.batterColorMixed,
                 alpha: 0.9,
                 life: 0,
-                maxLife: 0.42,
-                gravity: 360,
+                maxLife: 0.35 + Math.random() * 0.2,
+                gravity: 420,
                 shape: 'circle',
                 rot: 0,
                 vrot: 0,
               });
+              if (this.smoothness > 30 && Math.random() < 0.32) {
+                this.particles.push({
+                  x: BOWL_CENTER.x + (Math.random() - 0.5) * 90,
+                  y: BOWL_CENTER.y - 24 + (Math.random() - 0.5) * 28,
+                  vx: (Math.random() - 0.5) * 45,
+                  vy: -40 - Math.random() * 45,
+                  size: 4 + Math.random() * 3,
+                  color: '#FDE68A',
+                  alpha: 0.9,
+                  life: 0,
+                  maxLife: 0.45,
+                  gravity: -15,
+                  shape: 'sparkle',
+                  rot: Math.random() * Math.PI,
+                  vrot: (Math.random() - 0.5) * 5,
+                });
+              }
             }
 
             if (!wasComplete && this.smoothness >= 100) {
@@ -3111,13 +3471,24 @@ export class BakingGameEngine {
   // 60FPS MAIN LOOP
   // ===========================================================================
   private startLoop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     this.lastTimestamp = performance.now();
     const step = (now: number) => {
-      const dt = Math.min(0.05, (now - this.lastTimestamp) / 1000);
+      if (this.destroyed) {
+        this.rafId = null;
+        return;
+      }
+      const rawDt = (now - this.lastTimestamp) / 1000;
+      const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.05, rawDt)) : 0;
       this.lastTimestamp = now;
       this.update(dt);
       this.draw();
-      this.rafId = requestAnimationFrame(step);
+      if (!this.destroyed) {
+        this.rafId = requestAnimationFrame(step);
+      }
     };
     this.rafId = requestAnimationFrame(step);
   }
@@ -3140,8 +3511,98 @@ export class BakingGameEngine {
     }
 
     // Increment waiting lounge timers so seated customers visibly wait in line
-    for (const w of this.waitingCustomers) {
+    let hadUrgentChange = false;
+    for (let i = 0; i < this.waitingCustomers.length; i++) {
+      const w = this.waitingCustomers[i];
+      const wasUrgent = w.waitSec >= 42;
       w.waitSec += dt;
+      if (!wasUrgent && w.waitSec >= 42) {
+        hadUrgentChange = true;
+        if (this.phase === 'HUB') {
+          this.spawnSceneBubble(532 + i * 132, 262, 'Waiting a while! ⏱', 'urgent', 2.6);
+        }
+      }
+    }
+    if (hadUrgentChange) {
+      this.forceEmit = true;
+    }
+
+    // Smoothly decay interactive prop & character tap bounce springs + speech bubbles
+    if (this.propBounce.cake > 0) this.propBounce.cake = Math.max(0, this.propBounce.cake - dt * 3.6);
+    if (this.propBounce.phone > 0) this.propBounce.phone = Math.max(0, this.propBounce.phone - dt * 4.2);
+    if (this.propBounce.petStall > 0) {
+      this.propBounce.petStall = Math.max(0, this.propBounce.petStall - dt * 3.8);
+    }
+    if (this.propBounce.shelf > 0) this.propBounce.shelf = Math.max(0, this.propBounce.shelf - dt * 3.4);
+    if (this.propBounce.window > 0) this.propBounce.window = Math.max(0, this.propBounce.window - dt * 2.6);
+    if (this.propBounce.booth > 0) {
+      this.propBounce.booth = Math.max(0, this.propBounce.booth - dt * 3.6);
+      if (this.propBounce.booth === 0) this.propBounce.boothSeatIdx = -1;
+    }
+    for (const key of Object.keys(this.actorBounce)) {
+      const next = Math.max(0, this.actorBounce[key] - dt * 3.8);
+      if (next <= 0) {
+        delete this.actorBounce[key];
+      } else {
+        this.actorBounce[key] = next;
+      }
+    }
+    for (let i = this.sceneBubbles.length - 1; i >= 0; i--) {
+      this.sceneBubbles[i].life += dt;
+      if (this.sceneBubbles[i].life >= this.sceneBubbles[i].maxLife) {
+        this.sceneBubbles.splice(i, 1);
+      }
+    }
+
+    // Periodic idle team cheer & seated customer lounge life bubbles in HUB
+    if (this.phase === 'HUB' && !this.incomingCall && !this.isPaused) {
+      this.idleCheerTimer -= dt;
+      if (this.idleCheerTimer <= 0) {
+        this.idleCheerTimer = 7.5 + Math.random() * 4.0;
+        if (this.sceneBubbles.length === 0) {
+          const pickCustomer =
+            this.waitingCustomers.length > 0 && Math.random() < 0.42;
+          if (pickCustomer) {
+            const seatIdx = Math.floor(Math.random() * Math.min(6, this.waitingCustomers.length));
+            const guest = this.waitingCustomers[seatIdx];
+            const seatCenterX = 532 + seatIdx * 132;
+            const isUrgent = guest.waitSec >= 42;
+            const loungeLines = isUrgent
+              ? ['Getting hungry!', 'Hope it is my turn soon!']
+              : guest.isVip
+              ? ['Love this bakery! ★', 'Save a golden slice!']
+              : ['Mmm, smells heavenly!', 'Such a cozy bakery!', 'Fresh tea & cake time!'];
+            this.propBounce.booth = 0.65;
+            this.propBounce.boothSeatIdx = seatIdx;
+            this.spawnSceneBubble(
+              seatCenterX,
+              262,
+              loungeLines[Math.floor(Math.random() * loungeLines.length)],
+              isUrgent ? 'urgent' : guest.isVip ? 'happy' : 'warm',
+              2.6
+            );
+          } else if (this.kitchenActors.length > 0) {
+            const actor =
+              this.kitchenActors[Math.floor(Math.random() * this.kitchenActors.length)];
+            const cheers: Record<string, string[]> = {
+              head_chef: ['Oven is warm & ready!', 'Let’s bake magic!', 'Fresh bakes all day!'],
+              assistant_baker: ['Whisks ready!', 'Dough is rising nicely!'],
+              salesman: ['Welcome to Fafa Bakery!', 'Service with a smile!'],
+              shift_manager: ['Great rhythm team!', 'Keep those 5★ coming!'],
+              pet_attendant: ['Paws & treats ready!', 'Pet snacks fresh!'],
+            };
+            const pool = cheers[actor.id] ?? ['Let’s bake!'];
+            this.actorBounce[actor.id] = 0.65;
+            this.spawnSceneBubble(
+              actor.x,
+              290,
+              pool[Math.floor(Math.random() * pool.length)],
+              actor.id === 'pet_attendant' ? 'pet' : 'happy',
+              2.6
+            );
+          }
+        }
+      }
     }
 
     // Dialogue auto-fade timer & queued polite Chef replies
@@ -3249,21 +3710,23 @@ export class BakingGameEngine {
       salesmanLv === 1 ? 0.85 : salesmanLv === 2 ? 0.72 : salesmanLv >= 3 ? 0.6 : 1.0;
 
     if (!this.grabMiniGamePending) {
-      this.petSpawnTimer -= dt;
-      if (this.petSpawnTimer <= 0) {
-        if (this.petOrders.length < 3) {
-          this.petOrders.push(generatePetOrder(this.save.unlockedPetRecipes ?? []));
-          this.forceEmit = true;
+      if (this.phase !== 'SERVE') {
+        this.petSpawnTimer -= dt;
+        if (this.petSpawnTimer <= 0) {
+          if (this.petOrders.length < 3) {
+            this.petOrders.push(generatePetOrder(this.save.unlockedPetRecipes ?? []));
+            this.forceEmit = true;
+          }
+          this.petSpawnTimer = this.shiftEvent === 'rush_hour' ? 10 : 14;
         }
-        this.petSpawnTimer = this.shiftEvent === 'rush_hour' ? 10 : 14;
-      }
 
-      for (let i = this.petOrders.length - 1; i >= 0; i--) {
-        const p = this.petOrders[i];
-        p.patienceSec -= dt * 0.65 * salesmanPatienceMult;
-        if (p.patienceSec <= 0) {
-          this.petOrders.splice(i, 1);
-          this.forceEmit = true;
+        for (let i = this.petOrders.length - 1; i >= 0; i--) {
+          const p = this.petOrders[i];
+          p.patienceSec -= dt * 0.65 * salesmanPatienceMult;
+          if (p.patienceSec <= 0) {
+            this.petOrders.splice(i, 1);
+            this.forceEmit = true;
+          }
         }
       }
 
@@ -3275,7 +3738,7 @@ export class BakingGameEngine {
         const autoRate = petAttLv === 1 ? 15 : petAttLv === 2 ? 25 : 38;
         frontPet.prepProgress = Math.min(100, frontPet.prepProgress + autoRate * dt);
         if (petAttActor) {
-          petAttActor.targetX = 1126;
+          petAttActor.targetX = 1138;
           petAttActor.targetY = 448;
           petAttActor.station = 'pet_counter';
           petAttActor.carryingPetTreat = frontPet.prepProgress > 30;
@@ -3284,6 +3747,7 @@ export class BakingGameEngine {
           this.completePetOrder(frontPet.id, 'pet_attendant');
         }
       } else if (petAttActor) {
+        petAttActor.targetX = 1132;
         petAttActor.carryingPetTreat = false;
       }
 
@@ -3298,7 +3762,7 @@ export class BakingGameEngine {
         const frontPet = this.petOrders[0];
         if (headChef && this.save.chefAutoHelpPets) {
           this.chefAutoPetBusy = true;
-          headChef.targetX = 1104;
+          headChef.targetX = 1054;
           headChef.targetY = 448;
           headChef.station = 'pet_counter';
           const isFrontOfHouse =
@@ -3323,7 +3787,7 @@ export class BakingGameEngine {
       } else if (headChef && this.chefAutoPetBusy) {
         this.chefAutoPetBusy = false;
         headChef.carryingPetTreat = false;
-        headChef.targetX = this.phase === 'BAKE' ? 780 : 645;
+        headChef.targetX = this.phase === 'BAKE' ? 780 : 690;
         headChef.station = this.phase === 'BAKE' ? 'oven' : 'bakery';
       } else if (headChef && !this.chefAutoPetBusy) {
         // Keep Head Chef smoothly positioned at the current active station
@@ -3331,31 +3795,30 @@ export class BakingGameEngine {
           headChef.targetX = 780;
           headChef.station = 'oven';
         } else if (this.phase === 'ORDER' || this.phase === 'SERVE') {
-          headChef.targetX = 560;
+          headChef.targetX = 585;
           headChef.station = 'front_counter';
         } else {
-          headChef.targetX = 645;
+          headChef.targetX = 690;
           headChef.station = 'bakery';
         }
       }
 
-      // Lively patrolling animation for hired staff between their stations
+      // Lively patrolling animation inside dedicated horizontal station lanes (zero body or badge collisions!)
       const patrolSlot = Math.floor(this.time / 5.5) % 3;
       const salesmanActor = this.kitchenActors.find((a) => a.id === 'salesman');
       if (salesmanActor) {
-        salesmanActor.targetX = patrolSlot === 0 ? 445 : patrolSlot === 1 ? 520 : 480;
+        salesmanActor.targetX = patrolSlot === 0 ? 374 : patrolSlot === 1 ? 412 : 394;
         salesmanActor.station = 'front_counter';
       }
       const bakerActor = this.kitchenActors.find((a) => a.id === 'assistant_baker');
       if (bakerActor) {
-        bakerActor.targetX = patrolSlot === 1 ? 810 : 715;
+        bakerActor.targetX = patrolSlot === 1 ? 868 : 832;
         bakerActor.station = patrolSlot === 1 ? 'oven' : 'bakery';
       }
       const managerActor = this.kitchenActors.find((a) => a.id === 'shift_manager');
       if (managerActor) {
-        managerActor.targetX = patrolSlot === 0 ? 550 : patrolSlot === 1 ? 865 : 995;
-        managerActor.station =
-          patrolSlot === 0 ? 'front_counter' : patrolSlot === 1 ? 'oven' : 'pet_counter';
+        managerActor.targetX = patrolSlot === 0 ? 524 : patrolSlot === 1 ? 560 : 542;
+        managerActor.station = patrolSlot === 0 ? 'front_counter' : 'bakery';
       }
     }
 
@@ -3596,6 +4059,10 @@ export class BakingGameEngine {
 
         // Precision Oven upgrade chime upon entering Perfect zone
         const perfMin = this.order?.perfectMin ?? 0.56;
+        const perfMax = this.order?.perfectMax ?? 0.84;
+        if (this.bakeProgress < 0.25) {
+          this.nearBurnWarned = false;
+        }
         if (
           this.save.upgrades.ovenLevel >= 2 &&
           !this.perfectChimePlayed &&
@@ -3607,8 +4074,64 @@ export class BakingGameEngine {
           this.spawnSparkleBurst(OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2, OVEN_CHAMBER.y + 80, 14, '#86EFAC');
         }
 
+        // Gentle warm oven steam wisps rising from vent while baking cleanly
+        if (
+          this.bakeProgress > 0.35 &&
+          this.bakeProgress <= perfMax &&
+          Math.random() < 0.14 &&
+          this.particles.length < 120
+        ) {
+          this.particles.push({
+            x: OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2 + (Math.random() - 0.5) * 140,
+            y: OVEN_CHAMBER.y - 6,
+            vx: (Math.random() - 0.5) * 18,
+            vy: -32 - Math.random() * 24,
+            size: 7 + Math.random() * 5,
+            color: 'rgba(255, 248, 236, 0.42)',
+            alpha: 0.42,
+            life: 0,
+            maxLife: 0.85 + Math.random() * 0.3,
+            gravity: -12,
+            shape: 'smoke',
+            rot: 0,
+            vrot: 0,
+          });
+        }
+
+        // Near-burn warning pulse & embers right after Perfect window passes
+        if (this.bakeProgress > perfMax && this.bakeProgress <= 1.0) {
+          if (!this.nearBurnWarned) {
+            this.nearBurnWarned = true;
+            sound.playNearBurnBeep();
+            triggerHaptic('oops');
+            this.spawnSparkleBurst(
+              OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2,
+              OVEN_CHAMBER.y + 60,
+              10,
+              '#FB923C'
+            );
+          }
+          if (Math.random() < 0.18 && this.particles.length < 120) {
+            this.particles.push({
+              x: OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2 + (Math.random() - 0.5) * 120,
+              y: OVEN_CHAMBER.y + 18,
+              vx: (Math.random() - 0.5) * 44,
+              vy: -50 - Math.random() * 45,
+              size: 4 + Math.random() * 3,
+              color: '#F97316',
+              alpha: 0.9,
+              life: 0,
+              maxLife: 0.5,
+              gravity: -20,
+              shape: 'sparkle',
+              rot: Math.random() * Math.PI,
+              vrot: 5,
+            });
+          }
+        }
+
         // Emit dark smoke puffs if burning + Chef politely offers fresh re-bake!
-        if (this.bakeProgress > 0.96 && Math.random() < 0.28) {
+        if (this.bakeProgress > 0.96 && Math.random() < 0.28 && this.particles.length < 130) {
           this.spawnSmoke(
             OVEN_CHAMBER.x + OVEN_CHAMBER.w / 2 + (Math.random() - 0.5) * 90,
             OVEN_CHAMBER.y + 95,
@@ -3719,6 +4242,9 @@ export class BakingGameEngine {
       petOrders: this.petOrders,
       kitchenActors: this.kitchenActors,
       incomingCallRinging: Boolean(this.incomingCall),
+      propBounce: { ...this.propBounce },
+      actorBounce: { ...this.actorBounce },
+      sceneBubbles: this.sceneBubbles,
       waitingCustomers: this.waitingCustomers,
       order: this.order,
       recipe: this.getCurrentRecipe(),
@@ -4320,6 +4846,11 @@ export class BakingGameEngine {
       counterStyleId: this.save.counterStyleId ?? 'warm_oak',
       lightingAccentId: this.save.lightingAccentId ?? 'none',
       waitingCustomersCount: this.waitingCustomers.length,
+      urgentWaitingCount: this.waitingCustomers.filter((w) => w.waitSec >= 42).length,
+      vipWaitingCount: this.waitingCustomers.filter((w) => Boolean(w.isVip)).length,
+      nextCustomerIsVip: Boolean(this.waitingCustomers[0]?.isVip),
+      nextCustomerUrgent: Boolean(this.waitingCustomers[0] && this.waitingCustomers[0].waitSec >= 42),
+      nextCustomerName: this.waitingCustomers[0]?.customer.name ?? null,
       activeDialogue: this.activeDialogue,
       incomingCall: this.incomingCall ? { ...this.incomingCall } : null,
       grabMiniGamePending: this.grabMiniGamePending,
@@ -4412,6 +4943,46 @@ export class BakingGameEngine {
         vrot: 0,
       });
     }
+  }
+
+  private tryAcquirePropTap(): number {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 120ms tap cooldown prevents rapid-tap spam & mobile frame drops
+    if (now - this.lastPropTapAt < 120) return 0;
+    if (now - this.lastPropTapAt < 1450) {
+      this.propTapCombo = Math.min(8, this.propTapCombo + 1);
+    } else {
+      this.propTapCombo = 1;
+    }
+    this.lastPropTapAt = now;
+    return this.propTapCombo;
+  }
+
+  private spawnSceneBubble(
+    x: number,
+    y: number,
+    text: string,
+    tone: SceneBubble['tone'],
+    maxLife = 2.4
+  ): void {
+    // Replace any nearby existing bubble to avoid cluttered overlapping labels
+    for (let i = this.sceneBubbles.length - 1; i >= 0; i--) {
+      if (Math.hypot(this.sceneBubbles[i].x - x, this.sceneBubbles[i].y - y) < 75) {
+        this.sceneBubbles.splice(i, 1);
+      }
+    }
+    if (this.sceneBubbles.length >= 3) {
+      this.sceneBubbles.shift();
+    }
+    this.sceneBubbles.push({
+      id: this.bubbleIdCounter++,
+      x,
+      y,
+      text,
+      tone,
+      life: 0,
+      maxLife,
+    });
   }
 
   private spawnSparkleBurst(x: number, y: number, count: number, color: string): void {

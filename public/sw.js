@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fafa-bakery-v5';
+const CACHE_NAME = 'fafa-bakery-v6';
 
 // Populated automatically during `vite build` with the actual hashed JS/CSS bundles and static files.
 const BUILD_PRECACHE_ASSETS = [];
@@ -115,8 +115,6 @@ self.addEventListener('install', (event) => {
       await Promise.allSettled(
         Array.from(urlsToPrecache).map((url) => cacheUrl(cache, url))
       );
-
-      await self.skipWaiting();
     })()
   );
 });

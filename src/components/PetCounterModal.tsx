@@ -167,7 +167,14 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
   const attendantActive = Boolean(petAttendant?.hired && petAttendant?.active);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#132A24]/70 backdrop-blur-sm safe-area-pad">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#132A24]/70 backdrop-blur-sm safe-area-pad"
+    >
       <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#F7FEFC] border-2 border-[#5EEAD4] shadow-2xl flex flex-col overflow-hidden">
         {/* Header — Distinct Pet-Safe Emerald Palette */}
         <div className="px-4 py-3.5 bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#10B981] text-white flex items-center justify-between gap-2 shrink-0">

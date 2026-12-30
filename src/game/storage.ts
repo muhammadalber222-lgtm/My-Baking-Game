@@ -13,10 +13,12 @@ import {
   STAFF_ROLE_ORDER,
   createDefaultStaff,
 } from './petsAndStaff';
+import { RECIPE_ORDER } from './recipes';
 import {
   AudioMode,
   BakeryThemeId,
   CounterStyleId,
+  CustomerReviewEntry,
   DailyProgressReport,
   FestivalId,
   Handedness,
@@ -85,15 +87,58 @@ function safeIntRange(v: unknown, min: number, max: number, fallback: number): n
   return Math.max(min, Math.min(max, Math.floor(v)));
 }
 
-function safeNumberMap<T extends string | number>(v: unknown): Record<T, number> {
+function safeNumberMap<T extends string | number>(
+  v: unknown,
+  maxVal?: number
+): Record<T, number> {
   const out: Record<string, number> = {};
   if (!isPlainObject(v)) return out as Record<T, number>;
   for (const [k, val] of Object.entries(v)) {
     if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
-      out[k] = val;
+      const clamped = maxVal !== undefined ? Math.min(maxVal, val) : val;
+      out[k] = Math.floor(clamped);
     }
   }
   return out as Record<T, number>;
+}
+
+function sanitizeCustomerReviews(v: unknown): CustomerReviewEntry[] {
+  if (!Array.isArray(v)) return [];
+  const valid: CustomerReviewEntry[] = [];
+  for (const item of v) {
+    if (!isPlainObject(item)) continue;
+    if (typeof item.customerName !== 'string' || typeof item.comment !== 'string') continue;
+    const recipeId =
+      typeof item.recipeId === 'string' && RECIPE_ORDER.includes(item.recipeId as RecipeId)
+        ? (item.recipeId as RecipeId)
+        : 'vanilla_cupcake';
+    const entry: CustomerReviewEntry = {
+      id: typeof item.id === 'string' && item.id ? item.id : `rev-${valid.length + 1}`,
+      customerName: item.customerName.slice(0, 60),
+      customerTitle:
+        typeof item.customerTitle === 'string' && item.customerTitle
+          ? item.customerTitle.slice(0, 60)
+          : 'Bakery Guest',
+      recipeId,
+      recipeName:
+        typeof item.recipeName === 'string' && item.recipeName
+          ? item.recipeName.slice(0, 80)
+          : 'Bakery Treat',
+      stars: safeIntRange(item.stars, 1, 5, 5),
+      comment: item.comment.slice(0, 240),
+      dateLabel:
+        typeof item.dateLabel === 'string' && item.dateLabel
+          ? item.dateLabel.slice(0, 32)
+          : getTodayDateKey(),
+    };
+    if (typeof item.goldenCrust === 'boolean') entry.goldenCrust = item.goldenCrust;
+    if (typeof item.secretRecipeTitle === 'string' && item.secretRecipeTitle) {
+      entry.secretRecipeTitle = item.secretRecipeTitle.slice(0, 80);
+    }
+    valid.push(entry);
+    if (valid.length >= 30) break;
+  }
+  return valid;
 }
 
 export function createDailyProgressReport(dateKey = getTodayDateKey()): DailyProgressReport {
@@ -221,6 +266,9 @@ export function xpForNextLevel(level: number): number {
 
 export function loadSaveData(): SaveData {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return createDefaultSave();
+    }
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return createDefaultSave();
@@ -233,7 +281,9 @@ export function loadSaveData(): SaveData {
     const defaults = createDefaultSave();
     const savedUnlocked =
       Array.isArray(parsed.unlockedRecipes) && parsed.unlockedRecipes.length > 0
-        ? parsed.unlockedRecipes.filter((r): r is RecipeId => typeof r === 'string')
+        ? parsed.unlockedRecipes.filter(
+            (r): r is RecipeId => typeof r === 'string' && RECIPE_ORDER.includes(r as RecipeId)
+          )
         : [...defaults.unlockedRecipes];
     // Ensure newly added free starter flavors are available for returning players too
     const unlocked = Array.from(new Set<RecipeId>([...defaults.unlockedRecipes, ...savedUnlocked]));
@@ -298,8 +348,8 @@ export function loadSaveData(): SaveData {
       xp: safeNonNegInt(parsed.xp, 0),
       level: parsedLevel,
       highestStageUnlocked,
-      stageStars: safeNumberMap<number>(parsed.stageStars),
-      highScores: safeNumberMap<number>(parsed.highScores),
+      stageStars: safeNumberMap<number>(parsed.stageStars, 5),
+      highScores: safeNumberMap<number>(parsed.highScores, 100),
       ordersServed,
       currentStreak: safeNonNegInt(parsed.currentStreak, 0),
       bestStreak: safeNonNegInt(parsed.bestStreak, 0),
@@ -349,8 +399,8 @@ export function loadSaveData(): SaveData {
         typeof parsed.musicAutoCycle === 'boolean'
           ? parsed.musicAutoCycle
           : defaults.musicAutoCycle,
-      recipeStars: safeNumberMap<RecipeId>(parsed.recipeStars),
-      recipeHighScores: safeNumberMap<RecipeId>(parsed.recipeHighScores),
+      recipeStars: safeNumberMap<RecipeId>(parsed.recipeStars, 5),
+      recipeHighScores: safeNumberMap<RecipeId>(parsed.recipeHighScores, 100),
       recipeBakeCounts: safeNumberMap<RecipeId>(parsed.recipeBakeCounts),
       tutorialCompleted:
         typeof parsed.tutorialCompleted === 'boolean'
@@ -375,9 +425,7 @@ export function loadSaveData(): SaveData {
       claimedAchievements: Array.isArray(parsed.claimedAchievements)
         ? parsed.claimedAchievements.filter((a): a is string => typeof a === 'string')
         : [],
-      customerReviews: Array.isArray(parsed.customerReviews)
-        ? parsed.customerReviews.filter((r) => isPlainObject(r)).slice(0, 30)
-        : [],
+      customerReviews: sanitizeCustomerReviews(parsed.customerReviews),
       discoveredSecretRecipes: Array.isArray(parsed.discoveredSecretRecipes)
         ? parsed.discoveredSecretRecipes.filter((s): s is string => typeof s === 'string')
         : [],
@@ -423,6 +471,7 @@ export function loadSaveData(): SaveData {
 
 export function persistSaveData(data: SaveData): void {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
     // Ignore storage quota errors in restricted frames

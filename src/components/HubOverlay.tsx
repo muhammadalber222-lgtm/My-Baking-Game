@@ -5,9 +5,11 @@ import {
   BookOpen,
   Calendar,
   Check,
+  Clock,
   CloudRain,
   Coffee,
   Coins,
+  Crown,
   Disc,
   Flame,
   Gift,
@@ -30,6 +32,7 @@ import {
   Star,
   Sun,
   Sunset,
+  Target,
   Trophy,
   Users,
   Utensils,
@@ -83,6 +86,11 @@ interface HubOverlayProps {
   selectedRecipeId: RecipeId;
   selectedStageLevel: number;
   waitingCustomersCount: number;
+  urgentWaitingCount: number;
+  vipWaitingCount: number;
+  nextCustomerIsVip: boolean;
+  nextCustomerUrgent: boolean;
+  nextCustomerName: string | null;
   petOrdersCount: number;
   incomingCall: IncomingPhoneOrder | null;
   onSelectRecipe: (id: RecipeId) => void;
@@ -112,6 +120,7 @@ interface HubOverlayProps {
   onOpenReviewsWall: () => void;
   onOpenStats: () => void;
   onOpenGiftCard: () => void;
+  coinPopKey?: number;
 }
 
 const DIFFICULTY_TEXT_CLASS: Record<DifficultyTier, string> = {
@@ -158,9 +167,15 @@ function UpgradeEquipmentIcon({
 
 export function HubOverlay({
   save,
+  coinPopKey = 0,
   selectedRecipeId,
   selectedStageLevel,
   waitingCustomersCount,
+  urgentWaitingCount,
+  vipWaitingCount,
+  nextCustomerIsVip,
+  nextCustomerUrgent,
+  nextCustomerName,
   petOrdersCount,
   incomingCall,
   onSelectRecipe,
@@ -234,9 +249,21 @@ export function HubOverlay({
   const mapLevels = CAREER_LEVELS.filter((lvl) => lvl.venue === levelMapTab);
   const selectedMapVenue = VENUES[levelMapTab];
   const selectedMapUnlocked = isVenueUnlocked(levelMapTab, save.highestStageUnlocked);
+  const levelObjectiveText = activeLevelDef.rushTimerSec
+    ? `Goal: Bake ${selectedRecipe.name} in ${activeLevelDef.rushTimerSec}s · Aim 3★`
+    : `Goal: Bake ${selectedRecipe.name} · ${activeLevelDef.modifiers[0] ?? 'Golden Crust'} · Aim 3★`;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-pad sm:p-5 lg:p-6 overflow-x-clip">
+      {/* Subtle dimmed backdrop when Bakery Menu drawer is open — taps outside close drawer on compact screens */}
+      {drawerOpen && (
+        <button
+          type="button"
+          aria-label="Close Bakery Menu"
+          onClick={() => setDrawerOpen(false)}
+          className="pointer-events-auto lg:pointer-events-none fixed inset-0 z-10 bg-[#1F140E]/34 lg:bg-[#1F140E]/16 backdrop-blur-[1.5px] lg:backdrop-blur-0 transition-opacity duration-200 cursor-default"
+        />
+      )}
       {/* TOP HUD BAR — Zero-overlap flex layout with min-w-0, clean gaps & mobile utilities popover */}
       <header className="pointer-events-auto relative z-30 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0 w-full">
         {/* Left Zone: Drawer Toggle + Essential Bakery Stats */}
@@ -250,44 +277,74 @@ export function HubOverlay({
             aria-expanded={drawerOpen}
             aria-label={drawerOpen ? 'Hide Bakery Menu' : 'Open Bakery Menu'}
             title={drawerOpen ? 'Hide Bakery Menu' : 'Open Bakery Menu'}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3 text-xs font-bold text-[#2B1D16] hover:bg-[#FFF2E0] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bakery-surface border rounded-xl px-2.5 sm:px-3 text-xs font-bold text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             {drawerOpen ? (
               <PanelLeftClose className="w-4 h-4 text-[#9A5A3A] shrink-0" />
             ) : (
-              <Menu className="w-4 h-4 text-[#D94668] shrink-0" />
+              <Menu className="w-4 h-4 text-[#C93E5E] shrink-0" />
             )}
             <span className="hidden min-[380px]:inline">
               {drawerOpen ? 'Hide' : 'Menu'}
             </span>
           </button>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 sm:px-3.5 min-h-[44px] shadow-sm min-w-0 overflow-hidden">
-            <div className="flex items-center gap-1 text-[#2B1D16] shrink-0">
+          <div
+            data-coin-pill="true"
+            className="inline-flex items-center w-fit max-w-full gap-2 sm:gap-2.5 bakery-surface border rounded-xl px-2.5 sm:px-3 py-1.5 min-h-[44px] min-w-0 overflow-hidden"
+          >
+            <div
+              key={`hub-coins-${coinPopKey}`}
+              className={`flex items-center gap-1.5 text-[#2B1D16] shrink-0 ${
+                coinPopKey > 0 ? 'coin-pill-pop' : ''
+              }`}
+            >
               <Coins className="w-4 h-4 text-[#C98A2E] shrink-0" />
-              <span className="font-mono-num text-xs sm:text-sm font-bold whitespace-nowrap">
+              <span className="font-mono-num text-xs sm:text-sm font-bold leading-none whitespace-nowrap">
                 {save.coins}
               </span>
-              <span className="text-xs text-[#7D6352] hidden xl:inline whitespace-nowrap">
+              <span className="text-xs font-medium text-[#7D6352] hidden xl:inline leading-none whitespace-nowrap">
                 Coins
               </span>
             </div>
-            <span className="text-[#D4BEA2] shrink-0" aria-hidden="true">·</span>
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-              <span className="text-xs sm:text-sm font-semibold text-[#2B1D16] whitespace-nowrap">
+
+            <span className="w-px h-4 bg-[#E3D1BA] shrink-0" aria-hidden="true" />
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-center gap-1 sm:gap-2 shrink-0">
+              <span className="text-xs sm:text-sm font-bold text-[#2B1D16] leading-none whitespace-nowrap">
                 Lv.{save.level}
               </span>
-              <div className="hidden md:block w-14 xl:w-20 h-2 bg-[#EBDCC8] rounded-full overflow-hidden shrink-0">
+              <div
+                className="w-full sm:w-14 lg:w-16 h-1 sm:h-2 bg-[#E9DAC5] ring-1 ring-inset ring-[#D6BE9F]/70 rounded-full overflow-hidden shrink-0"
+                title={`Level ${save.level} XP: ${xpPct}%`}
+              >
                 <div
-                  className="h-full bg-[#D94668] transition-all duration-300"
-                  style={{ width: `${xpPct}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-[#D94668] to-[#E96A88] transition-all duration-300"
+                  style={{
+                    width: `${xpPct}%`,
+                    minWidth: xpPct > 0 ? '6px' : '0px',
+                  }}
                 />
               </div>
             </div>
-            <span className="text-[#D4BEA2] hidden lg:inline shrink-0" aria-hidden="true">·</span>
-            <div className="hidden lg:flex items-center gap-1.5 text-xs font-medium text-[#6E5646] min-w-0 truncate">
+
+            <span className="hidden lg:block w-px h-4 bg-[#E3D1BA] shrink-0" aria-hidden="true" />
+
+            <div className="hidden lg:flex items-center gap-1.5 text-xs font-medium text-[#6E5646] min-w-0">
               <Users className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
-              <span className="truncate">{waitingCustomersCount} Seated &amp; Waiting</span>
+              <span className="truncate leading-none">{waitingCustomersCount} Seated</span>
+              {vipWaitingCount > 0 && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] border border-[#EAB308]/60 text-[10px] font-extrabold text-[#92400E] leading-none shrink-0">
+                  <Crown className="w-2.5 h-2.5 shrink-0" />
+                  VIP
+                </span>
+              )}
+              {urgentWaitingCount > 0 && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFE4E6] border border-[#FB7185]/70 text-[10px] font-extrabold text-[#BE123C] leading-none shrink-0">
+                  <Clock className="w-2.5 h-2.5 shrink-0" />
+                  {urgentWaitingCount} Urgent
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -303,9 +360,9 @@ export function HubOverlay({
               onClick={() => onOpenJukebox('songs')}
               aria-label="Open Song List"
               title={`Music: ${activeTrack.title}`}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bakery-surface border rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Music className={`w-4 h-4 shrink-0 ${save.musicMuted ? 'text-[#8C6D58] opacity-55' : 'text-[#D94668]'}`} />
+              <Music className={`w-4 h-4 shrink-0 ${save.musicMuted ? 'text-[#8C6D58] opacity-55' : 'text-[#C93E5E]'}`} />
               <span className="hidden 2xl:inline max-w-[108px] truncate">{activeTrack.title}</span>
             </button>
             <button
@@ -313,9 +370,9 @@ export function HubOverlay({
               onClick={() => onOpenJukebox('festivals')}
               aria-label="Global Festivals and Offers"
               title={activeFestival.name}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bakery-surface border rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Gift className="w-4 h-4 text-[#C81E3A] shrink-0" />
+              <Gift className="w-4 h-4 text-[#C23B55] shrink-0" />
               <span className="hidden 2xl:inline">{activeFestival.name.split(' ')[0]}</span>
             </button>
             <button
@@ -323,9 +380,9 @@ export function HubOverlay({
               onClick={() => onOpenJukebox('themes')}
               aria-label="Change Wallpapers, Festivals, and Songs"
               title={`Theme: ${activeTheme.name}`}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 bakery-surface border rounded-xl px-2.5 text-xs font-semibold text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Palette className="w-4 h-4 text-[#C97B4B] shrink-0" />
+              <Palette className="w-4 h-4 text-[#B86E3E] shrink-0" />
               <span className="hidden xl:inline max-w-[96px] truncate">{activeTheme.name}</span>
             </button>
             <button
@@ -333,12 +390,12 @@ export function HubOverlay({
               onClick={onToggleVoice}
               aria-label={save.voiceMuted ? 'Enable spoken voices' : 'Mute spoken voices'}
               title={save.voiceMuted ? 'Voices Off' : 'Voices On'}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bakery-surface border rounded-xl text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all shrink-0 cursor-pointer"
             >
               {save.voiceMuted ? (
                 <MicOff className="w-4 h-4 text-[#8C6D58]" />
               ) : (
-                <Mic className="w-4 h-4 text-[#1F8A5B]" />
+                <Mic className="w-4 h-4 text-[#257354]" />
               )}
             </button>
             <button
@@ -352,14 +409,14 @@ export function HubOverlay({
                   ? 'Audio: SFX Only'
                   : 'Audio: Muted'
               }
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-xl text-[#2B1D16] hover:bg-[#FFF5E8] active:scale-[0.97] transition-all shadow-sm shrink-0 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bakery-surface border rounded-xl text-[#2B1D16] hover:brightness-[0.98] active:scale-[0.97] transition-all shrink-0 cursor-pointer"
             >
               {save.audioMode === 'mute' ? (
                 <VolumeX className="w-4 h-4 text-[#8C6D58]" />
               ) : save.audioMode === 'sfx_only' ? (
-                <Volume1 className="w-4 h-4 text-[#D97706]" />
+                <Volume1 className="w-4 h-4 text-[#C67B28]" />
               ) : (
-                <Volume2 className="w-4 h-4 text-[#D94668]" />
+                <Volume2 className="w-4 h-4 text-[#C93E5E]" />
               )}
             </button>
           </div>
@@ -371,10 +428,10 @@ export function HubOverlay({
               onClick={() => setUtilitiesOpen((prev) => !prev)}
               aria-expanded={utilitiesOpen}
               aria-label="Open Music, Theme, and Audio Controls"
-              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-all shadow-sm shrink-0 cursor-pointer ${
+              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-all shrink-0 cursor-pointer ${
                 utilitiesOpen
-                  ? 'bg-[#2B1D16] text-[#FFFBF5] border-[#2B1D16]'
-                  : 'bg-[#FFFBF5]/95 backdrop-blur-md border-[#DFCBB0] text-[#2B1D16] hover:bg-[#FFF5E8]'
+                  ? 'bg-[#2B1D16] text-[#FFFBF5] border-[#2B1D16] shadow-sm'
+                  : 'bakery-surface text-[#2B1D16] hover:brightness-[0.98]'
               }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -505,7 +562,7 @@ export function HubOverlay({
       )}
 
       {/* COLLAPSIBLE LEFT DRAWER / MENU PANEL — closed by default on phones, toggleable on desktop */}
-      <div className="pointer-events-none relative z-20 flex-1 min-h-0 flex items-end lg:items-center mt-2.5">
+      <div className="pointer-events-none relative z-30 flex-1 min-h-0 flex items-end lg:items-center mt-2.5">
         <aside
           aria-hidden={!drawerOpen}
           className={`w-[min(368px,calc(100vw-1.5rem))] sm:w-[376px] lg:w-[392px] max-h-full flex flex-col bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 ease-out ${
@@ -682,8 +739,40 @@ export function HubOverlay({
           </button>
         </div>
 
+        {/* Single-Line Level Objective + Urgent/VIP Queue Preview before Starting a Run */}
+        <div
+          className={`mt-2.5 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-semibold min-w-0 ${
+            nextCustomerIsVip
+              ? 'bg-[#FFFBEB] border-[#EAB308]/70 text-[#78350F]'
+              : nextCustomerUrgent || urgentWaitingCount > 0
+              ? 'bg-[#FFF1F2] border-[#FDA4AF] text-[#9F1239]'
+              : 'bg-[#FAF2E6] border-[#E5D3BC] text-[#5C4436]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Target className="w-3.5 h-3.5 shrink-0 text-[#D94668]" />
+            <span className="truncate">{levelObjectiveText}</span>
+          </div>
+          {nextCustomerIsVip ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FDE68A] text-[#78350F] text-[10px] font-extrabold shrink-0">
+              <Crown className="w-3 h-3 shrink-0" />
+              VIP #1
+            </span>
+          ) : nextCustomerUrgent || urgentWaitingCount > 0 ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFE4E6] text-[#BE123C] text-[10px] font-extrabold shrink-0">
+              <Clock className="w-3 h-3 shrink-0" />
+              Urgent
+            </span>
+          ) : vipWaitingCount > 0 ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold shrink-0">
+              <Crown className="w-3 h-3 shrink-0" />
+              VIP In Line
+            </span>
+          ) : null}
+        </div>
+
         {/* Primary Play CTA + Urgent Delivery Phone Order */}
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-2 flex items-center gap-2">
           <button
             type="button"
             onClick={() => onStartOrder(true)}
@@ -905,45 +994,82 @@ export function HubOverlay({
         </aside>
       </div>
 
-      {/* Compact Quick-Play Bar when Left Drawer is collapsed — keeps full bakery floor & Pet Counter visible */}
+      {/* Compact Quick-Play Dock when Left Drawer is collapsed — keeps full bakery floor & Pet Counter visible */}
       {!drawerOpen && (
-        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex items-center gap-1.5 sm:gap-2 bg-[#FFFBF5]/95 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-1.5 shadow-xl max-w-full">
-          <button
-            type="button"
-            onClick={() => onStartOrder(true)}
-            className="min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] rounded-xl shadow-sm transition-all whitespace-nowrap cursor-pointer"
-          >
-            <Play className="w-4 h-4 fill-current shrink-0" />
-            <span>Serve · Lv.{activeLevelDef.level}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-[#3B2316] bg-[#F6E6D2] hover:bg-[#EED9BE] border border-[#D4AE82] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
-          >
-            <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
-            <span>Bakery Menu</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenPetCounter}
-            aria-label="Open Pet Treats Counter"
-            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-extrabold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
-              petOrdersCount > 0
-                ? 'bg-[#ECFDF5] border-[#10B981] text-[#065F46]'
-                : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1]'
+        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 max-w-full">
+          {/* Single-Line Level Objective + VIP/Urgent Queue Strip */}
+          <div
+            className={`inline-flex items-center gap-1.5 max-w-[min(430px,calc(100vw-1.5rem))] px-3 py-1 rounded-full border backdrop-blur-md shadow-sm text-[11px] font-semibold min-w-0 ${
+              nextCustomerIsVip
+                ? 'bg-[#FFFBEB]/95 border-[#EAB308]/80 text-[#78350F]'
+                : nextCustomerUrgent || urgentWaitingCount > 0
+                ? 'bg-[#FFF1F2]/95 border-[#FDA4AF] text-[#9F1239]'
+                : 'bg-[#FFFBF5]/94 border-[#DFCBB0] text-[#5C4436]'
             }`}
           >
-            <PawPrint className="w-4 h-4 text-[#059669] shrink-0" />
-            <span className="hidden min-[380px]:inline">Pets</span>
-            {petOrdersCount > 0 && (
-              <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#10B981] text-white">
-                {petOrdersCount}
+            <Target className="w-3.5 h-3.5 text-[#D94668] shrink-0" />
+            <span className="truncate">{levelObjectiveText}</span>
+            {nextCustomerIsVip ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FDE68A] text-[#78350F] text-[10px] font-extrabold leading-none shrink-0">
+                <Crown className="w-2.5 h-2.5 shrink-0" />
+                {nextCustomerName ? `VIP ${nextCustomerName.split(' ')[0]}` : 'VIP #1'}
               </span>
-            )}
-          </button>
+            ) : nextCustomerUrgent || urgentWaitingCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[10px] font-extrabold leading-none shrink-0">
+                <Clock className="w-2.5 h-2.5 shrink-0" />
+                Urgent
+              </span>
+            ) : vipWaitingCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold leading-none shrink-0">
+                <Crown className="w-2.5 h-2.5 shrink-0" />
+                VIP
+              </span>
+            ) : null}
+          </div>
+
+          {/* Equal-Height, Consistently Spaced 3-Button Action Dock */}
+          <div className="flex items-stretch gap-2 bakery-dock border rounded-2xl p-1.5 max-w-full">
+            <button
+              type="button"
+              onClick={() => onStartOrder(true)}
+              className="h-[46px] flex items-center justify-center gap-1.5 px-3.5 sm:px-4 text-xs sm:text-sm font-bold leading-none text-[#FFFDF9] bg-gradient-to-b from-[#DF4D70] to-[#C6385A] hover:from-[#D44164] hover:to-[#B82F50] border border-[#AC2A49] shadow-[inset_0_1px_0_rgba(255,232,238,0.35),0_2px_6px_rgba(122,26,48,0.28)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current shrink-0" />
+              <span>Serve · Lv.{activeLevelDef.level}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="h-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none text-[#3B2316] bg-gradient-to-b from-[#FAF0E2] to-[#EEDAC1] hover:from-[#F5E7D5] hover:to-[#E6CEB1] border border-[#CCA476] shadow-[inset_0_1px_0_rgba(255,253,248,0.85)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
+              <span>Bakery Menu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPetCounter}
+              aria-label="Open Pet Treats Counter"
+              className={`h-[46px] min-w-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none rounded-xl border shadow-[inset_0_1px_0_rgba(255,253,248,0.75)] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
+                petOrdersCount > 0
+                  ? 'bg-gradient-to-b from-[#E5F0E6] to-[#D4E6D8] hover:from-[#DCEAD0] hover:to-[#C9DFCE] border-[#4A7D63] text-[#1A3B2D]'
+                  : 'bg-gradient-to-b from-[#F1F6F0] to-[#E3ECE3] hover:from-[#E7F0E7] hover:to-[#D8E5D8] border-[#89A993] text-[#224436]'
+              }`}
+            >
+              <PawPrint
+                className={`w-4 h-4 shrink-0 ${
+                  petOrdersCount > 0 ? 'text-[#245A45]' : 'text-[#2F6650]'
+                }`}
+              />
+              <span className="hidden min-[380px]:inline">Pets</span>
+              {petOrdersCount > 0 && (
+                <span className="font-mono-num text-[11px] font-bold leading-none px-1.5 py-0.5 rounded-full bg-[#265D47] text-[#FFFBF5]">
+                  {petOrdersCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
 

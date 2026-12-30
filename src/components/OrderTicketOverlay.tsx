@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { ArrowRight, Coins, Crown, Flame, PenLine, Sparkles, Truck, Zap } from 'lucide-react';
 import { SHIFT_EVENTS } from '../game/extras';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
@@ -25,13 +26,19 @@ export function OrderTicketOverlay({
   onAccept,
   onBackToHub,
 }: OrderTicketOverlayProps) {
+  const submittedRef = useRef(false);
+  const runOnce = (fn: () => void) => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    fn();
+  };
   const recipe = RECIPES[order.recipeId];
   const frosting = FROSTINGS[order.frostingId];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-10 modal-enter">
+    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-10">
       <div
-        className={`pointer-events-auto w-full max-w-md max-h-[70vh] sm:max-h-[88vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
+        className={`ticket-slide-in pointer-events-auto w-full max-w-md max-h-[70vh] sm:max-h-[88vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
           order.isMysteryVip
             ? 'border-[#F59E0B] ring-2 ring-[#FCD34D]/60'
             : order.isVip
@@ -220,14 +227,14 @@ export function OrderTicketOverlay({
         <div className="mt-5 flex items-center gap-3">
           <button
             type="button"
-            onClick={onBackToHub}
+            onClick={() => runOnce(onBackToHub)}
             className="min-h-[46px] px-4 py-3 text-sm font-semibold text-[#624B3D] bg-[#F3E5D3] hover:bg-[#E8D5BC] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             Back
           </button>
           <button
             type="button"
-            onClick={onAccept}
+            onClick={() => runOnce(onAccept)}
             className="flex-1 min-h-[46px] flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D94668] hover:bg-[#C23658] active:scale-[0.98] rounded-xl transition-all shadow-sm whitespace-nowrap cursor-pointer"
           >
             <span>Start Prepping</span>

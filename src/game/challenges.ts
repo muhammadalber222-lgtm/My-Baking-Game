@@ -173,20 +173,72 @@ export function ensureCurrentDailyChallenge(
   existing: DailyChallengeState | undefined,
   todayKey = getTodayDateKey()
 ): DailyChallengeState {
-  if (existing && existing.dateKey === todayKey && existing.target > 0) {
-    return existing;
+  const fallback = createDailyChallengeForDate(todayKey);
+  if (
+    existing &&
+    typeof existing === 'object' &&
+    existing.dateKey === todayKey &&
+    typeof existing.target === 'number' &&
+    Number.isFinite(existing.target) &&
+    existing.target > 0
+  ) {
+    const target = Math.max(1, Math.floor(existing.target));
+    const rawProgress =
+      typeof existing.progress === 'number' && Number.isFinite(existing.progress)
+        ? Math.floor(existing.progress)
+        : 0;
+    const rawReward =
+      typeof existing.rewardCoins === 'number' && Number.isFinite(existing.rewardCoins) && existing.rewardCoins >= 0
+        ? Math.floor(existing.rewardCoins)
+        : fallback.rewardCoins;
+    return {
+      dateKey: todayKey,
+      challengeId: typeof existing.challengeId === 'string' && existing.challengeId ? existing.challengeId : fallback.challengeId,
+      title: typeof existing.title === 'string' && existing.title ? existing.title : fallback.title,
+      description: typeof existing.description === 'string' && existing.description ? existing.description : fallback.description,
+      progress: Math.max(0, Math.min(target, rawProgress)),
+      target,
+      rewardCoins: rawReward,
+      claimed: Boolean(existing.claimed),
+    };
   }
-  return createDailyChallengeForDate(todayKey);
+  return fallback;
 }
 
 export function ensureCurrentWeeklyChallenge(
   existing: WeeklyChallengeState | undefined,
   weekKey = getCurrentWeekKey()
 ): WeeklyChallengeState {
-  if (existing && existing.weekKey === weekKey && existing.target > 0) {
-    return existing;
+  const fallback = createWeeklyChallengeForWeek(weekKey);
+  if (
+    existing &&
+    typeof existing === 'object' &&
+    existing.weekKey === weekKey &&
+    typeof existing.target === 'number' &&
+    Number.isFinite(existing.target) &&
+    existing.target > 0
+  ) {
+    const target = Math.max(1, Math.floor(existing.target));
+    const rawProgress =
+      typeof existing.progress === 'number' && Number.isFinite(existing.progress)
+        ? Math.floor(existing.progress)
+        : 0;
+    const rawReward =
+      typeof existing.rewardCoins === 'number' && Number.isFinite(existing.rewardCoins) && existing.rewardCoins >= 0
+        ? Math.floor(existing.rewardCoins)
+        : fallback.rewardCoins;
+    return {
+      weekKey,
+      challengeId: typeof existing.challengeId === 'string' && existing.challengeId ? existing.challengeId : fallback.challengeId,
+      title: typeof existing.title === 'string' && existing.title ? existing.title : fallback.title,
+      description: typeof existing.description === 'string' && existing.description ? existing.description : fallback.description,
+      progress: Math.max(0, Math.min(target, rawProgress)),
+      target,
+      rewardCoins: rawReward,
+      claimed: Boolean(existing.claimed),
+    };
   }
-  return createWeeklyChallengeForWeek(weekKey);
+  return fallback;
 }
 
 export function getDailyStreakRewardCoins(streakDays: number): number {

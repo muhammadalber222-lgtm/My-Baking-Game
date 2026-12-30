@@ -82,7 +82,14 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/65 backdrop-blur-sm p-3 sm:p-4 safe-area-pad pointer-events-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (!spinning && e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#24160E]/65 backdrop-blur-sm p-3 sm:p-4 safe-area-pad pointer-events-auto"
+    >
       <div className="w-full max-w-md max-h-[92vh] bg-[#FFFDF9] border-2 border-[#E5D2BC] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#FFF6EB] via-[#FCE7F3] to-[#FEF3C7] border-b border-[#E5D2BC]">

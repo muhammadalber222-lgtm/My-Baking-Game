@@ -81,6 +81,7 @@ interface GameHUDProps {
   onUsePatienceBoost: () => void;
   onUseFreeFrostingBoost: () => void;
   onUseFreeSprinklesBoost: () => void;
+  coinPopKey?: number;
 }
 
 const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }> = {
@@ -96,6 +97,7 @@ const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }>
 export function GameHUD({
   snapshot,
   save,
+  coinPopKey = 0,
   onOpenPause,
   onCycleAudioMode,
   onToggleVoice,
@@ -193,7 +195,7 @@ export function GameHUD({
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2 overflow-x-clip">
       {/* SLIM UNCROWDED TOP BAR — single compact row on laptops, overflow-proof at 360px */}
       <div className="pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 min-w-0">
-        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 shadow-sm min-w-0 shrink">
+        <div className="flex items-center gap-1 sm:gap-2 bakery-surface border rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 min-w-0 shrink">
           <button
             type="button"
             onClick={onOpenPause}
@@ -240,7 +242,7 @@ export function GameHUD({
         </div>
 
         {/* Right Customer Patience / Rush Timer, Coins, Music/Themes, Voice & Audio Mute */}
-        <div className="flex items-center gap-1 sm:gap-2 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl px-1.5 sm:px-3.5 py-1 sm:py-1.5 shadow-sm shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 bakery-surface border rounded-xl px-1.5 sm:px-3.5 py-1 sm:py-1.5 shrink-0">
           {snapshot.rushTimeLeftSec !== null && (
             <>
               <div className="flex items-center gap-1">
@@ -290,7 +292,13 @@ export function GameHUD({
               <span className="text-[#D4BEA2]" aria-hidden="true">·</span>
             </>
           )}
-          <div className="flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2B1D16] font-mono-num">
+          <div
+            data-coin-pill="true"
+            key={`hud-coins-${coinPopKey}`}
+            className={`flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2B1D16] font-mono-num ${
+              coinPopKey > 0 ? 'coin-pill-pop' : ''
+            }`}
+          >
             <Coins className="w-3.5 h-3.5 text-[#C98A2E] shrink-0" />
             <span>{save.coins}</span>
           </div>
@@ -331,7 +339,7 @@ export function GameHUD({
               className={`hidden sm:inline-flex min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-extrabold items-center gap-1.5 transition-all whitespace-nowrap ${
                 snapshot.staffAssistCooldownSec > 0
                   ? 'bg-[#F3E5D3] text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
-                  : 'bg-[#4F46E5] hover:bg-[#4338CA] text-white border-[#818CF8] cursor-pointer active:scale-95'
+                  : 'bg-gradient-to-b from-[#B4633A] to-[#964D28] hover:from-[#A55831] hover:to-[#864220] text-[#FFFDF9] border-[#7E3E1E] shadow-[inset_0_1px_0_rgba(255,235,214,0.35)] cursor-pointer active:scale-95'
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" />

@@ -80,7 +80,8 @@ export const IngredientGrabOverlay: React.FC<IngredientGrabOverlayProps> = ({
     let rafId = 0;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      const rawDt = (now - lastTs) / 1000;
+      const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.05, rawDt)) : 0;
       lastTs = now;
       if (pausedRef.current) {
         rafId = requestAnimationFrame(tick);

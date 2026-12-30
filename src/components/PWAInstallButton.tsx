@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  RefreshCw,
+  Share,
+  Smartphone,
+  Sparkles,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -220,6 +229,76 @@ export function OfflineIndicator() {
         <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${retrying ? 'animate-spin' : ''}`} />
         <span>Offline — Retry</span>
       </button>
+    </div>
+  );
+}
+
+export function PWAUpdateBanner() {
+  const [updateAvailable, setUpdateAvailable] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? Boolean(window.__FAFA_SW_UPDATE_READY__) : false
+  );
+  const [dismissed, setDismissed] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  useEffect(() => {
+    const handleUpdateAvailable = () => {
+      setUpdateAvailable(true);
+      setDismissed(false);
+    };
+    window.addEventListener('fafa-sw-update-available', handleUpdateAvailable);
+    return () => {
+      window.removeEventListener('fafa-sw-update-available', handleUpdateAvailable);
+    };
+  }, []);
+
+  if (!updateAvailable || dismissed) return null;
+
+  const handleApplyUpdate = () => {
+    setUpdating(true);
+    if (typeof window !== 'undefined' && typeof window.__FAFA_APPLY_SW_UPDATE__ === 'function') {
+      window.__FAFA_APPLY_SW_UPDATE__();
+      // Safety fallback reload in case controllerchange does not fire promptly
+      window.setTimeout(() => window.location.reload(), 1600);
+    } else {
+      window.location.reload();
+    }
+  };
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/55 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <Sparkles className="w-4 h-4 text-[#FCD34D] shrink-0" />
+        <div className="min-w-0 leading-tight">
+          <div className="font-bold text-[#FFFBF5] truncate">Update Available</div>
+          <div className="text-[11px] text-[#E6D5C3] truncate">
+            {updating ? 'Refreshing Fafa Bakery…' : 'New bakery build ready · Saves stay safe'}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={handleApplyUpdate}
+          disabled={updating}
+          className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-75"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${updating ? 'animate-spin' : ''}`} />
+          <span>{updating ? 'Updating' : 'Update'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          aria-label="Dismiss update notice"
+          className="flex min-w-[36px] min-h-[36px] items-center justify-center rounded-xl text-[#E6D5C3] hover:bg-white/10 transition-colors cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
     </div>
   );
 }
