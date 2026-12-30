@@ -62,7 +62,8 @@ export function PWAInstallButton({ variant = 'compact' }: PWAInstallButtonProps)
           className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] text-white rounded-xl px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-bold transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4 shrink-0" />
-          <span>{isInstallable ? 'Install App' : 'Install'}</span>
+          <span className="sm:hidden">Install</span>
+          <span className="hidden sm:inline">{isInstallable ? 'Install App' : 'Install'}</span>
         </button>
       )}
 

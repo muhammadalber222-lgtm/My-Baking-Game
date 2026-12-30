@@ -1072,6 +1072,10 @@ export default function App() {
             sound.playClick();
             setGiftCardRecipe(RECIPES[snapshot.selectedRecipeId]?.name ?? 'Fafa Special Cake');
           }}
+          onSelectHubZone={(zone) => {
+            sound.playClick();
+            engineRef.current?.setHubCameraZone(zone);
+          }}
           coinPopKey={coinPopKey}
         />
       )}

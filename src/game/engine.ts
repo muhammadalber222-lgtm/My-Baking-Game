@@ -125,6 +125,14 @@ export class BakingGameEngine {
   private cssW = 1280;
   private cssH = 720;
   private isPortrait = false;
+  // Portrait HUB horizontal camera focus & smooth touch swipe panning
+  private hubFocusX = 775;
+  private hubTargetFocusX = 775;
+  private hubPanning = false;
+  private hubPanMoved = false;
+  private hubPanStartClientX = 0;
+  private hubPanStartFocusX = 775;
+  private hubPendingTapPt: { x: number; y: number } | null = null;
 
   // Game & save state
   private save: SaveData;
@@ -2657,15 +2665,19 @@ export class BakingGameEngine {
         this.viewOffsetY = topInset + (availH - (VIRTUAL_H - 36) * scale) * 0.5 - 18 * scale;
       }
     } else {
-      // Mobile Portrait: smart phase-focused zoom so HUB scene stays open & gameplay stations stay 2x-2.8x larger
+      // Mobile Portrait: rich full-screen framing for HUB (with swipe/zone panning) & zoomed gameplay stations
       if (this.phase === 'HUB') {
-        // Drawer is collapsed by default on mobile: frame all spaced staff stations, Waiting Lounge, Cake Stand & Paw & Pet Patisserie with clean side margins
-        const topInset = 64;
-        const bottomInset = 88;
-        const openH = Math.max(260, cssH - topInset - bottomInset);
-        this.viewScale = Math.min((cssW * 0.96) / 900, openH / 540);
-        this.viewOffsetX = cssW * 0.5 - 808 * this.viewScale;
-        this.viewOffsetY = topInset + openH * 0.52 - 420 * this.viewScale;
+        const scaleByWidth = cssW / 515;
+        const scaleByHeight = (cssH * 0.72) / VIRTUAL_H;
+        this.viewScale = Math.min(cssW / 475, Math.max(scaleByWidth, scaleByHeight));
+        const visibleW = cssW / this.viewScale;
+        const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
+        const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
+        this.hubFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubFocusX));
+        this.hubTargetFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubTargetFocusX));
+        this.viewOffsetX = cssW * 0.5 - this.hubFocusX * this.viewScale;
+        // Anchor virtual y=0 (café awning) cleanly beneath the top HUD bar; seamless valance/apron fills top & bottom
+        this.viewOffsetY = Math.max(52, Math.min(72, cssH * 0.082));
       } else {
         let cx = 640;
         let cy = 420;
@@ -2750,6 +2762,184 @@ export class BakingGameEngine {
     };
   }
 
+  public setHubCameraZone(zone: 'lounge' | 'counter' | 'pets'): void {
+    const targets: Record<'lounge' | 'counter' | 'pets', number> = {
+      lounge: 345,
+      counter: 775,
+      pets: 1055,
+    };
+    this.hubTargetFocusX = targets[zone];
+    if (this.isPortrait && this.phase === 'HUB') {
+      const visibleW = this.cssW / Math.max(0.01, this.viewScale);
+      const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
+      const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
+      this.hubTargetFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubTargetFocusX));
+    }
+  }
+
+  private handleHubTap(pt: { x: number; y: number }): void {
+    // 1. Hero Showcase Cake Stand
+    if (Math.hypot(pt.x - 865, pt.y - 522) < 96) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      this.propBounce.cake = 1;
+      if (combo >= 2) sound.playComboChime(combo);
+      else sound.playToppingPop();
+      triggerHaptic('light');
+      this.spawnSparkleBurst(865, 478, 10, '#FCD34D');
+      this.spawnSceneBubble(
+        865,
+        412,
+        combo >= 3 ? `Sweet combo ×${combo}!` : 'Freshly frosted!',
+        'happy',
+        2.2
+      );
+      return;
+    }
+    // 2. Retro Bakery Counter Telephone
+    if (Math.hypot(pt.x - 656, pt.y - 564) < 54) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      this.propBounce.phone = 1;
+      if (combo >= 2) sound.playComboChime(combo);
+      else sound.playDialClick();
+      triggerHaptic('light');
+      this.spawnSparkleBurst(656, 546, 8, '#F472B6');
+      this.spawnSceneBubble(
+        656,
+        496,
+        this.incomingCall ? 'Answer Express Call!' : 'Express Phone ready!',
+        this.incomingCall ? 'urgent' : 'warm',
+        2.2
+      );
+      return;
+    }
+    // 3. Paw & Pet Patisserie Stall
+    if (pt.x >= 1004 && pt.x <= 1242 && pt.y >= 368 && pt.y <= 590) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      this.propBounce.petStall = 1;
+      if (combo >= 2) sound.playComboChime(combo);
+      else sound.playCatchGood();
+      triggerHaptic('light');
+      this.spawnSparkleBurst(1122, 434, 10, '#6EE7B7');
+      this.spawnSceneBubble(
+        1122,
+        334,
+        this.petOrders.length > 0
+          ? `${this.petOrders[0].petName} wants a treat!`
+          : '100% Pet-Safe Treats!',
+        'pet',
+        2.4
+      );
+      return;
+    }
+    // 4. Interactive Staff Sprites (Chef Fafa, Nora, Leo, Henri, Maya)
+    for (let i = this.kitchenActors.length - 1; i >= 0; i--) {
+      const actor = this.kitchenActors[i];
+      if (Math.abs(pt.x - actor.x) <= 42 && pt.y >= 306 && pt.y <= 446) {
+        const combo = this.tryAcquirePropTap();
+        if (combo === 0) return;
+        this.actorBounce[actor.id] = 1;
+        if (combo >= 2) sound.playComboChime(combo);
+        else sound.playToppingPop();
+        triggerHaptic('light');
+        this.spawnSparkleBurst(
+          actor.x,
+          355,
+          8,
+          actor.id === 'pet_attendant' ? '#6EE7B7' : '#FDE68A'
+        );
+        const greetings: Record<string, string[]> = {
+          head_chef: ['Ready to bake!', 'Fresh out of the oven!', 'Chef Fafa at your service!'],
+          assistant_baker: ['Whisking smoothly!', 'Oven temp is cozy!', 'Batter is silky!'],
+          salesman: ['Welcome to Fafa Bakery!', 'Warm smiles all day!', 'Fresh pastries ahead!'],
+          shift_manager: ['5★ service today!', 'Team is running great!', 'Tips are climbing!'],
+          pet_attendant: ['Good boy treats ready!', 'Paws & whiskers welcome!', 'Fresh pet biscuits!'],
+        };
+        const lines = greetings[actor.id] ?? ['Welcome in!'];
+        const pick = lines[Math.floor(Math.random() * lines.length)];
+        this.spawnSceneBubble(
+          actor.x,
+          290,
+          pick,
+          actor.id === 'pet_attendant' ? 'pet' : 'happy',
+          2.4
+        );
+        return;
+      }
+    }
+    // 5. Wooden Wall Shelf & Ceramic Canisters / Glass Cloche
+    if (pt.x >= 870 && pt.x <= 1212 && pt.y >= 92 && pt.y <= 216) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      this.propBounce.shelf = 1;
+      if (combo >= 2) sound.playComboChime(combo);
+      else sound.playGlassPop();
+      triggerHaptic('light');
+      this.spawnSparkleBurst(Math.max(915, Math.min(1170, pt.x)), 152, 9, '#FDE68A');
+      this.spawnSceneBubble(1040, 102, 'Sugar, vanilla & spice!', 'warm', 2.2);
+      return;
+    }
+    // 6. Arched Bakery Window — Cycles Live Weather & Time of Day!
+    if (pt.x >= 112 && pt.x <= 368 && pt.y >= 58 && pt.y <= 304) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      this.propBounce.window = 1;
+      const curMood = this.save.moodTime ?? 'sunny_morning';
+      const nextIdx = (MOOD_TIME_ORDER.indexOf(curMood) + 1) % MOOD_TIME_ORDER.length;
+      const nextMood = MOOD_TIME_ORDER[nextIdx];
+      this.save = { ...this.save, moodTime: nextMood };
+      this.onSaveChange(this.save);
+      sound.playWindowChime();
+      triggerHaptic('light');
+      const moodMeta: Record<string, { label: string; color: string }> = {
+        sunny_morning: { label: 'Sunny Morning!', color: '#FCD34D' },
+        golden_evening: { label: 'Golden Evening!', color: '#FB923C' },
+        cozy_rainy: { label: 'Cozy Rainy Day!', color: '#93C5FD' },
+      };
+      const info = moodMeta[nextMood] ?? { label: 'Fresh Breeze!', color: '#FCD34D' };
+      this.spawnSparkleBurst(240, 175, 11, info.color);
+      this.spawnSceneBubble(240, 96, info.label, 'warm', 2.4);
+      this.emitSnapshot(true);
+      return;
+    }
+    // 7. Waiting Lounge Booths & Seated Customers
+    if (pt.x >= 466 && pt.x <= 1258 && pt.y >= 264 && pt.y <= 388) {
+      const combo = this.tryAcquirePropTap();
+      if (combo === 0) return;
+      const seatIdx = Math.max(0, Math.min(5, Math.floor((pt.x - 466) / 132)));
+      const seatCenterX = 532 + seatIdx * 132;
+      const occupant = this.waitingCustomers[seatIdx];
+      this.propBounce.booth = 1;
+      this.propBounce.boothSeatIdx = seatIdx;
+      if (combo >= 2) sound.playComboChime(combo);
+      else sound.playBoothPop();
+      triggerHaptic('light');
+      this.spawnSparkleBurst(seatCenterX, 326, 8, occupant?.isVip ? '#FACC15' : '#F9A8D4');
+      if (occupant) {
+        const isUrgent = occupant.waitSec >= 42;
+        const line = isUrgent
+          ? 'In a little hurry!'
+          : occupant.isVip
+          ? 'VIP dessert please! ★'
+          : seatIdx === 0
+          ? 'Ready to order next!'
+          : 'Smells so good here!';
+        this.spawnSceneBubble(
+          seatCenterX,
+          262,
+          line,
+          isUrgent ? 'urgent' : occupant.isVip ? 'happy' : 'warm',
+          2.4
+        );
+      } else {
+        this.spawnSceneBubble(seatCenterX, 272, 'Cozy booth ready!', 'warm', 1.9);
+      }
+      return;
+    }
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
     sound.unlock();
     voice.unlock();
@@ -2760,166 +2950,15 @@ export class BakingGameEngine {
     this.pointerDown = true;
 
     if (this.phase === 'HUB') {
-      // 1. Hero Showcase Cake Stand
-      if (Math.hypot(pt.x - 865, pt.y - 522) < 96) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        this.propBounce.cake = 1;
-        if (combo >= 2) sound.playComboChime(combo);
-        else sound.playToppingPop();
-        triggerHaptic('light');
-        this.spawnSparkleBurst(865, 478, 10, '#FCD34D');
-        this.spawnSceneBubble(
-          865,
-          412,
-          combo >= 3 ? `Sweet combo ×${combo}!` : 'Freshly frosted!',
-          'happy',
-          2.2
-        );
+      if (this.isPortrait) {
+        this.hubPanning = true;
+        this.hubPanMoved = false;
+        this.hubPanStartClientX = e.clientX;
+        this.hubPanStartFocusX = this.hubFocusX;
+        this.hubPendingTapPt = pt;
         return;
       }
-      // 2. Retro Bakery Counter Telephone
-      if (Math.hypot(pt.x - 656, pt.y - 564) < 54) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        this.propBounce.phone = 1;
-        if (combo >= 2) sound.playComboChime(combo);
-        else sound.playDialClick();
-        triggerHaptic('light');
-        this.spawnSparkleBurst(656, 546, 8, '#F472B6');
-        this.spawnSceneBubble(
-          656,
-          496,
-          this.incomingCall ? 'Answer Express Call!' : 'Express Phone ready!',
-          this.incomingCall ? 'urgent' : 'warm',
-          2.2
-        );
-        return;
-      }
-      // 3. Paw & Pet Patisserie Stall
-      if (pt.x >= 1004 && pt.x <= 1242 && pt.y >= 368 && pt.y <= 590) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        this.propBounce.petStall = 1;
-        if (combo >= 2) sound.playComboChime(combo);
-        else sound.playCatchGood();
-        triggerHaptic('light');
-        this.spawnSparkleBurst(1122, 434, 10, '#6EE7B7');
-        this.spawnSceneBubble(
-          1122,
-          334,
-          this.petOrders.length > 0
-            ? `${this.petOrders[0].petName} wants a treat!`
-            : '100% Pet-Safe Treats!',
-          'pet',
-          2.4
-        );
-        return;
-      }
-      // 4. Interactive Staff Sprites (Chef Fafa, Nora, Leo, Henri, Maya)
-      for (let i = this.kitchenActors.length - 1; i >= 0; i--) {
-        const actor = this.kitchenActors[i];
-        if (Math.abs(pt.x - actor.x) <= 42 && pt.y >= 306 && pt.y <= 446) {
-          const combo = this.tryAcquirePropTap();
-          if (combo === 0) return;
-          this.actorBounce[actor.id] = 1;
-          if (combo >= 2) sound.playComboChime(combo);
-          else sound.playToppingPop();
-          triggerHaptic('light');
-          this.spawnSparkleBurst(
-            actor.x,
-            355,
-            8,
-            actor.id === 'pet_attendant' ? '#6EE7B7' : '#FDE68A'
-          );
-          const greetings: Record<string, string[]> = {
-            head_chef: ['Ready to bake!', 'Fresh out of the oven!', 'Chef Fafa at your service!'],
-            assistant_baker: ['Whisking smoothly!', 'Oven temp is cozy!', 'Batter is silky!'],
-            salesman: ['Welcome to Fafa Bakery!', 'Warm smiles all day!', 'Fresh pastries ahead!'],
-            shift_manager: ['5★ service today!', 'Team is running great!', 'Tips are climbing!'],
-            pet_attendant: ['Good boy treats ready!', 'Paws & whiskers welcome!', 'Fresh pet biscuits!'],
-          };
-          const lines = greetings[actor.id] ?? ['Welcome in!'];
-          const pick = lines[Math.floor(Math.random() * lines.length)];
-          this.spawnSceneBubble(
-            actor.x,
-            290,
-            pick,
-            actor.id === 'pet_attendant' ? 'pet' : 'happy',
-            2.4
-          );
-          return;
-        }
-      }
-      // 5. Wooden Wall Shelf & Ceramic Canisters / Glass Cloche
-      if (pt.x >= 870 && pt.x <= 1212 && pt.y >= 92 && pt.y <= 216) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        this.propBounce.shelf = 1;
-        if (combo >= 2) sound.playComboChime(combo);
-        else sound.playGlassPop();
-        triggerHaptic('light');
-        this.spawnSparkleBurst(Math.max(915, Math.min(1170, pt.x)), 152, 9, '#FDE68A');
-        this.spawnSceneBubble(1040, 102, 'Sugar, vanilla & spice!', 'warm', 2.2);
-        return;
-      }
-      // 6. Arched Bakery Window — Cycles Live Weather & Time of Day!
-      if (pt.x >= 112 && pt.x <= 368 && pt.y >= 58 && pt.y <= 304) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        this.propBounce.window = 1;
-        const curMood = this.save.moodTime ?? 'sunny_morning';
-        const nextIdx = (MOOD_TIME_ORDER.indexOf(curMood) + 1) % MOOD_TIME_ORDER.length;
-        const nextMood = MOOD_TIME_ORDER[nextIdx];
-        this.save = { ...this.save, moodTime: nextMood };
-        this.onSaveChange(this.save);
-        sound.playWindowChime();
-        triggerHaptic('light');
-        const moodMeta: Record<string, { label: string; color: string }> = {
-          sunny_morning: { label: 'Sunny Morning!', color: '#FCD34D' },
-          golden_evening: { label: 'Golden Evening!', color: '#FB923C' },
-          cozy_rainy: { label: 'Cozy Rainy Day!', color: '#93C5FD' },
-        };
-        const info = moodMeta[nextMood] ?? { label: 'Fresh Breeze!', color: '#FCD34D' };
-        this.spawnSparkleBurst(240, 175, 11, info.color);
-        this.spawnSceneBubble(240, 96, info.label, 'warm', 2.4);
-        this.emitSnapshot(true);
-        return;
-      }
-      // 7. Waiting Lounge Booths & Seated Customers
-      if (pt.x >= 466 && pt.x <= 1258 && pt.y >= 264 && pt.y <= 388) {
-        const combo = this.tryAcquirePropTap();
-        if (combo === 0) return;
-        const seatIdx = Math.max(0, Math.min(5, Math.floor((pt.x - 466) / 132)));
-        const seatCenterX = 532 + seatIdx * 132;
-        const occupant = this.waitingCustomers[seatIdx];
-        this.propBounce.booth = 1;
-        this.propBounce.boothSeatIdx = seatIdx;
-        if (combo >= 2) sound.playComboChime(combo);
-        else sound.playBoothPop();
-        triggerHaptic('light');
-        this.spawnSparkleBurst(seatCenterX, 326, 8, occupant?.isVip ? '#FACC15' : '#F9A8D4');
-        if (occupant) {
-          const isUrgent = occupant.waitSec >= 42;
-          const line = isUrgent
-            ? 'In a little hurry!'
-            : occupant.isVip
-            ? 'VIP dessert please! ★'
-            : seatIdx === 0
-            ? 'Ready to order next!'
-            : 'Smells so good here!';
-          this.spawnSceneBubble(
-            seatCenterX,
-            262,
-            line,
-            isUrgent ? 'urgent' : occupant.isVip ? 'happy' : 'warm',
-            2.4
-          );
-        } else {
-          this.spawnSceneBubble(seatCenterX, 272, 'Cozy booth ready!', 'warm', 1.9);
-        }
-        return;
-      }
+      this.handleHubTap(pt);
       return;
     }
 
@@ -3037,6 +3076,24 @@ export class BakingGameEngine {
     this.pointerY = pt.y;
 
     if (!this.pointerDown) return;
+
+    if (this.phase === 'HUB' && this.isPortrait && this.hubPanning) {
+      const deltaClientX = e.clientX - this.hubPanStartClientX;
+      if (Math.abs(deltaClientX) > 9) {
+        this.hubPanMoved = true;
+      }
+      if (this.hubPanMoved) {
+        const visibleW = this.cssW / Math.max(0.01, this.viewScale);
+        const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
+        const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
+        const nextFocus = this.hubPanStartFocusX - deltaClientX / Math.max(0.01, this.viewScale);
+        const clamped = Math.max(minFocus, Math.min(maxFocus, nextFocus));
+        this.hubFocusX = clamped;
+        this.hubTargetFocusX = clamped;
+        this.viewOffsetX = this.cssW * 0.5 - this.hubFocusX * this.viewScale;
+      }
+      return;
+    }
 
     if (this.phase === 'PREP_MIX' && this.activeDrag) {
       if (this.activeDrag.kind === 'ingredient') {
@@ -3188,6 +3245,18 @@ export class BakingGameEngine {
 
   private handlePointerUp = (): void => {
     this.pointerDown = false;
+
+    if (this.phase === 'HUB' && this.hubPanning) {
+      const shouldTap = !this.hubPanMoved && this.hubPendingTapPt;
+      const tapPt = this.hubPendingTapPt;
+      this.hubPanning = false;
+      this.hubPanMoved = false;
+      this.hubPendingTapPt = null;
+      if (shouldTap && tapPt) {
+        this.handleHubTap(tapPt);
+      }
+      return;
+    }
 
     if (this.phase === 'PREP_MIX' && this.activeDrag) {
       if (this.activeDrag.kind === 'ingredient') {
@@ -3841,6 +3910,18 @@ export class BakingGameEngine {
       }
     }
 
+    // Smooth camera pan easing on portrait HUB when switching zones
+    if (this.phase === 'HUB' && this.isPortrait && !this.hubPanning) {
+      const panDiff = this.hubTargetFocusX - this.hubFocusX;
+      if (Math.abs(panDiff) > 0.4) {
+        this.hubFocusX += panDiff * Math.min(1, dt * 8.5);
+        this.viewOffsetX = this.cssW * 0.5 - this.hubFocusX * this.viewScale;
+      } else if (panDiff !== 0) {
+        this.hubFocusX = this.hubTargetFocusX;
+        this.viewOffsetX = this.cssW * 0.5 - this.hubFocusX * this.viewScale;
+      }
+    }
+
     // Active Rush Timer countdown on Level 4+ & Urgent Delivery orders + impatient voice callouts
     const inActiveCookingPhase =
       (this.phase === 'PREP_MIX' ||
@@ -4216,6 +4297,98 @@ export class BakingGameEngine {
         : '#E3D9CB'
       : theme.counterDark;
     ctx.fillRect(0, Math.max(0, counterSplitY), w, Math.max(0, fullH - counterSplitY));
+
+    // Seamless full-bleed architectural extensions for portrait / tall viewports in HUB (zero dead bars or cut seams)
+    if (!isKitchen && this.phase === 'HUB') {
+      const topStageY = this.viewOffsetY * dpr;
+      const bottomStageY = (this.viewOffsetY + VIRTUAL_H * this.viewScale) * dpr;
+
+      // 1. Seamless upper striped awning / ceiling valance behind the top HUD bar
+      if (topStageY > 1) {
+        if (this.save.venueId === 'grand_restaurant') {
+          ctx.fillStyle = '#4A2B1D';
+          ctx.fillRect(0, 0, w, topStageY + 2);
+        } else if (this.save.venueId === 'luxury_mall') {
+          const mallTop = ctx.createLinearGradient(0, 0, 0, topStageY + 4);
+          mallTop.addColorStop(0, '#D4ECFF');
+          mallTop.addColorStop(1, '#E5F4FF');
+          ctx.fillStyle = mallTop;
+          ctx.fillRect(0, 0, w, topStageY + 2);
+        } else {
+          const scallopW = (VIRTUAL_W / 16) * this.viewScale * dpr;
+          const startX = this.viewOffsetX * dpr;
+          for (let i = -2; i < 20; i++) {
+            const sx = startX + i * scallopW;
+            if (sx + scallopW < 0 || sx > w) continue;
+            ctx.fillStyle = ((i % 2) + 2) % 2 === 0 ? theme.awningA : theme.awningB;
+            ctx.fillRect(sx, 0, scallopW + 1, topStageY + 2);
+          }
+          // Soft sunlit depth glaze across top valance so top HUD pills stay super legible
+          const topShade = ctx.createLinearGradient(0, 0, 0, topStageY);
+          topShade.addColorStop(0, 'rgba(35, 20, 12, 0.22)');
+          topShade.addColorStop(1, 'rgba(35, 20, 12, 0.02)');
+          ctx.fillStyle = topShade;
+          ctx.fillRect(0, 0, w, topStageY + 1);
+        }
+      }
+
+      // 2. Seamless paneled bakery counter apron & warm wainscoting extending cleanly beneath the bottom dock
+      if (bottomStageY < fullH - 1) {
+        const apronH = fullH - bottomStageY;
+        const cStyle = this.save.counterStyleId ?? 'warm_oak';
+        const apronGrad = ctx.createLinearGradient(0, bottomStageY, 0, fullH);
+        if (cStyle === 'marble_luxe' || (cStyle === 'warm_oak' && this.save.venueId === 'luxury_mall')) {
+          apronGrad.addColorStop(0, '#C5BCB0');
+          apronGrad.addColorStop(0.18, '#B6AC9E');
+          apronGrad.addColorStop(1, '#8F8476');
+        } else if (cStyle === 'royal_velvet') {
+          apronGrad.addColorStop(0, '#4A1426');
+          apronGrad.addColorStop(1, '#260812');
+        } else if (cStyle === 'gingham_rose') {
+          apronGrad.addColorStop(0, '#F5D2DF');
+          apronGrad.addColorStop(1, '#D9A7BA');
+        } else {
+          apronGrad.addColorStop(0, theme.counterEdge);
+          apronGrad.addColorStop(0.12, theme.counterDark);
+          apronGrad.addColorStop(0.82, '#3D2214');
+          apronGrad.addColorStop(1, '#29150B');
+        }
+        ctx.fillStyle = apronGrad;
+        ctx.fillRect(0, bottomStageY - 1, w, apronH + 2);
+
+        // Crisp counter lip overhang shadow + brass trim line
+        const lipH = Math.max(8, 12 * dpr);
+        const lipShadow = ctx.createLinearGradient(0, bottomStageY, 0, bottomStageY + lipH);
+        lipShadow.addColorStop(0, 'rgba(20, 10, 5, 0.42)');
+        lipShadow.addColorStop(1, 'rgba(20, 10, 5, 0)');
+        ctx.fillStyle = lipShadow;
+        ctx.fillRect(0, bottomStageY, w, lipH);
+
+        ctx.fillStyle = 'rgba(232, 194, 126, 0.34)';
+        ctx.fillRect(0, bottomStageY + 2 * dpr, w, Math.max(1.5, 2 * dpr));
+
+        // Recessed architectural café wainscoting panels across the lower counter front
+        const panelTop = bottomStageY + Math.max(16, 18 * dpr);
+        const panelBottom = fullH - Math.max(14, 18 * dpr);
+        const panelH = panelBottom - panelTop;
+        if (panelH > 32 * dpr) {
+          const panelCount = 3;
+          const padX = 14 * dpr;
+          const gapX = 12 * dpr;
+          const panelW = (w - padX * 2 - gapX * (panelCount - 1)) / panelCount;
+          for (let p = 0; p < panelCount; p++) {
+            const px = padX + p * (panelW + gapX);
+            ctx.fillStyle = 'rgba(18, 9, 4, 0.16)';
+            ctx.fillRect(px, panelTop, panelW, panelH);
+            ctx.strokeStyle = 'rgba(244, 210, 152, 0.24)';
+            ctx.lineWidth = Math.max(1, 1.4 * dpr);
+            ctx.strokeRect(px + 2 * dpr, panelTop + 2 * dpr, panelW - 4 * dpr, panelH - 4 * dpr);
+            ctx.strokeStyle = 'rgba(18, 9, 4, 0.32)';
+            ctx.strokeRect(px, panelTop, panelW, panelH);
+          }
+        }
+      }
+    }
 
     // Map virtual 1280x720 stage cleanly into canvas
     ctx.setTransform(

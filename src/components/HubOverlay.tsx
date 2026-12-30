@@ -120,6 +120,7 @@ interface HubOverlayProps {
   onOpenReviewsWall: () => void;
   onOpenStats: () => void;
   onOpenGiftCard: () => void;
+  onSelectHubZone?: (zone: 'lounge' | 'counter' | 'pets') => void;
   coinPopKey?: number;
 }
 
@@ -202,6 +203,7 @@ export function HubOverlay({
   onOpenReviewsWall,
   onOpenStats,
   onOpenGiftCard,
+  onSelectHubZone,
 }: HubOverlayProps) {
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
   const [shopTab, setShopTab] = useState<'equipment' | 'decorate' | 'flavors'>('equipment');
@@ -210,6 +212,7 @@ export function HubOverlay({
     () => typeof window !== 'undefined' && window.innerWidth >= 1024
   );
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
+  const [activeHubZone, setActiveHubZone] = useState<'lounge' | 'counter' | 'pets'>('counter');
 
   const closeDrawerOnCompact = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -254,7 +257,7 @@ export function HubOverlay({
     : `Goal: Bake ${selectedRecipe.name} · ${activeLevelDef.modifiers[0] ?? 'Golden Crust'} · Aim 3★`;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-pad sm:p-5 lg:p-6 overflow-x-clip">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-5 lg:p-6 overflow-x-clip">
       {/* Subtle dimmed backdrop when Bakery Menu drawer is open — taps outside close drawer on compact screens */}
       {drawerOpen && (
         <button
@@ -994,12 +997,57 @@ export function HubOverlay({
         </aside>
       </div>
 
-      {/* Compact Quick-Play Dock when Left Drawer is collapsed — keeps full bakery floor & Pet Counter visible */}
+      {/* Compact Quick-Play Dock when Left Drawer is collapsed — phone-native full-width thumb dock + zone switcher */}
       {!drawerOpen && (
-        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 max-w-full">
+        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 w-full sm:w-auto max-w-[420px] sm:max-w-full">
+          {/* Mobile Portrait Camera Switcher: lets phone players smoothly glide between Lounge, Main Counter & Pet Stall */}
+          {onSelectHubZone && (
+            <div
+              role="tablist"
+              aria-label="Bakery Camera Views"
+              className="md:hidden inline-flex items-center gap-1 p-1 rounded-full bg-[#24140C]/72 backdrop-blur-md border border-[#E5C69A]/35 shadow-md"
+            >
+              {(
+                [
+                  { id: 'lounge', label: 'Lounge', dot: urgentWaitingCount > 0 || vipWaitingCount > 0 ? '#FBBF24' : null },
+                  { id: 'counter', label: 'Counter', dot: null },
+                  { id: 'pets', label: 'Pet Bar', dot: petOrdersCount > 0 ? '#34D399' : null },
+                ] as const
+              ).map((z) => {
+                const isActive = activeHubZone === z.id;
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setActiveHubZone(z.id);
+                      onSelectHubZone(z.id);
+                    }}
+                    className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-bold tracking-tight flex items-center gap-1.5 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#FFFBF4] text-[#2B1D16] shadow-xs'
+                        : 'text-[#F5E6D3]/90 hover:text-white'
+                    }`}
+                  >
+                    <span>{z.label}</span>
+                    {z.dot && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: z.dot }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Single-Line Level Objective + VIP/Urgent Queue Strip */}
           <div
-            className={`inline-flex items-center gap-1.5 max-w-[min(430px,calc(100vw-1.5rem))] px-3 py-1 rounded-full border backdrop-blur-md shadow-sm text-[11px] font-semibold min-w-0 ${
+            className={`inline-flex items-center justify-center gap-1.5 max-w-full px-3 py-1 rounded-full border backdrop-blur-md shadow-sm text-[11px] font-semibold min-w-0 ${
               nextCustomerIsVip
                 ? 'bg-[#FFFBEB]/95 border-[#EAB308]/80 text-[#78350F]'
                 : nextCustomerUrgent || urgentWaitingCount > 0
@@ -1027,12 +1075,12 @@ export function HubOverlay({
             ) : null}
           </div>
 
-          {/* Equal-Height, Consistently Spaced 3-Button Action Dock */}
-          <div className="flex items-stretch gap-2 bakery-dock border rounded-2xl p-1.5 max-w-full">
+          {/* Equal-Height, Thumb-Balanced 3-Button Action Dock (full-width on phones, snug on desktop) */}
+          <div className="w-full sm:w-auto grid grid-cols-[1.35fr_1fr_auto] sm:flex items-stretch gap-1.5 sm:gap-2 bakery-dock border rounded-2xl p-1.5 max-w-full">
             <button
               type="button"
               onClick={() => onStartOrder(true)}
-              className="h-[46px] flex items-center justify-center gap-1.5 px-3.5 sm:px-4 text-xs sm:text-sm font-bold leading-none text-[#FFFDF9] bg-gradient-to-b from-[#DF4D70] to-[#C6385A] hover:from-[#D44164] hover:to-[#B82F50] border border-[#AC2A49] shadow-[inset_0_1px_0_rgba(255,232,238,0.35),0_2px_6px_rgba(122,26,48,0.28)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold leading-none text-[#FFFDF9] bg-gradient-to-b from-[#DF4D70] to-[#C6385A] hover:from-[#D44164] hover:to-[#B82F50] border border-[#AC2A49] shadow-[inset_0_1px_0_rgba(255,232,238,0.35),0_2px_6px_rgba(122,26,48,0.28)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current shrink-0" />
               <span>Serve · Lv.{activeLevelDef.level}</span>
@@ -1041,17 +1089,18 @@ export function HubOverlay({
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="h-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none text-[#3B2316] bg-gradient-to-b from-[#FAF0E2] to-[#EEDAC1] hover:from-[#F5E7D5] hover:to-[#E6CEB1] border border-[#CCA476] shadow-[inset_0_1px_0_rgba(255,253,248,0.85)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 text-xs sm:text-sm font-bold leading-none text-[#3B2316] bg-gradient-to-b from-[#FAF0E2] to-[#EEDAC1] hover:from-[#F5E7D5] hover:to-[#E6CEB1] border border-[#CCA476] shadow-[inset_0_1px_0_rgba(255,253,248,0.85)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
             >
               <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
-              <span>Bakery Menu</span>
+              <span className="min-[400px]:hidden">Menu</span>
+              <span className="hidden min-[400px]:inline">Bakery Menu</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenPetCounter}
               aria-label="Open Pet Treats Counter"
-              className={`h-[46px] min-w-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none rounded-xl border shadow-[inset_0_1px_0_rgba(255,253,248,0.75)] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
+              className={`h-[48px] sm:h-[46px] min-w-[48px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none rounded-xl border shadow-[inset_0_1px_0_rgba(255,253,248,0.75)] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
                 petOrdersCount > 0
                   ? 'bg-gradient-to-b from-[#E5F0E6] to-[#D4E6D8] hover:from-[#DCEAD0] hover:to-[#C9DFCE] border-[#4A7D63] text-[#1A3B2D]'
                   : 'bg-gradient-to-b from-[#F1F6F0] to-[#E3ECE3] hover:from-[#E7F0E7] hover:to-[#D8E5D8] border-[#89A993] text-[#224436]'
@@ -1062,7 +1111,7 @@ export function HubOverlay({
                   petOrdersCount > 0 ? 'text-[#245A45]' : 'text-[#2F6650]'
                 }`}
               />
-              <span className="hidden min-[380px]:inline">Pets</span>
+              <span>Pets</span>
               {petOrdersCount > 0 && (
                 <span className="font-mono-num text-[11px] font-bold leading-none px-1.5 py-0.5 rounded-full bg-[#265D47] text-[#FFFBF5]">
                   {petOrdersCount}
