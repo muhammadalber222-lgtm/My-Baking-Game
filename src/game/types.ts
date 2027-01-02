@@ -192,7 +192,31 @@ export type RecipeId =
   | 'lotus_biscoff_cake'
   | 'black_forest_cake'
   | 'gingerbread_spice'
-  | 'royal_wedding_tier';
+  | 'royal_wedding_tier'
+  | 'gf_almond_sponge'
+  | 'gf_chocolate_torte'
+  | 'gf_berry_galette'
+  | 'gf_coconut_cupcake'
+  | 'gf_dark_cocoa_brownie';
+
+export type DietaryRequirement = 'standard' | 'gluten_free' | 'gf_df';
+
+export type SafeFlourId = 'almond' | 'rice' | 'coconut' | 'chickpea' | 'gf_oat';
+export type DairyFreeBaseId = 'oat_milk' | 'coconut_cream' | 'almond_milk' | 'plant_butter';
+export type ChocolateOptionId =
+  | 'pure_cocoa'
+  | 'cert_gf_dark'
+  | 'milk_choc'
+  | 'white_choc'
+  | 'malt_unlabeled';
+
+export interface DietaryPreferences {
+  glutenFree: boolean;
+  dairyFree: boolean;
+  safeFlour?: SafeFlourId;
+  dairyFreeBase?: DairyFreeBaseId;
+  chocolateOption?: ChocolateOptionId;
+}
 
 export type IngredientId =
   | 'flour'
@@ -247,6 +271,9 @@ export interface RecipeDef {
   unlockLevel?: number; // automatic unlock milestone level
   venue?: VenueId;
   defaultFrosting: FrostingId;
+  isGlutenFreeSpecialty?: boolean;
+  naturallyDairyFriendly?: boolean;
+  usesSafeCocoa?: boolean;
 }
 
 export interface IngredientDef {
@@ -351,6 +378,7 @@ export interface IncomingPhoneOrder {
   ringMaxSec: number;
   attemptNumber?: number;
   snoozeCount?: number;
+  dietaryRequirement?: DietaryRequirement;
 }
 
 export interface SnoozedPhoneOrderSummary {
@@ -427,6 +455,7 @@ export interface CustomerOrder {
   hasReferencePhoto?: boolean;
   referencePhotoSource?: 'phone_message' | 'in_shop';
   requestedInscription?: string;
+  dietaryRequirement?: DietaryRequirement;
 }
 
 export interface FrostingDot {
@@ -531,6 +560,12 @@ export interface ScoreBreakdown {
   inscriptionMatched?: boolean;
   inscriptionBonusCoins?: number;
   photoMatchBonusCoins?: number;
+  dietaryRequested?: DietaryRequirement;
+  dietaryMatched?: boolean;
+  dietaryBonusCoins?: number;
+  dietarySummaryLabel?: string | null;
+  dietaryFeedback?: string | null;
+  safeCocoaUsed?: boolean;
 }
 
 export interface SaveData {
@@ -598,6 +633,13 @@ export interface SaveData {
   staff: Record<StaffRoleId, HiredStaffState>;
   chefAutoHelpPets: boolean;
   dailyReport: DailyProgressReport;
+  // Gluten-Free & Dairy-Free Celiac-Safe Bakery Progression
+  dietaryPrefs: DietaryPreferences;
+  unlockedGfRecipes: RecipeId[];
+  gfOrdersServed: number;
+  gfDfOrdersServed: number;
+  gfPerfectSafeStreak: number;
+  safeCocoaOrdersServed: number;
 }
 
 export interface DragItem {
@@ -658,6 +700,13 @@ export interface UISnapshot {
   allIngredientsAdded: boolean;
   whiskActive: boolean;
   smoothness: number; // 0..100
+  // Gluten-Free / Dairy-Free Prep Station State
+  prepGlutenFree: boolean;
+  prepDairyFree: boolean;
+  cleanPanVerified: boolean;
+  prepSafeFlour: SafeFlourId;
+  prepDairyFreeBase: DairyFreeBaseId;
+  prepChocolateOption: ChocolateOptionId;
   // Pour
   pourProgress: number; // 0..100
   // Bake

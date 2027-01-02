@@ -30,6 +30,7 @@ import {
   SpinWheelSegment,
   evaluateNewAchievements,
 } from './game/extras';
+import { GF_SPECIALTY_RECIPE_IDS } from './game/dietary';
 import { PET_RECIPES, STAFF_ROSTER } from './game/petsAndStaff';
 import { RECIPES, UPGRADES } from './game/recipes';
 import { loadSaveData, persistSaveData, ensureCurrentDailyReport } from './game/storage';
@@ -38,6 +39,7 @@ import {
   AudioMode,
   BakeryThemeId,
   CounterStyleId,
+  DietaryPreferences,
   FestivalId,
   FrostingId,
   Handedness,
@@ -95,6 +97,12 @@ const INITIAL_SNAPSHOT: UISnapshot = {
   allIngredientsAdded: false,
   whiskActive: false,
   smoothness: 0,
+  prepGlutenFree: false,
+  prepDairyFree: false,
+  cleanPanVerified: false,
+  prepSafeFlour: 'almond',
+  prepDairyFreeBase: 'oat_milk',
+  prepChocolateOption: 'pure_cocoa',
   pourProgress: 0,
   panInOven: false,
   ovenDoorClosed: false,
@@ -570,16 +578,79 @@ export default function App() {
         const actualCost = getDiscountedCost(recipe.unlockCost, prev.festivalId);
         if (prev.coins < actualCost) return prev;
         sound.playUpgrade();
+        const nextUnlocked = [...prev.unlockedRecipes, recipeId];
         return {
           ...prev,
           coins: prev.coins - actualCost,
-          unlockedRecipes: [...prev.unlockedRecipes, recipeId],
+          unlockedRecipes: nextUnlocked,
+          unlockedGfRecipes: GF_SPECIALTY_RECIPE_IDS.includes(recipeId)
+            ? Array.from(new Set([...(prev.unlockedGfRecipes ?? []), recipeId]))
+            : prev.unlockedGfRecipes ?? [],
         };
       });
       engineRef.current?.setSelectedRecipe(recipeId);
     },
     [commitSave, guardAction]
   );
+
+  const handleUpdateDietaryPrefs = useCallback(
+    (patch: Partial<DietaryPreferences>) => {
+      sound.playClick();
+      commitSave((prev) => {
+        const cur = prev.dietaryPrefs ?? { glutenFree: false, dairyFree: false };
+        return {
+          ...prev,
+          dietaryPrefs: {
+            glutenFree: patch.glutenFree !== undefined ? patch.glutenFree : cur.glutenFree,
+            dairyFree: patch.dairyFree !== undefined ? patch.dairyFree : cur.dairyFree,
+            safeFlour: patch.safeFlour !== undefined ? patch.safeFlour : cur.safeFlour ?? 'almond',
+            dairyFreeBase:
+              patch.dairyFreeBase !== undefined
+                ? patch.dairyFreeBase
+                : cur.dairyFreeBase ?? 'oat_milk',
+            chocolateOption:
+              patch.chocolateOption !== undefined
+                ? patch.chocolateOption
+                : cur.chocolateOption ?? 'pure_cocoa',
+          },
+        };
+      });
+    },
+    [commitSave]
+  );
+
+  const handleSetPrepGlutenFree = useCallback((enabled: boolean) => {
+    engineRef.current?.setPrepGlutenFree(enabled);
+  }, []);
+
+  const handleSetPrepDairyFree = useCallback((enabled: boolean) => {
+    engineRef.current?.setPrepDairyFree(enabled);
+  }, []);
+
+  const handleSetPrepSafeFlour = useCallback(
+    (flour: import('./game/types').SafeFlourId) => {
+      engineRef.current?.setPrepSafeFlour(flour);
+    },
+    []
+  );
+
+  const handleSetPrepDairyFreeBase = useCallback(
+    (base: import('./game/types').DairyFreeBaseId) => {
+      engineRef.current?.setPrepDairyFreeBase(base);
+    },
+    []
+  );
+
+  const handleSetPrepChocolateOption = useCallback(
+    (option: import('./game/types').ChocolateOptionId) => {
+      engineRef.current?.setPrepChocolateOption(option);
+    },
+    []
+  );
+
+  const handleVerifyCleanPan = useCallback(() => {
+    engineRef.current?.verifyCleanPanStation();
+  }, []);
 
   const handleClaimDailyBonus = useCallback(() => {
     sound.unlock();
@@ -1061,6 +1132,7 @@ export default function App() {
           onBuyOrEquipCosmetic={handleBuyOrEquipCosmetic}
           onSelectMoodTime={handleSelectMoodTime}
           onUnlockRecipe={handleUnlockRecipe}
+          onUpdateDietaryPrefs={handleUpdateDietaryPrefs}
           onClaimDailyBonus={handleClaimDailyBonus}
           onClaimDailyChallenge={handleClaimDailyChallenge}
           onClaimWeeklyChallenge={handleClaimWeeklyChallenge}
@@ -1172,6 +1244,12 @@ export default function App() {
           }}
           onRequestStaffHelp={handleRequestStaffHelp}
           onRecoverOops={handleRecoverOops}
+          onSetPrepGlutenFree={handleSetPrepGlutenFree}
+          onSetPrepDairyFree={handleSetPrepDairyFree}
+          onSetPrepSafeFlour={handleSetPrepSafeFlour}
+          onSetPrepDairyFreeBase={handleSetPrepDairyFreeBase}
+          onSetPrepChocolateOption={handleSetPrepChocolateOption}
+          onVerifyCleanPan={handleVerifyCleanPan}
           onAdvanceToPour={handleAdvanceToPour}
           onAdvanceToBake={handleAdvanceToBake}
           onSetOvenTemp={handleSetOvenTemp}
@@ -1205,6 +1283,7 @@ export default function App() {
       {snapshot.phase === 'PREP_MIX' && snapshot.grabMiniGamePending && (
         <IngredientGrabOverlay
           recipeName={RECIPES[snapshot.order?.recipeId ?? snapshot.selectedRecipeId]?.name ?? 'Pastry'}
+          dietaryRequirement={snapshot.order?.dietaryRequirement ?? 'standard'}
           isPaused={snapshot.isPaused}
           onComplete={handleCompleteIngredientGrab}
         />
@@ -1340,6 +1419,8 @@ export default function App() {
           save={save}
           onBakeRecipe={handleBakeRecipeFromBook}
           onPlayLevel={handlePlayLevelFromBook}
+          onUnlockRecipe={handleUnlockRecipe}
+          onUpdateDietaryPrefs={handleUpdateDietaryPrefs}
           onOpenGiftCard={() =>
             setGiftCardRecipe(RECIPES[snapshot.selectedRecipeId]?.name ?? 'Fafa Special Cake')
           }

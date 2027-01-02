@@ -235,5 +235,67 @@ export function RecipeIcon({ recipeId, className = 'w-11 h-11' }: RecipeIconProp
           <circle cx="44" cy="44" r="2.5" fill="#D94668" />
         </svg>
       );
+    case 'gf_almond_sponge':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="25" width="42" height="27" rx="6" fill="#D99E4E" />
+          <rect x="11" y="36" width="42" height="5" fill="#FFF7EA" />
+          <ellipse cx="32" cy="25" rx="21" ry="7" fill="#FAF0DC" />
+          <ellipse cx="24" cy="22" rx="4.5" ry="2.2" transform="rotate(-18 24 22)" fill="#C68945" />
+          <ellipse cx="32" cy="20" rx="4.8" ry="2.2" fill="#B77938" />
+          <ellipse cx="40" cy="22" rx="4.5" ry="2.2" transform="rotate(18 40 22)" fill="#C68945" />
+          <circle cx="50" cy="14" r="6" fill="#254B41" />
+          <path d="M47.5 14l1.8 1.8 3.2-3.4" stroke="#FFFBF5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case 'gf_chocolate_torte':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="11" y="26" width="42" height="26" rx="6" fill="#432216" />
+          <ellipse cx="32" cy="26" rx="21" ry="7" fill="#5D3525" />
+          <path d="M18 26c4-3 24-3 28 0" stroke="#A67452" strokeWidth="2" strokeLinecap="round" fill="none" />
+          <circle cx="27" cy="21" r="3" fill="#D62849" />
+          <circle cx="35" cy="20" r="3" fill="#3B6D5F" />
+          <circle cx="50" cy="14" r="6" fill="#254B41" />
+          <path d="M47.5 14l1.8 1.8 3.2-3.4" stroke="#FFFBF5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case 'gf_dark_cocoa_brownie':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <rect x="10" y="24" width="44" height="28" rx="7" fill="#2E160E" />
+          <rect x="13" y="20" width="38" height="12" rx="4" fill="#4A2518" />
+          <path d="M18 26l6-3 7 3 7-3 8 3" stroke="#8C563C" strokeWidth="2" strokeLinecap="round" fill="none" />
+          <rect x="21" y="18" width="6" height="5" rx="1.2" transform="rotate(-12 24 20.5)" fill="#1D0D07" />
+          <rect x="33" y="17" width="6" height="5" rx="1.2" transform="rotate(14 36 19.5)" fill="#1D0D07" />
+          <circle cx="50" cy="14" r="6" fill="#254B41" />
+          <path d="M47.5 14l1.8 1.8 3.2-3.4" stroke="#FFFBF5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case 'gf_berry_galette':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M8 35h48l-6 15H14L8 35z" fill="#B5753C" />
+          <ellipse cx="32" cy="35" rx="24" ry="8" fill="#E8C79B" stroke="#9B602D" strokeWidth="3" />
+          <circle cx="24" cy="32" r="4.5" fill="#D62849" />
+          <circle cx="33" cy="30" r="4.5" fill="#3B4F9E" />
+          <circle cx="40" cy="33" r="4" fill="#E13B56" />
+          <circle cx="50" cy="14" r="6" fill="#254B41" />
+          <path d="M47.5 14l1.8 1.8 3.2-3.4" stroke="#FFFBF5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case 'gf_coconut_cupcake':
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M16 34h32l-5 20H21l-5-20z" fill="#3B6D5F" />
+          <path d="M22 34l3 20M32 34v20M42 34l-3 20" stroke="#254B41" strokeWidth="2" />
+          <path d="M14 34c0-10 8-16 18-16s18 6 18 16H14z" fill="#F3D89A" />
+          <path d="M18 28c0-9 6-14 14-14s14 5 14 14H18z" fill="#FFFDF7" />
+          <circle cx="27" cy="20" r="2" fill="#E5A024" />
+          <circle cx="36" cy="21" r="2" fill="#E5A024" />
+          <circle cx="50" cy="14" r="6" fill="#254B41" />
+          <path d="M47.5 14l1.8 1.8 3.2-3.4" stroke="#FFFBF5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
   }
 }

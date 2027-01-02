@@ -1,5 +1,18 @@
 import React, { useState } from 'react';
-import { BookOpen, ChefHat, Flame, Gift, Lock, Play, Sparkles, Star, Trophy, X } from 'lucide-react';
+import { BookOpen, ChefHat, Flame, Gift, Lock, Play, ShieldCheck, Sparkles, Star, Trophy, X } from 'lucide-react';
+import {
+  CHOCOLATE_OPTIONS,
+  CHOCOLATE_OPTION_ORDER,
+  DAIRY_FREE_BASES,
+  DAIRY_FREE_BASE_ORDER,
+  GF_SPECIALTY_RECIPE_IDS,
+  SAFE_FLOURS,
+  SAFE_FLOUR_ORDER,
+  getChocolateSwapHint,
+  getDisplayIngredient,
+  isGlutenFreeSpecialtyRecipe,
+  isSafeCocoaRecipe,
+} from '../game/dietary';
 import { SECRET_RECIPES } from '../game/extras';
 import {
   CAREER_LEVELS,
@@ -9,12 +22,15 @@ import {
   RECIPES,
   TOPPINGS,
 } from '../game/recipes';
-import { RecipeId, SaveData } from '../game/types';
+import { DietaryPreferences, RecipeId, SaveData } from '../game/types';
+import { getDiscountedCost } from '../game/worlds';
 
 interface RecipeBookModalProps {
   save: SaveData;
   onBakeRecipe: (recipeId: RecipeId) => void;
   onPlayLevel: (stageLevel: number) => void;
+  onUnlockRecipe?: (recipeId: RecipeId, cost: number) => void;
+  onUpdateDietaryPrefs?: (patch: Partial<DietaryPreferences>) => void;
   onOpenGiftCard?: () => void;
   onClose: () => void;
 }
@@ -23,13 +39,20 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
   save,
   onBakeRecipe,
   onPlayLevel,
+  onUnlockRecipe,
+  onUpdateDietaryPrefs,
   onOpenGiftCard,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'recipes' | 'levels' | 'secrets'>('recipes');
+  const [tab, setTab] = useState<'recipes' | 'gluten_free' | 'levels' | 'secrets'>('recipes');
   const unlockedCount = save.unlockedRecipes.length;
   const totalRecipes = RECIPE_ORDER.length;
   const discoveredSecrets = save.discoveredSecretRecipes ?? [];
+  const dietaryPrefs = save.dietaryPrefs ?? { glutenFree: false, dairyFree: false };
+  const classicRecipes = RECIPE_ORDER.filter((id) => !isGlutenFreeSpecialtyRecipe(id));
+  const gfUnlockedCount = GF_SPECIALTY_RECIPE_IDS.filter((id) =>
+    save.unlockedRecipes.includes(id)
+  ).length;
 
   const getQuickTip = (recipeId: RecipeId): string => {
     const r = RECIPES[recipeId];
@@ -71,47 +94,307 @@ export const RecipeBookModal: React.FC<RecipeBookModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1.5 sm:gap-2 px-3.5 sm:px-6 pt-3 pb-2 bg-[#FFFDF9] border-b border-[#F2E6D8]">
+        <div className="grid grid-cols-4 gap-1.5 px-3.5 sm:px-6 pt-3 pb-2 bg-[#FFFDF9] border-b border-[#F2E6D8]">
           <button
             onClick={() => setTab('recipes')}
-            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+            className={`min-h-[44px] px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
               tab === 'recipes'
                 ? 'bg-[#C85A32] text-white shadow'
                 : 'bg-[#F8EFE5] text-[#6B4A37] hover:bg-[#F1E2D1]'
             }`}
           >
-            <ChefHat className="w-4 h-4 shrink-0" />
-            <span>Recipes ({unlockedCount})</span>
+            <ChefHat className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Classic ({classicRecipes.filter((r) => save.unlockedRecipes.includes(r)).length})</span>
+          </button>
+          <button
+            onClick={() => setTab('gluten_free')}
+            className={`min-h-[44px] px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
+              tab === 'gluten_free'
+                ? 'bg-[#254B41] text-[#FFFBF5] shadow'
+                : 'bg-[#F3ECE0] text-[#254B41] hover:bg-[#E9DFCE]'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">GF ({gfUnlockedCount}/{GF_SPECIALTY_RECIPE_IDS.length})</span>
           </button>
           <button
             onClick={() => setTab('levels')}
-            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+            className={`min-h-[44px] px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
               tab === 'levels'
                 ? 'bg-[#C85A32] text-white shadow'
                 : 'bg-[#F8EFE5] text-[#6B4A37] hover:bg-[#F1E2D1]'
             }`}
           >
-            <Trophy className="w-4 h-4 shrink-0" />
-            <span>Levels ({save.highestStageUnlocked})</span>
+            <Trophy className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Levels ({save.highestStageUnlocked})</span>
           </button>
           <button
             onClick={() => setTab('secrets')}
-            className={`flex-1 min-h-[44px] rounded-xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+            className={`min-h-[44px] px-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
               tab === 'secrets'
                 ? 'bg-[#7C3AED] text-white shadow'
                 : 'bg-[#F3E8FF] text-[#6D28D9] hover:bg-[#E9D5FF]'
             }`}
           >
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span>Secrets ({discoveredSecrets.length}/{SECRET_RECIPES.length})</span>
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Secrets ({discoveredSecrets.length})</span>
           </button>
         </div>
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-2.5">
-          {tab === 'recipes' ? (
+          {tab === 'gluten_free' ? (
+            <div className="space-y-3.5">
+              {(() => {
+                const activeFlour = dietaryPrefs.safeFlour ?? 'almond';
+                const activeDfBase = dietaryPrefs.dairyFreeBase ?? 'oat_milk';
+                const activeChoc = dietaryPrefs.chocolateOption ?? 'pure_cocoa';
+                const chocHint = getChocolateSwapHint(activeChoc, {
+                  glutenFree: true,
+                  dairyFree: dietaryPrefs.dairyFree,
+                });
+                return (
+                  <div className="rounded-2xl bg-[#F6EFE3] border border-[#D8C2A4] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-[#254B41]">
+                          Gluten-Free &amp; Dairy-Free Counter
+                        </div>
+                        <p className="text-xs text-[#6B4A37]">
+                          5 safe flours · 4 dairy-free bases · Pure Cocoa &amp; Cert. GF Dark Chocolate
+                        </p>
+                      </div>
+                      <div className="text-[11px] font-mono-num font-semibold text-[#6B4A37]">
+                        GF: {save.gfOrdersServed ?? 0} · GF+DF: {save.gfDfOrdersServed ?? 0} · Cocoa: {save.safeCocoaOrdersServed ?? 0}
+                      </div>
+                    </div>
+                    {onUpdateDietaryPrefs && (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4D4BE]">
+                          <span className="text-xs font-semibold text-[#4A2E20]">
+                            Dairy-Free / GF + DF Swap
+                          </span>
+                          <div className="flex items-center gap-1 p-0.5 bg-[#EADDC9] rounded-lg">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateDietaryPrefs({ glutenFree: true, dairyFree: false })}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                                !dietaryPrefs.dairyFree
+                                  ? 'bg-[#254B41] text-[#FFFBF5]'
+                                  : 'text-[#4A2E20]'
+                              }`}
+                            >
+                              GF Only
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateDietaryPrefs({ glutenFree: true, dairyFree: true })}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                                dietaryPrefs.dairyFree
+                                  ? 'bg-[#254B41] text-[#FFFBF5]'
+                                  : 'text-[#4A2E20]'
+                              }`}
+                            >
+                              GF + DF
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-[#E4D4BE] flex flex-wrap gap-1.5 items-center">
+                          <span className="text-[10px] font-extrabold text-[#254B41] uppercase tracking-wide mr-1">
+                            Flour:
+                          </span>
+                          {SAFE_FLOUR_ORDER.map((fid) => (
+                            <button
+                              key={fid}
+                              type="button"
+                              onClick={() => onUpdateDietaryPrefs({ glutenFree: true, safeFlour: fid })}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                activeFlour === fid
+                                  ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                  : 'bg-[#FFFBF5] text-[#4A2E20] border-[#DFCBB0]'
+                              }`}
+                            >
+                              {SAFE_FLOURS[fid].shortLabel}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="pt-2 border-t border-[#E4D4BE] flex flex-wrap gap-1.5 items-center">
+                          <span className="text-[10px] font-extrabold text-[#254B41] uppercase tracking-wide mr-1">
+                            DF Base:
+                          </span>
+                          {DAIRY_FREE_BASE_ORDER.map((bid) => (
+                            <button
+                              key={bid}
+                              type="button"
+                              onClick={() =>
+                                onUpdateDietaryPrefs({
+                                  glutenFree: true,
+                                  dairyFree: true,
+                                  dairyFreeBase: bid,
+                                })
+                              }
+                              className={`px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                activeDfBase === bid && dietaryPrefs.dairyFree
+                                  ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                  : 'bg-[#FFFBF5] text-[#4A2E20] border-[#DFCBB0]'
+                              }`}
+                            >
+                              {DAIRY_FREE_BASES[bid].shortLabel}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="pt-2 border-t border-[#E4D4BE] space-y-1.5">
+                          <div className="flex flex-wrap gap-1.5 items-center">
+                            <span className="text-[10px] font-extrabold text-[#254B41] uppercase tracking-wide mr-1">
+                              Cocoa:
+                            </span>
+                            {CHOCOLATE_OPTION_ORDER.map((cid) => {
+                              const meta = CHOCOLATE_OPTIONS[cid];
+                              const active = activeChoc === cid;
+                              const isRisk = meta.tier === 'cross_contact_risk';
+                              const isDairy = meta.tier === 'dairy_lactose';
+                              return (
+                                <button
+                                  key={cid}
+                                  type="button"
+                                  onClick={() => onUpdateDietaryPrefs({ chocolateOption: cid })}
+                                  className={`px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                    active
+                                      ? isRisk
+                                        ? 'bg-[#9A3412] text-white border-[#7C2D12]'
+                                        : isDairy
+                                        ? 'bg-[#B45309] text-white border-[#92400E]'
+                                        : 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                      : 'bg-[#FFFBF5] text-[#4A2E20] border-[#DFCBB0]'
+                                  }`}
+                                >
+                                  {meta.shortLabel}
+                                  {isRisk ? ' · Risk' : isDairy ? ' · Dairy' : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div
+                            className={`text-[11px] rounded-lg px-2.5 py-1.5 border ${
+                              chocHint.severity === 'risk'
+                                ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
+                                : chocHint.severity === 'dairy'
+                                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                                : 'bg-[#EEF5EC] border-[#C5DEC9] text-[#1E4738]'
+                            }`}
+                          >
+                            {chocHint.message}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {GF_SPECIALTY_RECIPE_IDS.map((rid) => {
+                  const recipe = RECIPES[rid];
+                  const unlocked = save.unlockedRecipes.includes(rid);
+                  const bestStars = save.recipeStars[rid] ?? 0;
+                  const bestPct = save.recipeHighScores?.[rid] ?? 0;
+                  const unlockPrice = getDiscountedCost(recipe.unlockCost, save.festivalId);
+                  const canAfford = save.coins >= unlockPrice;
+                  const safeCocoa = isSafeCocoaRecipe(recipe);
+
+                  return (
+                    <div
+                      key={rid}
+                      className={`rounded-2xl border-2 p-3.5 flex flex-col justify-between gap-2 transition ${
+                        unlocked
+                          ? 'bg-white border-[#D8C2A4] shadow-sm'
+                          : 'bg-[#F8F3EC] border-[#EAE0D4] opacity-90'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm text-[#2B1D16] leading-tight truncate">
+                              {recipe.name}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className="px-1.5 py-0.5 rounded bg-[#E8F2EC] border border-[#B2CEBE] text-[10px] font-extrabold text-[#1E4738]">
+                                {dietaryPrefs.dairyFree ? 'GF + DF' : 'GF'}
+                              </span>
+                              {safeCocoa && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#F5E8DA] border border-[#D4B494] text-[10px] font-extrabold text-[#4E2A1A]">
+                                  Safe-Cocoa
+                                </span>
+                              )}
+                              <span className="text-[11px] font-semibold text-[#6B4A37]">
+                                {recipe.targetTemp}°C · {recipe.baseCoins}c
+                              </span>
+                            </div>
+                          </div>
+                          {unlocked && bestStars > 0 && (
+                            <span className="font-mono-num text-[11px] font-bold text-[#9A6820] shrink-0">
+                              {bestStars}★ · {bestPct}%
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-xs text-[#6B4A37] leading-snug">
+                          {recipe.tagline}
+                        </p>
+                        <div className="mt-1.5 text-[11px] text-[#7A5440]">
+                          {recipe.ingredients
+                            .map(
+                              (ing) =>
+                                getDisplayIngredient(ing, {
+                                  glutenFree: true,
+                                  dairyFree: dietaryPrefs.dairyFree,
+                                  safeFlour: dietaryPrefs.safeFlour,
+                                  dairyFreeBase: dietaryPrefs.dairyFreeBase,
+                                  chocolateOption: dietaryPrefs.chocolateOption,
+                                }).shortLabel
+                            )
+                            .join(' · ')}
+                        </div>
+                      </div>
+
+                      {unlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateDietaryPrefs?.({ glutenFree: true });
+                            onBakeRecipe(rid);
+                            onClose();
+                          }}
+                          className="w-full min-h-[42px] rounded-xl bg-[#254B41] hover:bg-[#1E3D35] text-[#FFFBF5] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Bake {dietaryPrefs.dairyFree ? 'GF + DF' : 'Gluten-Free'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford || !onUnlockRecipe}
+                          onClick={() => onUnlockRecipe?.(rid, recipe.unlockCost)}
+                          className={`w-full min-h-[42px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                            canAfford && onUnlockRecipe
+                              ? 'bg-[#C85A32] hover:bg-[#B44D27] text-white cursor-pointer'
+                              : 'bg-[#EADFD1] text-[#8A6D5B] cursor-not-allowed'
+                          }`}
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Unlock for {unlockPrice}c</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : tab === 'recipes' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {RECIPE_ORDER.map((rid) => {
+              {classicRecipes.map((rid) => {
                 const recipe = RECIPES[rid];
                 const unlocked = save.unlockedRecipes.includes(rid);
                 const bestStars = save.recipeStars[rid] ?? 0;

@@ -19,6 +19,7 @@ import {
   PenLine,
   RotateCcw,
   RotateCw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Truck,
@@ -30,12 +31,27 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  CHOCOLATE_OPTIONS,
+  CHOCOLATE_OPTION_ORDER,
+  DAIRY_FREE_BASES,
+  DAIRY_FREE_BASE_ORDER,
+  SAFE_FLOURS,
+  SAFE_FLOUR_ORDER,
+  getChocolateSwapHint,
+  getDietaryRequirementLabel,
+  getDietaryShortCode,
+  getDisplayIngredient,
+  getFrostingDietaryBadge,
+  getToppingDietaryBadge,
+  isSafeCocoaOption,
+  orderInvolvesChocolate,
+} from '../game/dietary';
 import { SHIFT_EVENTS } from '../game/extras';
 import { dedupeLabels } from '../game/nameManager';
 import {
   FROSTINGS,
   FROSTING_ORDER,
-  INGREDIENTS,
   INSCRIPTION_INKS,
   INSCRIPTION_INK_ORDER,
   PRESET_INSCRIPTIONS,
@@ -44,7 +60,16 @@ import {
   TOPPING_ORDER,
 } from '../game/recipes';
 import { getPastryShortNoun, getPastryVisualKind } from '../game/renderer';
-import { FrostingId, InscriptionInkId, SaveData, ToppingId, UISnapshot } from '../game/types';
+import {
+  ChocolateOptionId,
+  DairyFreeBaseId,
+  FrostingId,
+  InscriptionInkId,
+  SafeFlourId,
+  SaveData,
+  ToppingId,
+  UISnapshot,
+} from '../game/types';
 import { ReferencePhotoCard } from './ReferencePhotoCard';
 
 interface GameHUDProps {
@@ -58,6 +83,12 @@ interface GameHUDProps {
   onOpenStaffModal: () => void;
   onRequestStaffHelp: () => void;
   onRecoverOops: () => void;
+  onSetPrepGlutenFree: (enabled: boolean) => void;
+  onSetPrepDairyFree: (enabled: boolean) => void;
+  onSetPrepSafeFlour: (flour: SafeFlourId) => void;
+  onSetPrepDairyFreeBase: (base: DairyFreeBaseId) => void;
+  onSetPrepChocolateOption: (option: ChocolateOptionId) => void;
+  onVerifyCleanPan: () => void;
   onAdvanceToPour: () => void;
   onAdvanceToBake: () => void;
   onSetOvenTemp: (temp: 0 | 160 | 180 | 200) => void;
@@ -108,6 +139,12 @@ export function GameHUD({
   onOpenStaffModal,
   onRequestStaffHelp,
   onRecoverOops,
+  onSetPrepGlutenFree,
+  onSetPrepDairyFree,
+  onSetPrepSafeFlour,
+  onSetPrepDairyFreeBase,
+  onSetPrepChocolateOption,
+  onVerifyCleanPan,
   onAdvanceToPour,
   onAdvanceToBake,
   onSetOvenTemp,
@@ -144,8 +181,11 @@ export function GameHUD({
   const [inscriptionInput, setInscriptionInput] = useState('');
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [dietaryExpanded, setDietaryExpanded] = useState(false);
 
   const order = snapshot.order;
+  const orderDietaryReq = order?.dietaryRequirement ?? 'standard';
+  const orderDietaryCode = getDietaryShortCode(orderDietaryReq);
   const recipe = RECIPES[order?.recipeId ?? snapshot.selectedRecipeId];
   const pastryNoun = getPastryShortNoun(recipe);
   const pastryVisualKind = getPastryVisualKind(recipe);
@@ -449,6 +489,7 @@ export function GameHUD({
                   type="button"
                   onClick={() => {
                     setRulesExpanded(false);
+                    setDietaryExpanded(false);
                     setTicketExpanded((v) => !v);
                   }}
                   aria-expanded={ticketExpanded}
@@ -471,6 +512,62 @@ export function GameHUD({
                   )}
                 </button>
 
+                {/* Tucked Gluten-Free / Dairy-Free / Safe-Cocoa Chip (Prep & Decorate interactive; subtle status in Pour/Bake — ZERO extra banners!) */}
+                {(snapshot.phase === 'PREP_MIX' ||
+                  snapshot.phase === 'DECORATE' ||
+                  snapshot.prepGlutenFree ||
+                  orderDietaryReq !== 'standard') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (snapshot.phase !== 'PREP_MIX' && snapshot.phase !== 'DECORATE') return;
+                      setTicketExpanded(false);
+                      setRulesExpanded(false);
+                      setDietaryExpanded((v) => !v);
+                    }}
+                    aria-expanded={dietaryExpanded}
+                    className={`min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl border shadow-sm text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      snapshot.phase === 'PREP_MIX' || snapshot.phase === 'DECORATE'
+                        ? 'cursor-pointer'
+                        : 'cursor-default'
+                    } ${
+                      snapshot.prepGlutenFree || orderDietaryReq !== 'standard'
+                        ? 'bg-[#254B41]/95 text-[#FFFBF5] border-[#C9B08A]'
+                        : 'bg-[#FFFBF5]/95 text-[#254B41] border-[#D8BFA0] hover:bg-[#F5E9D8]'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {snapshot.prepGlutenFree
+                        ? snapshot.prepDairyFree
+                          ? 'GF + DF'
+                          : 'GF'
+                        : orderDietaryCode
+                        ? `Need ${orderDietaryCode}`
+                        : 'Gluten-Free'}
+                    </span>
+                    {snapshot.prepGlutenFree &&
+                      order &&
+                      orderInvolvesChocolate(recipe, order.frostingId, order.toppings) &&
+                      isSafeCocoaOption(snapshot.prepChocolateOption) && (
+                        <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-extrabold">
+                          Safe-Cocoa
+                        </span>
+                      )}
+                    {snapshot.prepGlutenFree && snapshot.cleanPanVerified && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#D6F5E3]/20 text-[#D6F5E3] text-[10px] font-extrabold">
+                        Pan ✓
+                      </span>
+                    )}
+                    {(snapshot.phase === 'PREP_MIX' || snapshot.phase === 'DECORATE') &&
+                      (dietaryExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                      ))}
+                  </button>
+                )}
+
                 {/* Tucked Ref Photo Toggle Chip */}
                 {order.hasReferencePhoto && (
                   <button
@@ -489,6 +586,7 @@ export function GameHUD({
                     type="button"
                     onClick={() => {
                       setTicketExpanded(false);
+                      setDietaryExpanded(false);
                       setRulesExpanded((v) => !v);
                     }}
                     aria-expanded={rulesExpanded}
@@ -538,6 +636,189 @@ export function GameHUD({
                   </button>
                 )}
               </div>
+
+              {/* Tucked Gluten-Free / Dairy-Free / Safe-Cocoa Prep Popover */}
+              {dietaryExpanded &&
+                (snapshot.phase === 'PREP_MIX' || snapshot.phase === 'DECORATE') && (() => {
+                  const chocHint = getChocolateSwapHint(snapshot.prepChocolateOption, {
+                    glutenFree: snapshot.prepGlutenFree || orderDietaryReq !== 'standard',
+                    dairyFree: snapshot.prepDairyFree || orderDietaryReq === 'gf_df',
+                  });
+                  return (
+                    <div className="pointer-events-auto w-[min(312px,calc(100vw-1.5rem))] max-h-[62dvh] overflow-y-auto bg-[#FFFBF5]/98 backdrop-blur-md border border-[#D8BFA0] rounded-2xl shadow-xl p-3 space-y-2.5 text-xs text-[#2B1D16] z-20">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#EBDCC8]">
+                        <span className="font-extrabold text-[#254B41] flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-[#3B6D5F]" />
+                          Gluten-Free &amp; Safe-Cocoa Prep
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDietaryExpanded(false)}
+                          aria-label="Close dietary prep controls"
+                          className="w-7 h-7 rounded-lg hover:bg-[#F3E5D3] flex items-center justify-center text-[#7D6352] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {orderDietaryReq !== 'standard' && (
+                        <div className="text-[11px] font-semibold text-[#254B41]">
+                          Guest asked for {getDietaryRequirementLabel(orderDietaryReq)} + Clean Pan
+                        </div>
+                      )}
+
+                      {snapshot.phase === 'PREP_MIX' && (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-[#2B1D16]">Gluten-Free Flour</div>
+                              <div className="text-[10px] text-[#7D6352]">
+                                {SAFE_FLOURS[snapshot.prepSafeFlour].name} &amp; GF baking pwd
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onSetPrepGlutenFree(!snapshot.prepGlutenFree)}
+                              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                                snapshot.prepGlutenFree
+                                  ? 'bg-[#254B41] text-[#FFFBF5]'
+                                  : 'bg-[#F3E5D3] text-[#4A3224] hover:bg-[#E7D5BE]'
+                              }`}
+                            >
+                              {snapshot.prepGlutenFree ? 'GF On' : 'Off'}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1">
+                            {SAFE_FLOUR_ORDER.map((fid) => (
+                              <button
+                                key={fid}
+                                type="button"
+                                onClick={() => onSetPrepSafeFlour(fid)}
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                  snapshot.prepGlutenFree && snapshot.prepSafeFlour === fid
+                                    ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                    : 'bg-[#FAF2E6] text-[#4A3224] border-[#DFCBB0]'
+                                }`}
+                              >
+                                {SAFE_FLOURS[fid].shortLabel}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EFE3D2]">
+                            <div>
+                              <div className="font-bold text-[#2B1D16]">Dairy-Free / GF + DF</div>
+                              <div className="text-[10px] text-[#7D6352]">
+                                {DAIRY_FREE_BASES[snapshot.prepDairyFreeBase].name}, Coco Cream &amp; Plant Btr
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onSetPrepDairyFree(!snapshot.prepDairyFree)}
+                              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                                snapshot.prepDairyFree
+                                  ? 'bg-[#254B41] text-[#FFFBF5]'
+                                  : 'bg-[#F3E5D3] text-[#4A3224] hover:bg-[#E7D5BE]'
+                              }`}
+                            >
+                              {snapshot.prepDairyFree ? 'DF On' : 'Off'}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1">
+                            {DAIRY_FREE_BASE_ORDER.map((bid) => (
+                              <button
+                                key={bid}
+                                type="button"
+                                onClick={() => onSetPrepDairyFreeBase(bid)}
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                  snapshot.prepDairyFree && snapshot.prepDairyFreeBase === bid
+                                    ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                    : 'bg-[#FAF2E6] text-[#4A3224] border-[#DFCBB0]'
+                                }`}
+                              >
+                                {DAIRY_FREE_BASES[bid].shortLabel}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+
+                      {/* Chocolate Safety Selector (Prep & Decorate) */}
+                      <div className="pt-1 border-t border-[#EFE3D2] space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-bold text-[#2B1D16]">Chocolate Choice</span>
+                          {chocHint.severity !== 'safe' && (
+                            <button
+                              type="button"
+                              onClick={() => onSetPrepChocolateOption('pure_cocoa')}
+                              className="px-2 py-0.5 rounded bg-[#254B41] text-[#FFFBF5] text-[10px] font-bold cursor-pointer"
+                            >
+                              Use Safe Cocoa
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {CHOCOLATE_OPTION_ORDER.map((cid) => {
+                            const meta = CHOCOLATE_OPTIONS[cid];
+                            const active = snapshot.prepChocolateOption === cid;
+                            const isRisk = meta.tier === 'cross_contact_risk';
+                            const isDairy = meta.tier === 'dairy_lactose';
+                            return (
+                              <button
+                                key={cid}
+                                type="button"
+                                onClick={() => onSetPrepChocolateOption(cid)}
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                  active
+                                    ? isRisk
+                                      ? 'bg-[#9A3412] text-white border-[#7C2D12]'
+                                      : isDairy
+                                      ? 'bg-[#B45309] text-white border-[#92400E]'
+                                      : 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                    : 'bg-[#FAF2E6] text-[#4A3224] border-[#DFCBB0]'
+                                }`}
+                              >
+                                {meta.shortLabel}
+                                {isRisk ? ' · Risk' : isDairy ? ' · Dairy' : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div
+                          className={`text-[10px] leading-snug rounded-lg px-2 py-1.5 border ${
+                            chocHint.severity === 'risk'
+                              ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
+                              : chocHint.severity === 'dairy'
+                              ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                              : 'bg-[#EEF5EC] border-[#C5DEC9] text-[#1E4738]'
+                          }`}
+                        >
+                          {chocHint.message}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={snapshot.cleanPanVerified}
+                        onClick={onVerifyCleanPan}
+                        className={`w-full min-h-[38px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                          snapshot.cleanPanVerified
+                            ? 'bg-[#EDF3EF] text-[#254B41] border border-[#B9CEBF] cursor-default'
+                            : 'bg-[#254B41] hover:bg-[#1E3E35] text-[#FFFBF5] cursor-pointer'
+                        }`}
+                      >
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        <span>
+                          {snapshot.cleanPanVerified
+                            ? 'Clean Pan & Utensils Verified ✓'
+                            : 'Check Clean Pan & Utensils'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
               {/* Tucked Deduplicated Rules / Shift Event Popover */}
               {rulesExpanded && statusChips.length > 0 && (
@@ -589,6 +870,14 @@ export function GameHUD({
                       {order.targetTemp}°C · {order.bakingLabel.replace(' Baked', '')}
                     </span>
                   </div>
+                  {orderDietaryReq !== 'standard' && (
+                    <div className="flex items-center justify-between gap-2 text-[#254B41] font-semibold">
+                      <span className="text-[#5E4A3C]">Dietary</span>
+                      <span className="truncate">
+                        {getDietaryRequirementLabel(orderDietaryReq)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-[#7D6352]">Frosting</span>
                     <span className="flex items-center gap-1.5 font-semibold text-[#2B1D16]">
@@ -699,17 +988,30 @@ export function GameHUD({
               isLeftHanded ? 'flex-row-reverse' : ''
             }`}
           >
-            {/* Full recipe checklist on desktop; concise count badge on phone so bottom stays 1 sleek row */}
+            {/* Full recipe checklist on desktop (reflects GF/DF ingredient swaps live); concise count on phone */}
             <div className="hidden sm:flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
               <span className="font-semibold text-[#7D6352]">Recipe:</span>
               {recipe.ingredients.map((ingId) => {
                 const added = snapshot.ingredientsAdded.includes(ingId);
+                const disp = getDisplayIngredient(ingId, {
+                  glutenFree: snapshot.prepGlutenFree,
+                  dairyFree: snapshot.prepDairyFree,
+                  safeFlour: snapshot.prepSafeFlour,
+                  dairyFreeBase: snapshot.prepDairyFreeBase,
+                  chocolateOption: snapshot.prepChocolateOption,
+                });
                 return (
                   <span
                     key={ingId}
-                    className={`font-medium ${added ? 'text-[#1F8A5B] line-through' : 'text-[#2B1D16]'}`}
+                    className={`font-medium ${
+                      added
+                        ? 'text-[#1F8A5B] line-through'
+                        : disp.swappedFor !== 'none'
+                        ? 'text-[#254B41] font-semibold'
+                        : 'text-[#2B1D16]'
+                    }`}
                   >
-                    {INGREDIENTS[ingId].shortLabel}
+                    {disp.shortLabel}
                   </span>
                 );
               })}
@@ -739,6 +1041,23 @@ export function GameHUD({
                 {snapshot.allIngredientsAdded ? `${snapshot.smoothness}%` : 'Prep'}
               </span>
             </div>
+
+            {(snapshot.prepGlutenFree || orderDietaryReq !== 'standard') && (
+              <button
+                type="button"
+                disabled={snapshot.cleanPanVerified}
+                onClick={onVerifyCleanPan}
+                title="Verify clean pan & utensils to avoid gluten cross-contact"
+                className={`min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-all ${
+                  snapshot.cleanPanVerified
+                    ? 'bg-[#EDF3EF] text-[#254B41] border border-[#B9CEBF] cursor-default'
+                    : 'bg-[#254B41] hover:bg-[#1D3C34] text-[#FFFBF5] active:scale-[0.97] cursor-pointer'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{snapshot.cleanPanVerified ? 'Pan ✓' : 'Clean Pan'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1185,6 +1504,11 @@ export function GameHUD({
                       const f = FROSTINGS[fid];
                       const active = snapshot.activeTool === 'pipe' && snapshot.selectedFrosting === fid;
                       const isRequested = order?.frostingId === fid;
+                      const dietBadge = getFrostingDietaryBadge(fid, {
+                        glutenFree: snapshot.prepGlutenFree,
+                        dairyFree: snapshot.prepDairyFree,
+                        chocolateOption: snapshot.prepChocolateOption,
+                      });
                       return (
                         <button
                           key={fid}
@@ -1201,6 +1525,21 @@ export function GameHUD({
                             style={{ backgroundColor: f.color }}
                           />
                           <span>{f.name.split(' ')[0]}</span>
+                          {dietBadge && (
+                            <span
+                              className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${
+                                active
+                                  ? 'bg-white/20 text-white'
+                                  : dietBadge.tone === 'risk'
+                                  ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                  : dietBadge.tone === 'dairy'
+                                  ? 'bg-[#FEF3C7] text-[#92400E]'
+                                  : 'bg-[#E8F2EC] text-[#1E4738]'
+                              }`}
+                            >
+                              {dietBadge.label}
+                            </span>
+                          )}
                           {isRequested && !active && <span className="text-[#D94668]">★</span>}
                         </button>
                       );
@@ -1214,6 +1553,11 @@ export function GameHUD({
                         req && (order?.exactToppings ? placed === req.count : placed >= req.count)
                       );
                       const active = snapshot.activeTool === 'topping' && snapshot.selectedTopping === tid;
+                      const dietBadge = getToppingDietaryBadge(tid, {
+                        glutenFree: snapshot.prepGlutenFree,
+                        dairyFree: snapshot.prepDairyFree,
+                        chocolateOption: snapshot.prepChocolateOption,
+                      });
                       return (
                         <button
                           key={tid}
@@ -1236,6 +1580,21 @@ export function GameHUD({
                             style={{ backgroundColor: active ? '#FFFFFF' : def.color }}
                           />
                           <span>{def.shortName}</span>
+                          {dietBadge && (
+                            <span
+                              className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${
+                                active
+                                  ? 'bg-white/20 text-white'
+                                  : dietBadge.tone === 'risk'
+                                  ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                  : dietBadge.tone === 'dairy'
+                                  ? 'bg-[#FEF3C7] text-[#92400E]'
+                                  : 'bg-[#E8F2EC] text-[#1E4738]'
+                              }`}
+                            >
+                              {dietBadge.label}
+                            </span>
+                          )}
                           {req ? (
                             <span className="font-mono-num opacity-90">
                               {placed}/{req.count}
@@ -1257,6 +1616,11 @@ export function GameHUD({
                     const f = FROSTINGS[fid];
                     const active = snapshot.activeTool === 'pipe' && snapshot.selectedFrosting === fid;
                     const isRequested = order?.frostingId === fid;
+                    const dietBadge = getFrostingDietaryBadge(fid, {
+                      glutenFree: snapshot.prepGlutenFree,
+                      dairyFree: snapshot.prepDairyFree,
+                      chocolateOption: snapshot.prepChocolateOption,
+                    });
                     return (
                       <button
                         key={fid}
@@ -1276,6 +1640,21 @@ export function GameHUD({
                           style={{ backgroundColor: f.color }}
                         />
                         <span>{f.name.split(' ')[0]}</span>
+                        {dietBadge && (
+                          <span
+                            className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : dietBadge.tone === 'risk'
+                                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                : dietBadge.tone === 'dairy'
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'bg-[#E8F2EC] text-[#1E4738]'
+                            }`}
+                          >
+                            {dietBadge.label}
+                          </span>
+                        )}
                         {isRequested && !active && (
                           <span className="text-[#D94668]" title="Requested by customer">★</span>
                         )}
@@ -1406,6 +1785,11 @@ export function GameHUD({
                       req && (order?.exactToppings ? placed === req.count : placed >= req.count)
                     );
                     const active = snapshot.activeTool === 'topping' && snapshot.selectedTopping === tid;
+                    const dietBadge = getToppingDietaryBadge(tid, {
+                      glutenFree: snapshot.prepGlutenFree,
+                      dairyFree: snapshot.prepDairyFree,
+                      chocolateOption: snapshot.prepChocolateOption,
+                    });
                     return (
                       <button
                         key={tid}
@@ -1431,6 +1815,21 @@ export function GameHUD({
                           style={{ backgroundColor: active ? '#FFFFFF' : def.color }}
                         />
                         <span>{def.shortName}</span>
+                        {dietBadge && (
+                          <span
+                            className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : dietBadge.tone === 'risk'
+                                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                : dietBadge.tone === 'dairy'
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'bg-[#E8F2EC] text-[#1E4738]'
+                            }`}
+                          >
+                            {dietBadge.label}
+                          </span>
+                        )}
                         {req ? (
                           <span className="font-mono-num opacity-90">
                             {placed}/{req.count}

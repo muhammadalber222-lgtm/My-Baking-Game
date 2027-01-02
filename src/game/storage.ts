@@ -13,6 +13,14 @@ import {
   STAFF_ROLE_ORDER,
   createDefaultStaff,
 } from './petsAndStaff';
+import {
+  CHOCOLATE_OPTION_ORDER,
+  DAIRY_FREE_BASE_ORDER,
+  DEFAULT_UNLOCKED_GF_RECIPES,
+  GF_SPECIALTY_RECIPE_IDS,
+  SAFE_FLOUR_ORDER,
+  createDefaultDietaryPrefs,
+} from './dietary';
 import { RECIPE_ORDER } from './recipes';
 import {
   AudioMode,
@@ -203,6 +211,7 @@ function createDefaultSave(): SaveData {
       'sugar_cookies',
       'red_velvet',
       'lemon_meringue',
+      ...DEFAULT_UNLOCKED_GF_RECIPES,
     ],
     upgrades: {
       mixerLevel: 1,
@@ -255,6 +264,12 @@ function createDefaultSave(): SaveData {
     staff: createDefaultStaff(),
     chefAutoHelpPets: true,
     dailyReport: createDailyProgressReport(today),
+    dietaryPrefs: createDefaultDietaryPrefs(),
+    unlockedGfRecipes: [...DEFAULT_UNLOCKED_GF_RECIPES],
+    gfOrdersServed: 0,
+    gfDfOrdersServed: 0,
+    gfPerfectSafeStreak: 0,
+    safeCocoaOrdersServed: 0,
   };
 }
 
@@ -463,6 +478,51 @@ export function loadSaveData(): SaveData {
       chefAutoHelpPets:
         typeof parsed.chefAutoHelpPets === 'boolean' ? parsed.chefAutoHelpPets : true,
       dailyReport: ensureCurrentDailyReport(parsed.dailyReport),
+      dietaryPrefs: (() => {
+        const rawPrefs = isPlainObject(parsed.dietaryPrefs) ? parsed.dietaryPrefs : null;
+        const safeFlour =
+          typeof rawPrefs?.safeFlour === 'string' &&
+          SAFE_FLOUR_ORDER.includes(rawPrefs.safeFlour as (typeof SAFE_FLOUR_ORDER)[number])
+            ? (rawPrefs.safeFlour as (typeof SAFE_FLOUR_ORDER)[number])
+            : 'almond';
+        const dairyFreeBase =
+          typeof rawPrefs?.dairyFreeBase === 'string' &&
+          DAIRY_FREE_BASE_ORDER.includes(
+            rawPrefs.dairyFreeBase as (typeof DAIRY_FREE_BASE_ORDER)[number]
+          )
+            ? (rawPrefs.dairyFreeBase as (typeof DAIRY_FREE_BASE_ORDER)[number])
+            : 'oat_milk';
+        const chocolateOption =
+          typeof rawPrefs?.chocolateOption === 'string' &&
+          CHOCOLATE_OPTION_ORDER.includes(
+            rawPrefs.chocolateOption as (typeof CHOCOLATE_OPTION_ORDER)[number]
+          )
+            ? (rawPrefs.chocolateOption as (typeof CHOCOLATE_OPTION_ORDER)[number])
+            : 'pure_cocoa';
+        return {
+          glutenFree: Boolean(rawPrefs?.glutenFree),
+          dairyFree: Boolean(rawPrefs?.dairyFree),
+          safeFlour,
+          dairyFreeBase,
+          chocolateOption,
+        };
+      })(),
+      unlockedGfRecipes: Array.from(
+        new Set<RecipeId>([
+          ...DEFAULT_UNLOCKED_GF_RECIPES,
+          ...unlocked.filter((r) => GF_SPECIALTY_RECIPE_IDS.includes(r)),
+          ...(Array.isArray(parsed.unlockedGfRecipes)
+            ? parsed.unlockedGfRecipes.filter(
+                (r): r is RecipeId =>
+                  typeof r === 'string' && GF_SPECIALTY_RECIPE_IDS.includes(r as RecipeId)
+              )
+            : []),
+        ])
+      ),
+      gfOrdersServed: safeNonNegInt(parsed.gfOrdersServed, 0),
+      gfDfOrdersServed: safeNonNegInt(parsed.gfDfOrdersServed, 0),
+      gfPerfectSafeStreak: safeNonNegInt(parsed.gfPerfectSafeStreak, 0),
+      safeCocoaOrdersServed: safeNonNegInt(parsed.safeCocoaOrdersServed, 0),
     };
   } catch {
     return createDefaultSave();

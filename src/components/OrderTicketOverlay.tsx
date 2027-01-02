@@ -1,5 +1,11 @@
 import { useRef } from 'react';
-import { ArrowRight, Coins, Crown, Flame, PenLine, Sparkles, Truck, Zap } from 'lucide-react';
+import { ArrowRight, Coins, Crown, Flame, PenLine, ShieldCheck, Sparkles, Truck, Zap } from 'lucide-react';
+import {
+  getDietaryRequirementLabel,
+  getDietaryShortCode,
+  isSafeCocoaRecipe,
+  orderInvolvesChocolate,
+} from '../game/dietary';
 import { SHIFT_EVENTS } from '../game/extras';
 import { dedupeLabels } from '../game/nameManager';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
@@ -222,6 +228,46 @@ export function OrderTicketOverlay({
               </div>
             </div>
           </div>
+
+          {order.dietaryRequirement && order.dietaryRequirement !== 'standard' && (
+            <div className="pt-2.5 border-t border-[#E6D5C0] space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#254B41]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#3B6D5F] shrink-0" />
+                  <span>Dietary Request</span>
+                </span>
+                <div className="flex items-center gap-1 flex-wrap justify-end">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#E8F2EC] border border-[#9FC1B0] text-[10px] font-extrabold text-[#1E4738]">
+                    {getDietaryShortCode(order.dietaryRequirement)}
+                  </span>
+                  {(isSafeCocoaRecipe(recipe) ||
+                    orderInvolvesChocolate(recipe, order.frostingId, order.toppings)) && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#F5E8DA] border border-[#D4B494] text-[10px] font-extrabold text-[#4E2A1A]">
+                      Safe-Cocoa
+                    </span>
+                  )}
+                  <span className="font-bold text-[#254B41]">
+                    Clean Pan ({order.dietaryRequirement === 'gf_df' ? '+24c' : '+18c'})
+                  </span>
+                </div>
+              </div>
+              {(isSafeCocoaRecipe(recipe) ||
+                orderInvolvesChocolate(recipe, order.frostingId, order.toppings)) && (
+                <div className="text-[11px] text-[#5C4436]">
+                  Use <span className="font-semibold text-[#254B41]">Pure Cocoa</span> or{' '}
+                  <span className="font-semibold text-[#254B41]">Cert. GF Dark Choc</span> (+6c Safe-Cocoa bonus; avoid milk/white or malt chocolate).
+                </div>
+              )}
+              {!(
+                isSafeCocoaRecipe(recipe) ||
+                orderInvolvesChocolate(recipe, order.frostingId, order.toppings)
+              ) && (
+                <div className="text-[11px] text-[#5C4436]">
+                  {getDietaryRequirementLabel(order.dietaryRequirement)} · Safe flour &amp; clean pan utensils
+                </div>
+              )}
+            </div>
+          )}
 
           {order.requestedInscription && (
             <div className="pt-2.5 border-t border-[#E6D5C0] flex items-center justify-between gap-2 text-xs">

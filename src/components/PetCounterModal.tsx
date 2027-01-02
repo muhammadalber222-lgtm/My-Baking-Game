@@ -187,7 +187,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                 Paw &amp; Pet Patisserie
               </h2>
               <p className="text-[11px] font-bold text-[#E6DFC8] truncate">
-                100% Pet-Safe Counter · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
+                Grain-Free · Cocoa &amp; Xylitol-Free · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
               </p>
             </div>
           </div>

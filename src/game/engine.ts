@@ -45,6 +45,12 @@ import {
   getStaffChatDialogue,
 } from './petsAndStaff';
 import {
+  GF_SPECIALTY_RECIPE_IDS,
+  evaluateDietaryPrep,
+  getDietaryRequirementLabel,
+  orderInvolvesChocolate,
+} from './dietary';
+import {
   assignUniqueCustomerIdentity,
   cleanQuoteRedundancy,
 } from './nameManager';
@@ -53,11 +59,15 @@ import { BAKERY_THEMES, THEME_ORDER } from './themes';
 import {
   ActiveOopsEvent,
   CakeInscription,
+  ChocolateOptionId,
   CustomerOrder,
   CustomerReviewEntry,
   DailyProgressReport,
+  DairyFreeBaseId,
   DialogueMessage,
+  DietaryRequirement,
   DragItem,
+  SafeFlourId,
   FrostingDot,
   FrostingId,
   GameMode,
@@ -260,6 +270,12 @@ export class BakingGameEngine {
   private pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
   private customHint = '';
   private customHintTimer = 0;
+  private prepGlutenFree = false;
+  private prepDairyFree = false;
+  private cleanPanVerified = false;
+  private prepSafeFlour: SafeFlourId = 'almond';
+  private prepDairyFreeBase: DairyFreeBaseId = 'oat_milk';
+  private prepChocolateOption: ChocolateOptionId = 'pure_cocoa';
 
   // Pour
   private pourBowl: DragItem = {
@@ -713,6 +729,13 @@ export class BakingGameEngine {
 
     const preferred = useSelectedRecipe ? this.selectedRecipeId : null;
     this.shiftEvent = this.rollShiftEvent(targetStage, false);
+    const savedDietaryPrefs = this.save.dietaryPrefs ?? { glutenFree: false, dairyFree: false };
+    const requestedFromMenu =
+      useSelectedRecipe && savedDietaryPrefs.glutenFree
+        ? savedDietaryPrefs.dairyFree
+          ? ('gf_df' as const)
+          : ('gluten_free' as const)
+        : undefined;
     this.order = generateCustomerOrder(
       this.save.unlockedRecipes,
       preferred,
@@ -723,6 +746,8 @@ export class BakingGameEngine {
       {
         forceMysteryVip: Boolean(nextUp?.isVip),
         excludeNames: this.getActiveCustomerNames(),
+        dietaryOverride: requestedFromMenu,
+        preferDairyFree: savedDietaryPrefs.dairyFree,
       }
     );
     this.order.shiftEvent = this.shiftEvent;
@@ -966,6 +991,14 @@ export class BakingGameEngine {
           'Anniversary surprise! Please rush this fresh order straight to our door!',
         ];
 
+    const callRecipeDef = RECIPES[recipeId];
+    let callDietary: DietaryRequirement = 'standard';
+    if (callRecipeDef.isGlutenFreeSpecialty) {
+      callDietary = Math.random() < 0.55 ? 'gf_df' : 'gluten_free';
+    } else if (Math.random() < 0.28) {
+      callDietary = Math.random() < 0.5 ? 'gf_df' : 'gluten_free';
+    }
+
     const ringMaxSec = CALL_RING_DURATION_SEC;
     this.snoozedCall = null;
     this.phoneSnoozeTimer = 0;
@@ -986,6 +1019,7 @@ export class BakingGameEngine {
       ringMaxSec,
       attemptNumber: 1,
       snoozeCount: 0,
+      dietaryRequirement: callDietary,
     };
     this.phoneRingCount = 1;
     this.phoneRingRepeatTimer = 4.6;
@@ -1116,6 +1150,7 @@ export class BakingGameEngine {
         hasReferencePhotoOverride: call.hasReferencePhoto,
         requestedInscriptionOverride: call.requestedInscription,
         excludeNames: this.getActiveCustomerNames(),
+        dietaryOverride: call.dietaryRequirement,
       }
     );
     this.selectedRecipeId = this.order.recipeId;
@@ -1565,10 +1600,137 @@ export class BakingGameEngine {
     }
 
     const recipe = RECIPES[this.order.recipeId];
+    const savedPrefs = this.save.dietaryPrefs ?? {
+      glutenFree: false,
+      dairyFree: false,
+      safeFlour: 'almond' as SafeFlourId,
+      dairyFreeBase: 'oat_milk' as DairyFreeBaseId,
+      chocolateOption: 'pure_cocoa' as ChocolateOptionId,
+    };
+    this.prepGlutenFree = Boolean(savedPrefs.glutenFree || recipe.isGlutenFreeSpecialty);
+    this.prepDairyFree = Boolean(savedPrefs.dairyFree);
+    this.prepSafeFlour = savedPrefs.safeFlour ?? 'almond';
+    this.prepDairyFreeBase = savedPrefs.dairyFreeBase ?? 'oat_milk';
+    this.prepChocolateOption = savedPrefs.chocolateOption ?? 'pure_cocoa';
+    this.cleanPanVerified = false;
+    const dietaryReq = this.order.dietaryRequirement ?? 'standard';
+    const dietaryTag =
+      dietaryReq !== 'standard' ? ` (${getDietaryRequirementLabel(dietaryReq)})` : '';
     const reply = this.order.isPhoneDelivery
-      ? `Right away, ${this.order.customer.name}! Your express ${recipe.name} delivery is going straight into our kitchen!`
-      : `Welcome, ${this.order.customer.name}! I'll bake your ${recipe.name} fresh and golden right away!`;
+      ? `Right away, ${this.order.customer.name}! Your express ${recipe.name}${dietaryTag} delivery is going straight into our kitchen!`
+      : `Welcome, ${this.order.customer.name}! I'll bake your ${recipe.name}${dietaryTag} fresh and golden right away!`;
     this.sayDialogue('Head Chef', 'chef', reply, 'happy', 4.6);
+    this.emitSnapshot(true);
+  }
+
+  public setPrepGlutenFree(enabled: boolean): void {
+    sound.playClick();
+    this.prepGlutenFree = enabled;
+    if (!enabled) {
+      this.cleanPanVerified = false;
+    }
+    this.save = {
+      ...this.save,
+      dietaryPrefs: {
+        ...(this.save.dietaryPrefs ?? {}),
+        glutenFree: enabled,
+        dairyFree: this.prepDairyFree,
+        safeFlour: this.prepSafeFlour,
+        dairyFreeBase: this.prepDairyFreeBase,
+        chocolateOption: this.prepChocolateOption,
+      },
+    };
+    this.onSaveChange(this.save);
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 20, 10, enabled ? '#3B6D5F' : '#D99B26');
+    this.emitSnapshot(true);
+  }
+
+  public setPrepDairyFree(enabled: boolean): void {
+    sound.playClick();
+    this.prepDairyFree = enabled;
+    this.save = {
+      ...this.save,
+      dietaryPrefs: {
+        ...(this.save.dietaryPrefs ?? {}),
+        glutenFree: this.prepGlutenFree,
+        dairyFree: enabled,
+        safeFlour: this.prepSafeFlour,
+        dairyFreeBase: this.prepDairyFreeBase,
+        chocolateOption: this.prepChocolateOption,
+      },
+    };
+    this.onSaveChange(this.save);
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 20, 10, enabled ? '#52795F' : '#D99B26');
+    this.emitSnapshot(true);
+  }
+
+  public setPrepSafeFlour(flour: SafeFlourId): void {
+    sound.playClick();
+    this.prepSafeFlour = flour;
+    this.prepGlutenFree = true;
+    this.save = {
+      ...this.save,
+      dietaryPrefs: {
+        ...(this.save.dietaryPrefs ?? {}),
+        glutenFree: true,
+        dairyFree: this.prepDairyFree,
+        safeFlour: flour,
+        dairyFreeBase: this.prepDairyFreeBase,
+        chocolateOption: this.prepChocolateOption,
+      },
+    };
+    this.onSaveChange(this.save);
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 20, 8, '#3B6D5F');
+    this.emitSnapshot(true);
+  }
+
+  public setPrepDairyFreeBase(base: DairyFreeBaseId): void {
+    sound.playClick();
+    this.prepDairyFreeBase = base;
+    this.prepDairyFree = true;
+    this.save = {
+      ...this.save,
+      dietaryPrefs: {
+        ...(this.save.dietaryPrefs ?? {}),
+        glutenFree: this.prepGlutenFree,
+        dairyFree: true,
+        safeFlour: this.prepSafeFlour,
+        dairyFreeBase: base,
+        chocolateOption: this.prepChocolateOption,
+      },
+    };
+    this.onSaveChange(this.save);
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 20, 8, '#52795F');
+    this.emitSnapshot(true);
+  }
+
+  public setPrepChocolateOption(option: ChocolateOptionId): void {
+    sound.playClick();
+    this.prepChocolateOption = option;
+    this.save = {
+      ...this.save,
+      dietaryPrefs: {
+        ...(this.save.dietaryPrefs ?? {}),
+        glutenFree: this.prepGlutenFree,
+        dairyFree: this.prepDairyFree,
+        safeFlour: this.prepSafeFlour,
+        dairyFreeBase: this.prepDairyFreeBase,
+        chocolateOption: option,
+      },
+    };
+    this.onSaveChange(this.save);
+    const isSafe = option === 'pure_cocoa' || option === 'cert_gf_dark';
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 20, 8, isSafe ? '#3B6D5F' : '#D97706');
+    this.emitSnapshot(true);
+  }
+
+  public verifyCleanPanStation(): void {
+    if (this.cleanPanVerified) return;
+    sound.playCatchGood();
+    triggerHaptic('light');
+    this.cleanPanVerified = true;
+    this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y, 18, '#6DA38D');
+    this.spawnSceneBubble(BOWL_CENTER.x, BOWL_CENTER.y - 96, 'Clean Pan Verified ✓', 'happy', 2.0);
     this.emitSnapshot(true);
   }
 
@@ -2300,6 +2462,26 @@ export class BakingGameEngine {
       highestStageUnlocked: nextHighestStage,
       venueId: nextVenueId,
       unlockedRecipes: nextUnlockedRecipes,
+      unlockedGfRecipes: Array.from(
+        new Set<RecipeId>([
+          ...(this.save.unlockedGfRecipes ?? []),
+          ...nextUnlockedRecipes.filter((id) => GF_SPECIALTY_RECIPE_IDS.includes(id)),
+        ])
+      ),
+      gfOrdersServed:
+        (this.save.gfOrdersServed ?? 0) +
+        (this.prepGlutenFree || (this.order.dietaryRequirement ?? 'standard') !== 'standard' ? 1 : 0),
+      gfDfOrdersServed:
+        (this.save.gfDfOrdersServed ?? 0) +
+        (this.prepGlutenFree && this.prepDairyFree ? 1 : 0),
+      gfPerfectSafeStreak:
+        (this.order.dietaryRequirement ?? 'standard') !== 'standard'
+          ? score.dietaryMatched
+            ? (this.save.gfPerfectSafeStreak ?? 0) + 1
+            : 0
+          : this.save.gfPerfectSafeStreak ?? 0,
+      safeCocoaOrdersServed:
+        (this.save.safeCocoaOrdersServed ?? 0) + (score.safeCocoaUsed ? 1 : 0),
       stageStars:
         this.gameMode === 'career'
           ? {
@@ -4650,6 +4832,12 @@ export class BakingGameEngine {
       pointerDown: this.pointerDown,
       score: this.score,
       particles: this.particles,
+      prepGlutenFree: this.prepGlutenFree,
+      prepDairyFree: this.prepDairyFree,
+      cleanPanVerified: this.cleanPanVerified,
+      prepSafeFlour: this.prepSafeFlour,
+      prepDairyFreeBase: this.prepDairyFreeBase,
+      prepChocolateOption: this.prepChocolateOption,
     };
 
     renderGame(ctx, state);
@@ -4815,11 +5003,32 @@ export class BakingGameEngine {
     const beatRushTimer = hasRush && (this.rushTimeLeftSec ?? 0) > 0;
     const speedScoreBoost = beatRushTimer ? 4 : 0;
 
+    // Gluten-Free / Dairy-Free & Chocolate Safety Evaluation (gentle swap guidance!)
+    const dietaryRequested = order.dietaryRequirement ?? 'standard';
+    const hasChocolateInBake =
+      orderInvolvesChocolate(recipe, order.frostingId, order.toppings) ||
+      this.selectedFrosting === 'chocolate' ||
+      this.placedToppings.some((t) => t.id === 'choco_chips');
+    const dietaryEval = evaluateDietaryPrep(
+      dietaryRequested,
+      this.prepGlutenFree,
+      this.prepDairyFree,
+      this.cleanPanVerified,
+      order.customer.name,
+      {
+        hasChocolate: hasChocolateInBake,
+        chocolateOption: this.prepChocolateOption,
+      }
+    );
+
     // Weighted Total Score
     const rawTotal = Math.round(
       mixingPct * 0.22 + bakingPct * 0.34 + frostingPct * 0.24 + toppingsPct * 0.2
     );
-    const totalPct = Math.max(0, Math.min(100, rawTotal + speedScoreBoost + inscriptionScoreBoost));
+    const totalPct = Math.max(
+      0,
+      Math.min(100, rawTotal + speedScoreBoost + inscriptionScoreBoost + dietaryEval.scoreDelta)
+    );
 
     const baseStars =
       bakingStatus === 'Burnt'
@@ -4847,12 +5056,13 @@ export class BakingGameEngine {
     const expressBonusCoins =
       order.isPhoneDelivery && stars >= 3 ? (order.expressBonusCoins ?? 28) : 0;
 
-    // Add-on Bonuses: Golden Crust, Ingredient Grab, Rush Hour 2x Tips, Oops Recovery, Secret Recipe, Inscription & Photo Match, Staff!
+    // Add-on Bonuses: Golden Crust, Ingredient Grab, Rush Hour 2x Tips, Oops Recovery, Secret Recipe, Inscription, Photo Match, Dietary Safe, Staff!
     const goldenCrustCoins = this.goldenCrustEarned ? 12 : 0;
     const grabBonusCoins = this.grabBonusCoins;
     const oopsRecoveryCoins = this.oopsRecoveryCoins;
     const secretBonusCoins = matchedSecret ? matchedSecret.bonusCoins : 0;
     const inscriptionBonusCoins = inscriptionMatched ? 15 : 0;
+    const dietaryBonusCoins = stars >= 3 ? dietaryEval.bonusCoins : 0;
     const photoMatchBonusCoins =
       order.hasReferencePhoto &&
       frostingColorMatch &&
@@ -4881,6 +5091,7 @@ export class BakingGameEngine {
         oopsRecoveryCoins +
         secretBonusCoins +
         inscriptionBonusCoins +
+        dietaryBonusCoins +
         photoMatchBonusCoins +
         salesmanAutoTip +
         rushHourBonusCoins) *
@@ -5108,6 +5319,12 @@ export class BakingGameEngine {
       inscriptionMatched,
       inscriptionBonusCoins,
       photoMatchBonusCoins,
+      dietaryRequested,
+      dietaryMatched: dietaryEval.matched,
+      dietaryBonusCoins,
+      dietarySummaryLabel: dietaryEval.summaryLabel,
+      dietaryFeedback: dietaryEval.gentleFeedback,
+      safeCocoaUsed: dietaryEval.usedSafeCocoa,
       vipBonusStar: vipBonusEarned,
       vipDoubleCoins: vipBonusEarned,
       comboMultiplier: 1,
@@ -5240,6 +5457,12 @@ export class BakingGameEngine {
       allIngredientsAdded,
       whiskActive: this.activeDrag === this.whisk,
       smoothness: Math.round(this.smoothness),
+      prepGlutenFree: this.prepGlutenFree,
+      prepDairyFree: this.prepDairyFree,
+      cleanPanVerified: this.cleanPanVerified,
+      prepSafeFlour: this.prepSafeFlour,
+      prepDairyFreeBase: this.prepDairyFreeBase,
+      prepChocolateOption: this.prepChocolateOption,
       pourProgress: Math.round(this.pourProgress),
       panInOven: this.panInOven,
       ovenDoorClosed: this.ovenDoorClosed,

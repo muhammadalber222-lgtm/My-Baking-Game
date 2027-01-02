@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, Timer, Zap } from 'lucide-react';
 import { sound } from '../game/audio';
+import { DietaryRequirement } from '../game/types';
 
 interface FallingItem {
   id: number;
@@ -21,23 +22,67 @@ const GOOD_POOL = [
   { label: 'Cocoa', emoji: '🍫' },
 ];
 
+const GOOD_POOL_GF = [
+  { label: 'Almond Flour', emoji: '🌰' },
+  { label: 'Rice Flour', emoji: '🍚' },
+  { label: 'GF Oat Flour', emoji: '🥣' },
+  { label: 'Pure Cocoa', emoji: '🍫' },
+  { label: 'GF Dark Choc', emoji: '🍫' },
+  { label: 'Berries', emoji: '🍓' },
+];
+
+const GOOD_POOL_GF_DF = [
+  { label: 'Almond Flour', emoji: '🌰' },
+  { label: 'Oat Milk', emoji: '🥛' },
+  { label: 'Coco Cream', emoji: '🥥' },
+  { label: 'Plant Butter', emoji: '🧈' },
+  { label: 'Pure Cocoa', emoji: '🍫' },
+  { label: 'GF Dark Choc', emoji: '🍫' },
+];
+
 const BAD_POOL = [
   { label: 'Chili!', emoji: '🌶️' },
   { label: 'Onion!', emoji: '🧅' },
   { label: 'Tin Can', emoji: '🥫' },
 ];
 
+const BAD_POOL_GF = [
+  { label: 'Wheat!', emoji: '🥖' },
+  { label: 'Malt Choc!', emoji: '⚠️' },
+  { label: 'Onion!', emoji: '🧅' },
+];
+
+const BAD_POOL_GF_DF = [
+  { label: 'Wheat!', emoji: '🥖' },
+  { label: 'Malt Choc!', emoji: '⚠️' },
+  { label: 'Milk Choc!', emoji: '🥛' },
+];
+
 interface IngredientGrabOverlayProps {
   recipeName: string;
+  dietaryRequirement?: DietaryRequirement;
   isPaused?: boolean;
   onComplete: (caughtCount: number, wrongTaps: number) => void;
 }
 
 export const IngredientGrabOverlay: React.FC<IngredientGrabOverlayProps> = ({
   recipeName,
+  dietaryRequirement = 'standard',
   isPaused = false,
   onComplete,
 }) => {
+  const goodPool =
+    dietaryRequirement === 'gf_df'
+      ? GOOD_POOL_GF_DF
+      : dietaryRequirement === 'gluten_free'
+      ? GOOD_POOL_GF
+      : GOOD_POOL;
+  const badPool =
+    dietaryRequirement === 'gf_df'
+      ? BAD_POOL_GF_DF
+      : dietaryRequirement === 'gluten_free'
+      ? BAD_POOL_GF
+      : BAD_POOL;
   const DURATION = 5.0;
   const [timeLeft, setTimeLeft] = useState(DURATION);
   const [caught, setCaught] = useState(0);
@@ -60,8 +105,8 @@ export const IngredientGrabOverlay: React.FC<IngredientGrabOverlayProps> = ({
     const seeded: FallingItem[] = Array.from({ length: 4 }).map((_, idx) => {
       const good = idx !== 2;
       const pick = good
-        ? GOOD_POOL[Math.floor(Math.random() * GOOD_POOL.length)]
-        : BAD_POOL[Math.floor(Math.random() * BAD_POOL.length)];
+        ? goodPool[Math.floor(Math.random() * goodPool.length)]
+        : badPool[Math.floor(Math.random() * badPool.length)];
       return {
         id: nextIdRef.current++,
         label: pick.label,
@@ -105,8 +150,8 @@ export const IngredientGrabOverlay: React.FC<IngredientGrabOverlayProps> = ({
         if (shouldSpawn && moved.length < 8) {
           const good = Math.random() < 0.72;
           const pick = good
-            ? GOOD_POOL[Math.floor(Math.random() * GOOD_POOL.length)]
-            : BAD_POOL[Math.floor(Math.random() * BAD_POOL.length)];
+            ? goodPool[Math.floor(Math.random() * goodPool.length)]
+            : badPool[Math.floor(Math.random() * badPool.length)];
           moved.push({
             id: nextIdRef.current++,
             label: pick.label,
@@ -132,7 +177,7 @@ export const IngredientGrabOverlay: React.FC<IngredientGrabOverlayProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [onComplete]);
+  }, [onComplete, goodPool, badPool]);
 
   const handleTap = (item: FallingItem) => {
     if (finishedRef.current || pausedRef.current) return;

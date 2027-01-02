@@ -1,13 +1,17 @@
+import { getDisplayIngredient } from './dietary';
 import { PET_RECIPES } from './petsAndStaff';
 import { FROSTINGS, INGREDIENTS, TOPPINGS, TOPPING_ORDER } from './recipes';
 import { BAKERY_THEMES, BakeryThemeDef } from './themes';
 import {
   BakeryThemeId,
   CakeInscription,
+  ChocolateOptionId,
   CounterStyleId,
   CustomerOrder,
   CustomerProfile,
+  DairyFreeBaseId,
   DragItem,
+  SafeFlourId,
   FestivalId,
   FrostingDot,
   FrostingId,
@@ -79,6 +83,12 @@ export interface RenderState {
   batterAngle: number;
   eggCrackEffect: { active: boolean; progress: number; x: number; y: number };
   pourStreamEffect: { active: boolean; color: string; x: number; y: number; timer: number };
+  prepGlutenFree?: boolean;
+  prepDairyFree?: boolean;
+  cleanPanVerified?: boolean;
+  prepSafeFlour?: SafeFlourId;
+  prepDairyFreeBase?: DairyFreeBaseId;
+  prepChocolateOption?: ChocolateOptionId;
   // Pour
   pourBowl: DragItem;
   pourProgress: number; // 0..100
@@ -4080,12 +4090,16 @@ function drawPrepMixScene(ctx: CanvasRenderingContext2D, state: RenderState): vo
     ctx.restore();
   }
 
-  // Clean silicone pastry mat under mixing bowl
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+  // Clean silicone pastry mat under mixing bowl (subtle botanical-sage edge when Clean Pan is verified)
+  ctx.fillStyle = state.cleanPanVerified
+    ? 'rgba(244, 249, 245, 0.78)'
+    : 'rgba(255, 255, 255, 0.62)';
   roundRectPath(ctx, bx - 196, by - 88, 392, 212, 24);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = state.cleanPanVerified
+    ? 'rgba(47, 107, 87, 0.62)'
+    : 'rgba(148, 163, 184, 0.45)';
+  ctx.lineWidth = state.cleanPanVerified ? 3 : 2.5;
   ctx.stroke();
 
   // Bowl drop shadow
@@ -4348,11 +4362,19 @@ function drawPrepMixScene(ctx: CanvasRenderingContext2D, state: RenderState): vo
     return aMoving - bMoving;
   });
 
+  const dietaryPrefs = {
+    glutenFree: Boolean(state.prepGlutenFree),
+    dairyFree: Boolean(state.prepDairyFree),
+    safeFlour: state.prepSafeFlour ?? ('almond' as SafeFlourId),
+    dairyFreeBase: state.prepDairyFreeBase ?? ('oat_milk' as DairyFreeBaseId),
+    chocolateOption: state.prepChocolateOption ?? ('pure_cocoa' as ChocolateOptionId),
+  };
+
   sortedIngredients.forEach((item) => {
     const id = item.id as IngredientId;
     const isRequired = required.includes(id);
     const isAdded = state.ingredientsAdded.includes(id);
-    drawIngredientSprite(ctx, item, isRequired, isAdded, state.time);
+    drawIngredientSprite(ctx, item, isRequired, isAdded, state.time, dietaryPrefs);
   });
 
   // Draw Whisk (highlights warmly when all ingredients are added)
@@ -4364,10 +4386,17 @@ function drawIngredientSprite(
   item: DragItem,
   isRequired: boolean,
   isAdded: boolean,
-  time: number
+  time: number,
+  dietaryPrefs: {
+    glutenFree: boolean;
+    dairyFree: boolean;
+    safeFlour: SafeFlourId;
+    dairyFreeBase: DairyFreeBaseId;
+    chocolateOption: ChocolateOptionId;
+  }
 ): void {
   const id = item.id as IngredientId;
-  const def = INGREDIENTS[id];
+  const def = getDisplayIngredient(id, dietaryPrefs);
 
   ctx.save();
   ctx.translate(item.x, item.y);
@@ -4392,21 +4421,22 @@ function drawIngredientSprite(
   ctx.globalAlpha = isAdded ? 0.42 : 1;
 
   if (id === 'flour') {
-    // Kraft paper flour bag
-    ctx.fillStyle = '#E8D2B5';
+    // Kraft paper flour bag (Almond-Rice GF Blend when Gluten-Free is active)
+    ctx.fillStyle = dietaryPrefs.glutenFree ? '#E5DEC7' : '#E8D2B5';
     roundRectPath(ctx, -34, -44, 68, 78, 12);
     ctx.fill();
-    ctx.fillStyle = '#D5BA96';
+    ctx.fillStyle = dietaryPrefs.glutenFree ? '#CFC5A7' : '#D5BA96';
     roundRectPath(ctx, -30, -52, 60, 16, 5);
     ctx.fill();
-    // Red patisserie label band
-    ctx.fillStyle = '#C9684B';
-    roundRectPath(ctx, -26, -16, 52, 28, 6);
+    ctx.fillStyle = dietaryPrefs.glutenFree ? '#254B41' : '#C9684B';
+    roundRectPath(ctx, -28, -16, 56, 28, 6);
     ctx.fill();
     ctx.fillStyle = '#FFF9F0';
-    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.font = dietaryPrefs.glutenFree
+      ? '700 8.5px "Plus Jakarta Sans", sans-serif'
+      : '700 12px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('FLOUR', 0, 2);
+    ctx.fillText(dietaryPrefs.glutenFree ? def.canvasBadge : 'FLOUR', 0, 2);
   } else if (id === 'eggs') {
     // Cozy carton holding 2 farm eggs
     ctx.fillStyle = '#D8B78E';
@@ -4443,28 +4473,28 @@ function drawIngredientSprite(
     ctx.textAlign = 'center';
     ctx.fillText('SUGAR', 0, 6);
   } else if (id === 'milk') {
-    // Classic milk carton
-    ctx.fillStyle = '#F7FBFF';
+    // Classic milk carton (Oat / Almond Milk when Dairy-Free is active)
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#F9F4E8' : '#F7FBFF';
     roundRectPath(ctx, -27, -34, 54, 68, 6);
     ctx.fill();
-    // Blue top gable
-    ctx.fillStyle = '#4A8BC2';
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#4E7A5D' : '#4A8BC2';
     ctx.beginPath();
     ctx.moveTo(-27, -34);
     ctx.lineTo(0, -56);
     ctx.lineTo(27, -34);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#366FA1';
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#395E47' : '#366FA1';
     roundRectPath(ctx, -18, -60, 36, 9, 3);
     ctx.fill();
-    // Blue stripe
-    ctx.fillStyle = '#4A8BC2';
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#4E7A5D' : '#4A8BC2';
     ctx.fillRect(-27, -10, 54, 22);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.font = dietaryPrefs.dairyFree
+      ? '700 8.5px "Plus Jakarta Sans", sans-serif'
+      : '700 12px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('MILK', 0, 5);
+    ctx.fillText(dietaryPrefs.dairyFree ? def.canvasBadge : 'MILK', 0, 5);
   } else if (id === 'butter') {
     // Porcelain butter dish + golden butter block
     ctx.fillStyle = '#FFF9F0';
@@ -4479,20 +4509,25 @@ function drawIngredientSprite(
     ctx.fillStyle = '#FFF4C4';
     ctx.fillRect(-26, -10, 52, 7);
   } else if (id === 'cocoa') {
-    // Vintage cocoa powder tin
-    ctx.fillStyle = '#5C3828';
+    // Vintage cocoa powder / certified GF dark chocolate tin
+    const isDietaryMode = dietaryPrefs.glutenFree || dietaryPrefs.dairyFree;
+    const isSafe = def.swappedFor === 'safe_cocoa';
+    const isWarn = def.swappedFor === 'risk_warn' || def.swappedFor === 'dairy_warn';
+    ctx.fillStyle = isDietaryMode && isSafe ? '#3D2218' : '#5C3828';
     roundRectPath(ctx, -30, -38, 60, 72, 10);
     ctx.fill();
-    ctx.fillStyle = '#D4A14E';
+    ctx.fillStyle = isDietaryMode && isSafe ? '#3B6D5F' : isWarn ? '#D97706' : '#D4A14E';
     roundRectPath(ctx, -32, -46, 64, 12, 5);
     ctx.fill();
-    ctx.fillStyle = '#F5E4C8';
-    roundRectPath(ctx, -24, -14, 48, 26, 5);
+    ctx.fillStyle = isDietaryMode && isSafe ? '#EEF5EC' : '#F5E4C8';
+    roundRectPath(ctx, -26, -14, 52, 26, 5);
     ctx.fill();
-    ctx.fillStyle = '#4B281B';
-    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = isDietaryMode && isSafe ? '#1F4B3B' : isWarn ? '#9A3412' : '#4B281B';
+    ctx.font = isDietaryMode
+      ? '700 7.5px "Plus Jakarta Sans", sans-serif'
+      : '700 11px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('COCOA', 0, 3);
+    ctx.fillText(isDietaryMode ? def.canvasBadge : 'COCOA', 0, 3);
   } else if (id === 'vanilla') {
     // Amber glass vanilla extract bottle with black dropper cap
     ctx.fillStyle = '#7A3E18';
@@ -4518,8 +4553,8 @@ function drawIngredientSprite(
     ctx.textAlign = 'center';
     ctx.fillText('VANILLA', 0, 7);
   } else if (id === 'baking_powder') {
-    // Classic red & cream baking powder metal tin
-    ctx.fillStyle = '#C93D3B';
+    // Classic baking powder tin (sage-accented GF Baking Powder when GF is active)
+    ctx.fillStyle = dietaryPrefs.glutenFree ? '#2F5D4E' : '#C93D3B';
     roundRectPath(ctx, -28, -36, 56, 70, 9);
     ctx.fill();
     ctx.fillStyle = '#CBD5E1';
@@ -4528,29 +4563,31 @@ function drawIngredientSprite(
     ctx.fillStyle = '#FFF8EE';
     roundRectPath(ctx, -24, -14, 48, 30, 5);
     ctx.fill();
-    ctx.fillStyle = '#B91C1C';
+    ctx.fillStyle = dietaryPrefs.glutenFree ? '#254B41' : '#B91C1C';
     ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('BAKING', 0, -1);
+    ctx.fillText(dietaryPrefs.glutenFree ? 'GF BAKING' : 'BAKING', 0, -1);
     ctx.fillText('POWDER', 0, 11);
   } else if (id === 'cream') {
-    // Rich heavy whipping cream carton
-    ctx.fillStyle = '#FFFDF7';
+    // Heavy whipping cream or Coconut Cream when Dairy-Free is active
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#FAF5EB' : '#FFFDF7';
     roundRectPath(ctx, -26, -34, 52, 68, 7);
     ctx.fill();
-    ctx.fillStyle = '#2B6CB0';
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#3B6D5F' : '#2B6CB0';
     ctx.beginPath();
     ctx.moveTo(-26, -34);
     ctx.lineTo(0, -54);
     ctx.lineTo(26, -34);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#1E4E8C';
+    ctx.fillStyle = dietaryPrefs.dairyFree ? '#254B41' : '#1E4E8C';
     ctx.fillRect(-26, -12, 52, 24);
     ctx.fillStyle = '#FDE68A';
-    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.font = dietaryPrefs.dairyFree
+      ? '700 8.5px "Plus Jakarta Sans", sans-serif'
+      : '700 10px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('CREAM', 0, 4);
+    ctx.fillText(dietaryPrefs.dairyFree ? 'COCO CRM' : 'CREAM', 0, 4);
   } else if (id === 'berries') {
     // Ceramic prep bowl heaped with glossy berries
     ctx.fillStyle = '#E13B56';

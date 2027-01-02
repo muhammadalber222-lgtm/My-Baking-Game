@@ -1,6 +1,7 @@
 import {
   CustomerOrder,
   CustomerProfile,
+  DietaryRequirement,
   FrostingDef,
   FrostingId,
   IngredientDef,
@@ -601,6 +602,113 @@ export const RECIPES: Record<RecipeId, RecipeDef> = {
     venue: 'luxury_mall',
     defaultFrosting: 'strawberry',
   },
+  gf_almond_sponge: {
+    id: 'gf_almond_sponge',
+    name: 'Almond-Rice Vanilla Sponge',
+    tagline: 'Naturally gluten-free almond & sweet rice sponge — celiac-safe and cloud-soft',
+    mold: 'round_pan',
+    moldLabel: 'Clean GF Round Pan',
+    ingredients: ['flour', 'eggs', 'sugar', 'milk', 'butter', 'vanilla'],
+    batterColorRaw: '#F6EBD4',
+    batterColorMixed: '#F3DCAC',
+    bakedColorLight: '#EED091',
+    bakedColorPerfect: '#D99E4E',
+    bakedColorDark: '#6A4121',
+    targetTemp: 180,
+    bakeDurationSec: 11,
+    baseCoins: 52,
+    baseXp: 36,
+    unlockCost: 0,
+    defaultFrosting: 'vanilla',
+    isGlutenFreeSpecialty: true,
+    naturallyDairyFriendly: true,
+  },
+  gf_chocolate_torte: {
+    id: 'gf_chocolate_torte',
+    name: 'Flourless Cocoa Torte',
+    tagline: 'Velvety celiac-safe dark cocoa torte with silky plant-friendly finish',
+    mold: 'round_pan',
+    moldLabel: 'Clean GF Torte Pan',
+    ingredients: ['flour', 'eggs', 'sugar', 'butter', 'cocoa', 'vanilla'],
+    batterColorRaw: '#8D6652',
+    batterColorMixed: '#512E1F',
+    bakedColorLight: '#663B28',
+    bakedColorPerfect: '#432216',
+    bakedColorDark: '#1E110C',
+    targetTemp: 160,
+    bakeDurationSec: 12,
+    baseCoins: 58,
+    baseXp: 40,
+    unlockCost: 0,
+    defaultFrosting: 'chocolate',
+    isGlutenFreeSpecialty: true,
+    naturallyDairyFriendly: true,
+    usesSafeCocoa: true,
+  },
+  gf_dark_cocoa_brownie: {
+    id: 'gf_dark_cocoa_brownie',
+    name: 'Cert. GF Dark Choc Brownie',
+    tagline: 'Fudgy pure cocoa & certified GF dark chocolate bake — zero milk solids or wheat',
+    mold: 'round_pan',
+    moldLabel: 'Clean GF Brownie Pan',
+    ingredients: ['flour', 'eggs', 'sugar', 'butter', 'cocoa', 'vanilla'],
+    batterColorRaw: '#7B513E',
+    batterColorMixed: '#3E2015',
+    bakedColorLight: '#583020',
+    bakedColorPerfect: '#361A10',
+    bakedColorDark: '#190C08',
+    targetTemp: 180,
+    bakeDurationSec: 11,
+    baseCoins: 88,
+    baseXp: 58,
+    unlockCost: 110,
+    defaultFrosting: 'chocolate',
+    isGlutenFreeSpecialty: true,
+    naturallyDairyFriendly: true,
+    usesSafeCocoa: true,
+  },
+  gf_berry_galette: {
+    id: 'gf_berry_galette',
+    name: 'Buckwheat Berry Tart',
+    tagline: 'Toasted gluten-free buckwheat & rice crust filled with ripe berries',
+    mold: 'tart_tin',
+    moldLabel: 'Clean GF Tart Tin',
+    ingredients: ['flour', 'eggs', 'sugar', 'butter', 'cream', 'berries'],
+    batterColorRaw: '#EEDAC6',
+    batterColorMixed: '#E9B1A8',
+    bakedColorLight: '#E2BE8E',
+    bakedColorPerfect: '#C88443',
+    bakedColorDark: '#593319',
+    targetTemp: 180,
+    bakeDurationSec: 11,
+    baseCoins: 76,
+    baseXp: 50,
+    unlockCost: 95,
+    defaultFrosting: 'strawberry',
+    isGlutenFreeSpecialty: true,
+    naturallyDairyFriendly: true,
+  },
+  gf_coconut_cupcake: {
+    id: 'gf_coconut_cupcake',
+    name: 'Coconut-Rice Cupcake',
+    tagline: 'Fluffy gluten-free & dairy-free friendly coconut-rice cupcakes with citrus zest',
+    mold: 'cupcake_tin',
+    moldLabel: 'Clean GF Cupcake Tin',
+    ingredients: ['flour', 'eggs', 'sugar', 'milk', 'butter', 'baking_powder'],
+    batterColorRaw: '#FAF3E4',
+    batterColorMixed: '#F6E7BE',
+    bakedColorLight: '#F3D89A',
+    bakedColorPerfect: '#DFAA58',
+    bakedColorDark: '#6B4423',
+    targetTemp: 180,
+    bakeDurationSec: 10,
+    baseCoins: 84,
+    baseXp: 56,
+    unlockCost: 120,
+    defaultFrosting: 'lemon',
+    isGlutenFreeSpecialty: true,
+    naturallyDairyFriendly: true,
+  },
 };
 
 export const RECIPE_ORDER: RecipeId[] = [
@@ -626,6 +734,11 @@ export const RECIPE_ORDER: RecipeId[] = [
   'black_forest_cake',
   'gingerbread_spice',
   'royal_wedding_tier',
+  'gf_almond_sponge',
+  'gf_chocolate_torte',
+  'gf_dark_cocoa_brownie',
+  'gf_berry_galette',
+  'gf_coconut_cupcake',
 ];
 
 export const FROSTINGS: Record<FrostingId, FrostingDef> = {
@@ -1437,6 +1550,8 @@ export function generateCustomerOrder(
     endlessOrderNum?: number;
     forceMysteryVip?: boolean;
     excludeNames?: Iterable<string>;
+    dietaryOverride?: DietaryRequirement;
+    preferDairyFree?: boolean;
   }
 ): CustomerOrder {
   const isEndless = Boolean(options?.isEndless);
@@ -1565,8 +1680,25 @@ export function generateCustomerOrder(
   }
   const rushTimerSec = baseTimer !== null ? baseTimer + patienceExtraSec : null;
 
+  // Optional Gluten-Free / GF+DF Customer & VIP Requests
+  let dietaryRequirement: DietaryRequirement = options?.dietaryOverride ?? 'standard';
+  if (!options?.dietaryOverride) {
+    if (recipe.isGlutenFreeSpecialty) {
+      dietaryRequirement =
+        options?.preferDairyFree || Math.random() < 0.45 ? 'gf_df' : 'gluten_free';
+    } else if (!isEndless) {
+      const gfChance = isVip ? 0.3 : 0.2;
+      if (Math.random() < gfChance) {
+        dietaryRequirement =
+          options?.preferDairyFree || Math.random() < 0.42 ? 'gf_df' : 'gluten_free';
+      }
+    }
+  }
+
   const ticketModifiers: string[] = [];
   if (isEndless) ticketModifiers.push(`Endless Rush #${endlessOrderNum}`);
+  if (dietaryRequirement === 'gf_df') ticketModifiers.push('Gluten-Free + Dairy-Free (+24c)');
+  else if (dietaryRequirement === 'gluten_free') ticketModifiers.push('Gluten-Free Celiac-Safe (+18c)');
   if (isMysteryVip) ticketModifiers.push('Mystery VIP (2× Coins + ★)');
   else if (isVip) ticketModifiers.push('VIP Critic (+35% Coins)');
   if (isPhoneDelivery) ticketModifiers.push('Urgent Phone Delivery (2× Bonus)');
@@ -1628,5 +1760,6 @@ export function generateCustomerOrder(
     hasReferencePhoto,
     referencePhotoSource,
     requestedInscription,
+    dietaryRequirement,
   };
 }

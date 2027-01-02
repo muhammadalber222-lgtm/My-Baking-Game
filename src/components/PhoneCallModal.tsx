@@ -14,6 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { FROSTINGS, RECIPES } from '../game/recipes';
+import {
+  getDietaryShortCode,
+  isSafeCocoaRecipe,
+  orderInvolvesChocolate,
+} from '../game/dietary';
 import { IncomingPhoneOrder, SnoozedPhoneOrderSummary } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
 import { ReferencePhotoCard } from './ReferencePhotoCard';
@@ -228,7 +233,7 @@ export const PhoneCallModal: React.FC<Props> = ({
                   {call.rewardCoins + call.bonusCoins}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-1.5 mt-0.5">
+              <div className="flex items-center justify-between gap-1.5 mt-0.5 flex-wrap">
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A5038] truncate">
                   <span
                     className="inline-block w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
@@ -236,10 +241,25 @@ export const PhoneCallModal: React.FC<Props> = ({
                   />
                   <span className="truncate">{frosting.name}</span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-1.5 py-0.5 rounded-full shrink-0">
-                  <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
-                  Lounge 75% slower
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {call.dietaryRequirement && call.dietaryRequirement !== 'standard' && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-[#1E4738] bg-[#E8F2EC] border border-[#9FC1B0] px-1.5 py-0.5 rounded-full">
+                      {getDietaryShortCode(call.dietaryRequirement)}
+                    </span>
+                  )}
+                  {(isSafeCocoaRecipe(recipe) ||
+                    (call.dietaryRequirement &&
+                      call.dietaryRequirement !== 'standard' &&
+                      orderInvolvesChocolate(recipe, call.frostingId, call.toppings))) && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold text-[#4E2A1A] bg-[#F5E8DA] border border-[#D4B494] px-1.5 py-0.5 rounded-full">
+                      Safe-Cocoa
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-1.5 py-0.5 rounded-full">
+                    <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                    Lounge 75% slower
+                  </span>
+                </div>
               </div>
             </div>
           </div>

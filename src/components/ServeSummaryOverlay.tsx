@@ -18,6 +18,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Sparkles,
   Star,
   Truck,
@@ -228,12 +229,13 @@ export function ServeSummaryOverlay({
           </div>
         )}
 
-        {/* Special Bonus Banners: VIP 2x, Combo / Fever, Golden Crust, Calligraphy, Photo Match & Secret Recipe */}
+        {/* Special Bonus Banners: VIP 2x, Combo / Fever, Golden Crust, Calligraphy, Photo Match, Allergen-Safe & Secret Recipe */}
         {(score.vipDoubleCoins ||
           (score.comboMultiplier ?? 1) > 1 ||
           score.goldenCrustBonus ||
           (score.inscriptionBonusCoins ?? 0) > 0 ||
           (score.photoMatchBonusCoins ?? 0) > 0 ||
+          (score.dietaryBonusCoins ?? 0) > 0 ||
           Boolean(score.secretRecipeDiscovered)) && (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {score.vipDoubleCoins && (
@@ -267,9 +269,15 @@ export function ServeSummaryOverlay({
               </span>
             )}
             {(score.photoMatchBonusCoins ?? 0) > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-[11px] font-extrabold text-emerald-900">
-                <Camera className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F3ECE0] border border-[#C9B08A] text-[11px] font-extrabold text-[#254B41]">
+                <Camera className="w-3.5 h-3.5 text-[#3B6D5F]" />
                 Photo Match +{score.photoMatchBonusCoins}c!
+              </span>
+            )}
+            {(score.dietaryBonusCoins ?? 0) > 0 && score.dietarySummaryLabel && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#254B41] border border-[#C9B08A] text-[11px] font-extrabold text-[#FFFBF5]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#E8D2AA]" />
+                {score.dietarySummaryLabel}
               </span>
             )}
             {score.secretRecipeDiscovered && (
@@ -351,6 +359,14 @@ export function ServeSummaryOverlay({
               </div>
             );
           })()}
+
+        {/* Gentle Gluten-Free / Dairy-Free Mismatch Feedback (encouraging, never harsh) */}
+        {!isEndlessOver && score.dietaryFeedback && (
+          <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[#F6EFE3] border border-[#D8C2A4] px-3 py-2.5 text-xs text-[#254B41]">
+            <ShieldCheck className="w-4 h-4 text-[#3B6D5F] shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-snug font-medium">{score.dietaryFeedback}</div>
+          </div>
+        )}
 
         {/* Better Luck Next Time Banner (shown on rough/burnt/raw cakes) */}
         {score.betterLuckMessage && (
