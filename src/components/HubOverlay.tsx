@@ -67,6 +67,7 @@ import {
   MoodTimeId,
   RecipeId,
   SaveData,
+  SnoozedPhoneOrderSummary,
   VenueId,
 } from '../game/types';
 import {
@@ -77,6 +78,7 @@ import {
   isVenueUnlocked,
 } from '../game/worlds';
 import { STAFF_ROLE_ORDER } from '../game/petsAndStaff';
+import { APP_VERSION, triggerManualUpdateCheck } from '../game/version';
 import { FafaMascot } from './FafaMascot';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RecipeIcon } from './RecipeIcon';
@@ -93,6 +95,8 @@ interface HubOverlayProps {
   nextCustomerName: string | null;
   petOrdersCount: number;
   incomingCall: IncomingPhoneOrder | null;
+  snoozedCall: SnoozedPhoneOrderSummary | null;
+  phoneCallCooldownSec: number;
   onSelectRecipe: (id: RecipeId) => void;
   onSelectStageLevel: (stageLevel: number) => void;
   onSelectVenue: (venueId: VenueId) => void;
@@ -179,6 +183,8 @@ export function HubOverlay({
   nextCustomerName,
   petOrdersCount,
   incomingCall,
+  snoozedCall,
+  phoneCallCooldownSec,
   onSelectRecipe,
   onSelectStageLevel,
   onSelectVenue,
@@ -208,16 +214,21 @@ export function HubOverlay({
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
   const [shopTab, setShopTab] = useState<'equipment' | 'decorate' | 'flavors'>('equipment');
   const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(
-    () => typeof window !== 'undefined' && window.innerWidth >= 1024
-  );
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
   const [activeHubZone, setActiveHubZone] = useState<'lounge' | 'counter' | 'pets'>('counter');
+  const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'latest' | 'found'>('idle');
 
   const closeDrawerOnCompact = () => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setDrawerOpen(false);
-    }
+    setDrawerOpen(false);
+  };
+
+  const handleCheckForUpdate = async () => {
+    if (updateCheckState === 'checking') return;
+    setUpdateCheckState('checking');
+    const res = await triggerManualUpdateCheck();
+    setUpdateCheckState(res.updateAvailable ? 'found' : 'latest');
+    window.setTimeout(() => setUpdateCheckState('idle'), 3200);
   };
 
   const todayKey = getTodayDateKey();
@@ -257,18 +268,10 @@ export function HubOverlay({
     : `Goal: Bake ${selectedRecipe.name} · ${activeLevelDef.modifiers[0] ?? 'Golden Crust'} · Aim 3★`;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:p-5 lg:p-6 overflow-x-clip">
-      {/* Subtle dimmed backdrop when Bakery Menu drawer is open — taps outside close drawer on compact screens */}
-      {drawerOpen && (
-        <button
-          type="button"
-          aria-label="Close Bakery Menu"
-          onClick={() => setDrawerOpen(false)}
-          className="pointer-events-auto lg:pointer-events-none fixed inset-0 z-10 bg-[#1F140E]/34 lg:bg-[#1F140E]/16 backdrop-blur-[1.5px] lg:backdrop-blur-0 transition-opacity duration-200 cursor-default"
-        />
-      )}
+    <>
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between safe-area-hud sm:p-5 lg:p-6 overflow-x-clip">
       {/* TOP HUD BAR — Zero-overlap flex layout with min-w-0, clean gaps & mobile utilities popover */}
-      <header className="pointer-events-auto relative z-30 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0 w-full">
+      <header className="pointer-events-auto relative z-20 flex items-center justify-between gap-1.5 sm:gap-2.5 min-w-0 w-full">
         {/* Left Zone: Drawer Toggle + Essential Bakery Stats */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
@@ -318,7 +321,7 @@ export function HubOverlay({
                 Lv.{save.level}
               </span>
               <div
-                className="w-full sm:w-14 lg:w-16 h-1 sm:h-2 bg-[#E9DAC5] ring-1 ring-inset ring-[#D6BE9F]/70 rounded-full overflow-hidden shrink-0"
+                className="w-12 sm:w-16 h-1.5 sm:h-2 bg-[#E9DAC5] ring-1 ring-inset ring-[#D6BE9F]/80 rounded-full overflow-hidden shrink-0"
                 title={`Level ${save.level} XP: ${xpPct}%`}
               >
                 <div
@@ -554,21 +557,152 @@ export function HubOverlay({
         </div>
       </header>
 
-      {/* Mobile Scrim when Left Drawer is expanded */}
+      {/* Compact Quick-Play Dock when Left Drawer is collapsed — phone-native full-width thumb dock + zone switcher */}
+      {!drawerOpen && (
+        <div className="pointer-events-auto relative z-10 mt-auto pb-[max(0.25rem,var(--safe-bottom))] self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 w-full sm:w-auto max-w-[420px] sm:max-w-full">
+          {/* Mobile Portrait Camera Switcher: lets phone players smoothly glide between Lounge, Main Counter & Pet Stall */}
+          {onSelectHubZone && (
+            <div
+              role="tablist"
+              aria-label="Bakery Camera Views"
+              className="md:hidden inline-flex items-center gap-1 p-1 rounded-full bg-[#24140C]/78 backdrop-blur-md border border-[#E5C69A]/40 shadow-md"
+            >
+              {(
+                [
+                  { id: 'pets', label: 'Pet Bar', dot: petOrdersCount > 0 ? '#D4A853' : null },
+                  { id: 'counter', label: 'Counter', dot: null },
+                  { id: 'lounge', label: 'Lounge', dot: urgentWaitingCount > 0 || vipWaitingCount > 0 ? '#FBBF24' : null },
+                ] as const
+              ).map((z) => {
+                const isActive = activeHubZone === z.id;
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setActiveHubZone(z.id);
+                      onSelectHubZone(z.id);
+                    }}
+                    className={`min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold tracking-tight flex items-center gap-1.5 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#FFFBF4] text-[#2B1D16] shadow-xs'
+                        : 'text-[#F5E6D3]/95 hover:text-white'
+                    }`}
+                  >
+                    <span>{z.label}</span>
+                    {z.dot && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: z.dot }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Single-Line Level Objective + VIP/Urgent Queue Strip */}
+          <div
+            className={`inline-flex items-center justify-center gap-1.5 max-w-full px-3 py-1 rounded-full border backdrop-blur-md shadow-sm text-[11px] font-semibold min-w-0 ${
+              nextCustomerIsVip
+                ? 'bg-[#FFFBEB]/95 border-[#EAB308]/80 text-[#78350F]'
+                : nextCustomerUrgent || urgentWaitingCount > 0
+                ? 'bg-[#FFF1F2]/95 border-[#FDA4AF] text-[#9F1239]'
+                : 'bg-[#FFFBF5]/94 border-[#DFCBB0] text-[#5C4436]'
+            }`}
+          >
+            <Target className="w-3.5 h-3.5 text-[#D94668] shrink-0" />
+            <span className="truncate">{levelObjectiveText}</span>
+            {nextCustomerIsVip ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FDE68A] text-[#78350F] text-[10px] font-extrabold leading-none shrink-0">
+                <Crown className="w-2.5 h-2.5 shrink-0" />
+                {nextCustomerName ? `VIP ${nextCustomerName.split(' ')[0]}` : 'VIP #1'}
+              </span>
+            ) : nextCustomerUrgent || urgentWaitingCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[10px] font-extrabold leading-none shrink-0">
+                <Clock className="w-2.5 h-2.5 shrink-0" />
+                Urgent
+              </span>
+            ) : vipWaitingCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold leading-none shrink-0">
+                <Crown className="w-2.5 h-2.5 shrink-0" />
+                VIP
+              </span>
+            ) : null}
+          </div>
+
+          {/* Equal-Height, Thumb-Balanced 3-Button Action Dock (unified warm bakery palette) */}
+          <div className="w-full sm:w-auto grid grid-cols-[1.35fr_1fr_auto] sm:flex items-stretch gap-1.5 sm:gap-2 bakery-dock border rounded-2xl p-1.5 max-w-full">
+            <button
+              type="button"
+              onClick={() => onStartOrder(true)}
+              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold leading-none text-[#FFFDF9] bg-gradient-to-b from-[#DF4D70] to-[#C6385A] hover:from-[#D44164] hover:to-[#B82F50] border border-[#AC2A49] shadow-[inset_0_1px_0_rgba(255,232,238,0.35),0_2px_6px_rgba(122,26,48,0.28)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current shrink-0" />
+              <span>Serve · Lv.{activeLevelDef.level}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 text-xs sm:text-sm font-bold leading-none text-[#3B2316] bg-gradient-to-b from-[#FAF0E2] to-[#EEDAC1] hover:from-[#F5E7D5] hover:to-[#E6CEB1] border border-[#CCA476] shadow-[inset_0_1px_0_rgba(255,253,248,0.85)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
+              <span className="min-[400px]:hidden">Menu</span>
+              <span className="hidden min-[400px]:inline">Bakery Menu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPetCounter}
+              aria-label="Open Pet Treats Counter"
+              className={`h-[48px] sm:h-[46px] min-w-[48px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none rounded-xl border shadow-[inset_0_1px_0_rgba(255,253,248,0.82)] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
+                petOrdersCount > 0
+                  ? 'bg-gradient-to-b from-[#EEF5EC] to-[#DCE8DB] hover:from-[#E5EFE2] hover:to-[#D0E0CF] border-[#5E8C73] text-[#1C3B2D]'
+                  : 'bg-gradient-to-b from-[#F9F3E9] to-[#EDE2D1] hover:from-[#F4EBDD] hover:to-[#E5D7C3] border-[#BFA07A] text-[#352319]'
+              }`}
+            >
+              <PawPrint
+                className={`w-4 h-4 shrink-0 ${
+                  petOrdersCount > 0 ? 'text-[#245A45]' : 'text-[#8C5B38]'
+                }`}
+              />
+              <span>Pets</span>
+              {petOrdersCount > 0 && (
+                <span className="font-mono-num text-[11px] font-bold leading-none px-1.5 py-0.5 rounded-full bg-[#245A45] text-[#FFFBF5]">
+                  {petOrdersCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+
+      {/* BLOCKING BACKDROP + COLLAPSIBLE LEFT DRAWER — strict z-40 tier on mobile & desktop (1024px/1280px/1440px+) */}
       {drawerOpen && (
         <button
           type="button"
           aria-label="Close Bakery Menu Drawer"
           onClick={() => setDrawerOpen(false)}
-          className="pointer-events-auto fixed inset-0 z-20 bg-[#231712]/35 backdrop-blur-[1px] lg:hidden cursor-default"
+          className="pointer-events-auto fixed inset-0 z-40 bg-[#160D08]/82 backdrop-blur-[3px] cursor-default"
         />
       )}
-
-      {/* COLLAPSIBLE LEFT DRAWER / MENU PANEL — closed by default on phones, toggleable on desktop */}
-      <div className="pointer-events-none relative z-30 flex-1 min-h-0 flex items-end lg:items-center mt-2.5">
+      <div
+        className={`pointer-events-none fixed inset-0 z-40 flex items-end lg:items-center safe-area-hud sm:p-5 lg:p-6 ${
+          drawerOpen ? '' : 'invisible'
+        }`}
+      >
         <aside
+          role="dialog"
+          aria-modal={drawerOpen}
+          aria-label="Fafa Bakery Menu"
           aria-hidden={!drawerOpen}
-          className={`w-[min(368px,calc(100vw-1.5rem))] sm:w-[376px] lg:w-[392px] max-h-full flex flex-col bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 ease-out ${
+          className={`w-[min(368px,calc(100vw-1.25rem))] sm:w-[376px] lg:w-[404px] max-h-[min(88dvh,calc(100dvh-1.5rem))] lg:max-h-[min(90dvh,calc(100dvh-2.5rem))] flex flex-col bg-[#FFFBF5] border border-[#D8BFA0] rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 ease-out ${
             drawerOpen
               ? 'pointer-events-auto translate-x-0 opacity-100'
               : 'pointer-events-none -translate-x-[112%] opacity-0'
@@ -608,8 +742,8 @@ export function HubOverlay({
             </div>
           </div>
 
-          {/* Scrollable Drawer Body with generous bottom padding & bottom scroll fade */}
-          <div className="relative flex-1 min-h-0 overflow-y-auto px-4 pt-2.5 pb-10">
+          {/* Scrollable Drawer Body with generous safe-area bottom clearance so bottom buttons are never faint or cut off */}
+          <div className="relative flex-1 min-h-0 overflow-y-auto px-4 pt-2.5 pb-[max(2.75rem,calc(var(--safe-bottom)+2rem))]">
 
         {/* Fafa Mascot Quick Helper Chip */}
         <div className="mt-2">
@@ -786,23 +920,45 @@ export function HubOverlay({
           </button>
           <button
             type="button"
-            onClick={onTriggerPhoneCall}
-            title="Take an Urgent Express Phone Delivery Order"
+            onClick={() => {
+              closeDrawerOnCompact();
+              onTriggerPhoneCall();
+            }}
+            title={
+              incomingCall
+                ? 'Express Call ringing right now'
+                : snoozedCall
+                ? `Pick up held call from ${snoozedCall.customerName}`
+                : 'Take an Urgent Express Phone Delivery Order'
+            }
             className={`min-h-[48px] px-3.5 py-3 flex items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-sm shrink-0 cursor-pointer ${
               incomingCall
                 ? 'bg-[#DC2626] text-white animate-pulse'
+                : snoozedCall
+                ? 'bg-[#FEF3C7] text-[#92400E] border border-[#E5B869] hover:bg-[#FDE68A]'
                 : 'bg-[#FFF3E0] text-[#B45309] border border-[#EAB875] hover:bg-[#FDE6C4]'
             }`}
           >
-            <PhoneCall className="w-4 h-4" />
-            <span className="hidden sm:inline">{incomingCall ? 'Ringing!' : 'Express Call'}</span>
+            <PhoneCall className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">
+              {incomingCall
+                ? 'Ringing!'
+                : snoozedCall
+                ? `Hold ${snoozedCall.secondsLeft}s`
+                : phoneCallCooldownSec > 0
+                ? `Call (${phoneCallCooldownSec}s)`
+                : 'Express Call'}
+            </span>
           </button>
         </div>
 
         {/* Endless Rush Mode CTA (3 Hearts High-Score Mode) */}
         <button
           type="button"
-          onClick={onStartEndless}
+          onClick={() => {
+            closeDrawerOnCompact();
+            onStartEndless();
+          }}
           className="mt-2 w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#FFF1F2] via-[#FFF7ED] to-[#FEF3C7] border border-[#F4A6B8] hover:brightness-[0.98] active:scale-[0.985] transition-all shadow-xs cursor-pointer"
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -827,22 +983,29 @@ export function HubOverlay({
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:gap-2">
           <button
             type="button"
-            onClick={onOpenPetCounter}
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenPetCounter();
+            }}
             className={`min-h-[46px] flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border-2 text-xs font-extrabold transition-all active:scale-[0.98] cursor-pointer ${
               petOrdersCount > 0
-                ? 'bg-[#ECFDF5] border-[#10B981] text-[#065F46] shadow-xs'
-                : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1]'
+                ? 'bg-[#254B41] border-[#C9B08A] text-[#FFFBF5] shadow-xs'
+                : 'bg-[#F6EFE3] border-[#D8C2A4] text-[#254B41] hover:bg-[#EFE3D0]'
             }`}
           >
             <span className="flex items-center gap-1.5 min-w-0">
-              <PawPrint className="w-4 h-4 shrink-0 text-[#059669]" />
+              <PawPrint
+                className={`w-4 h-4 shrink-0 ${
+                  petOrdersCount > 0 ? 'text-[#E8D2AA]' : 'text-[#3B6D5F]'
+                }`}
+              />
               <span className="truncate">Pet Counter</span>
             </span>
             <span
               className={`font-mono-num text-[11px] px-1.5 py-0.5 rounded-full shrink-0 ${
                 petOrdersCount > 0
-                  ? 'bg-[#10B981] text-white animate-pulse'
-                  : 'bg-white text-[#0F766E]'
+                  ? 'bg-[#C99A52] text-[#24160D] animate-pulse'
+                  : 'bg-[#FFFBF5] border border-[#DFCBB0] text-[#254B41]'
               }`}
             >
               {petOrdersCount > 0 ? petOrdersCount : 'Open'}
@@ -851,7 +1014,10 @@ export function HubOverlay({
 
           <button
             type="button"
-            onClick={onOpenStaffHire}
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenStaffHire();
+            }}
             className="min-h-[46px] flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border-2 bg-[#FFF7ED] border-[#FDBA74] text-[#9A3412] hover:bg-[#FFEDD5] text-xs font-extrabold transition-all active:scale-[0.98] cursor-pointer"
           >
             <span className="flex items-center gap-1.5 min-w-0">
@@ -868,11 +1034,14 @@ export function HubOverlay({
         <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
           <button
             type="button"
-            onClick={onOpenSpinWheel}
-            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenSpinWheel();
+            }}
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
               canSpinToday
                 ? 'bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B] hover:bg-[#FDE68A]'
-                : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
+                : 'bg-[#F5E9D8] text-[#2B1D16] border border-[#D8BFA0] hover:bg-[#ECD9C0]'
             }`}
           >
             <Sparkles className={`w-3.5 h-3.5 shrink-0 ${canSpinToday ? 'text-[#D97706]' : 'text-[#9A5A3A]'}`} />
@@ -880,11 +1049,14 @@ export function HubOverlay({
           </button>
           <button
             type="button"
-            onClick={() => setModal('daily')}
-            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+            onClick={() => {
+              closeDrawerOnCompact();
+              setModal('daily');
+            }}
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
               hasDailyReward
                 ? 'bg-[#FFF3D6] text-[#9A5A1A] border border-[#E7C070] hover:bg-[#FDE8BA]'
-                : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
+                : 'bg-[#F5E9D8] text-[#2B1D16] border border-[#D8BFA0] hover:bg-[#ECD9C0]'
             }`}
           >
             <Gift className={`w-3.5 h-3.5 shrink-0 ${hasDailyReward ? 'text-[#C97B2B]' : 'text-[#9A5A3A]'}`} />
@@ -893,10 +1065,11 @@ export function HubOverlay({
           <button
             type="button"
             onClick={() => {
+              closeDrawerOnCompact();
               setShopTab('equipment');
               setModal('shop');
             }}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#2B1D16] bg-[#F5E9D8] border border-[#D8BFA0] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <ShoppingBag className="w-3.5 h-3.5 text-[#9A5A3A] shrink-0" />
             <span>Shop</span>
@@ -905,29 +1078,36 @@ export function HubOverlay({
           <button
             type="button"
             onClick={() => {
+              closeDrawerOnCompact();
               setShopTab('decorate');
               setModal('shop');
             }}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#2B1D16] bg-[#F5E9D8] border border-[#D8BFA0] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <Palette className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
             <span>Decorate</span>
           </button>
           <button
             type="button"
-            onClick={onOpenRecipeBook}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#F5E9D8] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenRecipeBook();
+            }}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#2B1D16] bg-[#F5E9D8] border border-[#D8BFA0] hover:bg-[#ECD9C0] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
             <span>Recipes</span>
           </button>
           <button
             type="button"
-            onClick={onOpenAchievements}
-            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-xl active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenAchievements();
+            }}
+            className={`min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold rounded-xl border active:scale-[0.97] transition-all whitespace-nowrap cursor-pointer ${
               unclaimedBadgesCount > 0
-                ? 'bg-[#ECFDF5] text-[#065F46] border border-[#34D399] hover:bg-[#D1FAE5]'
-                : 'bg-[#F5E9D8] text-[#2B1D16] hover:bg-[#ECD9C0]'
+                ? 'bg-[#ECFDF5] text-[#065F46] border-[#34D399] hover:bg-[#D1FAE5]'
+                : 'bg-[#F5E9D8] text-[#2B1D16] border-[#D8BFA0] hover:bg-[#ECD9C0]'
             }`}
           >
             <Trophy className={`w-3.5 h-3.5 shrink-0 ${unclaimedBadgesCount > 0 ? 'text-[#059669]' : 'text-[#9A5A3A]'}`} />
@@ -941,190 +1121,87 @@ export function HubOverlay({
         <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:gap-2">
           <button
             type="button"
-            onClick={onOpenReviewsWall}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenReviewsWall();
+            }}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#2B1D16] bg-[#FAF2E6] border border-[#D8BFA0] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <MessageSquareHeart className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
             <span>Reviews</span>
           </button>
           <button
             type="button"
-            onClick={onOpenStats}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#2B1D16] bg-[#FAF2E6] border border-[#E5D3BC] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenStats();
+            }}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#2B1D16] bg-[#FAF2E6] border border-[#D8BFA0] hover:bg-[#F3E5D3] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <BarChart3 className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
             <span>Stats</span>
           </button>
           <button
             type="button"
-            onClick={onOpenGiftCard}
-            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-[#9F1239] bg-[#FFF1F2] border border-[#FECDD3] hover:bg-[#FFE4E6] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+            onClick={() => {
+              closeDrawerOnCompact();
+              onOpenGiftCard();
+            }}
+            className="min-h-[44px] flex items-center justify-center gap-1 px-2 py-2 text-xs font-bold text-[#9F1239] bg-[#FFF1F2] border border-[#F5B5BF] hover:bg-[#FFE4E6] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
           >
             <Gift className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
             <span>Gift Card</span>
           </button>
         </div>
 
-        {/* Clean subtle equipment status & Privacy Policy footer */}
-        <div className="mt-3 pt-2.5 border-t border-[#EBDCC8] flex items-center justify-between gap-2 text-[11px] text-[#7D6352]">
-          <div className="hidden sm:flex items-center gap-2">
-            <span>Mixer Lv.{save.upgrades.mixerLevel}</span>
-            <span aria-hidden="true">·</span>
-            <span>Oven Lv.{save.upgrades.ovenLevel}</span>
-            <span aria-hidden="true">·</span>
-            <span>Lounge Lv.{save.upgrades.patienceLevel}</span>
-          </div>
-          <div className="flex sm:hidden items-center gap-1.5 font-mono-num">
-            <span>Day {save.dailyStreakDays} Streak</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-[#1F8A5B] font-medium">Offline Ready</span>
-          </div>
+        {/* Clean subtle equipment status, Build Version & Privacy Policy footer */}
+        <div className="mt-3 pt-2.5 border-t border-[#EBDCC8] space-y-1.5 text-[11px] text-[#6E5646]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="hidden sm:flex items-center gap-2">
+              <span>Mixer Lv.{save.upgrades.mixerLevel}</span>
+              <span aria-hidden="true">·</span>
+              <span>Oven Lv.{save.upgrades.ovenLevel}</span>
+              <span aria-hidden="true">·</span>
+              <span>Lounge Lv.{save.upgrades.patienceLevel}</span>
+            </div>
+            <div className="flex sm:hidden items-center gap-1.5 font-mono-num">
+              <span>Day {save.dailyStreakDays} Streak</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#1F8A5B] font-semibold">Offline Ready</span>
+            </div>
             <a
               href="/privacy-policy.html"
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 whitespace-nowrap"
+              className="font-semibold text-[#6E5646] hover:text-[#2B1D16] underline underline-offset-2 whitespace-nowrap"
             >
               Privacy
             </a>
           </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] text-[#7D6352]">
+            <span className="font-mono-num truncate">Build {APP_VERSION}</span>
+            <button
+              type="button"
+              onClick={() => void handleCheckForUpdate()}
+              className="px-2 py-0.5 rounded-md bg-[#F5E9D8] hover:bg-[#ECD9C0] border border-[#E2CCB0] text-[10px] font-bold text-[#5C3A28] transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {updateCheckState === 'checking'
+                ? 'Checking…'
+                : updateCheckState === 'found'
+                ? 'Update Ready!'
+                : updateCheckState === 'latest'
+                ? 'Up to Date'
+                : 'Check Updates'}
+            </button>
+          </div>
         </div>
-        {/* Subtle bottom scroll fade so last drawer items never look hard-clipped */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
-        />
+        </div>
         </aside>
       </div>
 
-      {/* Compact Quick-Play Dock when Left Drawer is collapsed — phone-native full-width thumb dock + zone switcher */}
-      {!drawerOpen && (
-        <div className="pointer-events-auto relative z-20 mt-2 self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 w-full sm:w-auto max-w-[420px] sm:max-w-full">
-          {/* Mobile Portrait Camera Switcher: lets phone players smoothly glide between Lounge, Main Counter & Pet Stall */}
-          {onSelectHubZone && (
-            <div
-              role="tablist"
-              aria-label="Bakery Camera Views"
-              className="md:hidden inline-flex items-center gap-1 p-1 rounded-full bg-[#24140C]/72 backdrop-blur-md border border-[#E5C69A]/35 shadow-md"
-            >
-              {(
-                [
-                  { id: 'lounge', label: 'Lounge', dot: urgentWaitingCount > 0 || vipWaitingCount > 0 ? '#FBBF24' : null },
-                  { id: 'counter', label: 'Counter', dot: null },
-                  { id: 'pets', label: 'Pet Bar', dot: petOrdersCount > 0 ? '#34D399' : null },
-                ] as const
-              ).map((z) => {
-                const isActive = activeHubZone === z.id;
-                return (
-                  <button
-                    key={z.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => {
-                      setActiveHubZone(z.id);
-                      onSelectHubZone(z.id);
-                    }}
-                    className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-bold tracking-tight flex items-center gap-1.5 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-[#FFFBF4] text-[#2B1D16] shadow-xs'
-                        : 'text-[#F5E6D3]/90 hover:text-white'
-                    }`}
-                  >
-                    <span>{z.label}</span>
-                    {z.dot && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: z.dot }}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Single-Line Level Objective + VIP/Urgent Queue Strip */}
-          <div
-            className={`inline-flex items-center justify-center gap-1.5 max-w-full px-3 py-1 rounded-full border backdrop-blur-md shadow-sm text-[11px] font-semibold min-w-0 ${
-              nextCustomerIsVip
-                ? 'bg-[#FFFBEB]/95 border-[#EAB308]/80 text-[#78350F]'
-                : nextCustomerUrgent || urgentWaitingCount > 0
-                ? 'bg-[#FFF1F2]/95 border-[#FDA4AF] text-[#9F1239]'
-                : 'bg-[#FFFBF5]/94 border-[#DFCBB0] text-[#5C4436]'
-            }`}
-          >
-            <Target className="w-3.5 h-3.5 text-[#D94668] shrink-0" />
-            <span className="truncate">{levelObjectiveText}</span>
-            {nextCustomerIsVip ? (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FDE68A] text-[#78350F] text-[10px] font-extrabold leading-none shrink-0">
-                <Crown className="w-2.5 h-2.5 shrink-0" />
-                {nextCustomerName ? `VIP ${nextCustomerName.split(' ')[0]}` : 'VIP #1'}
-              </span>
-            ) : nextCustomerUrgent || urgentWaitingCount > 0 ? (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[10px] font-extrabold leading-none shrink-0">
-                <Clock className="w-2.5 h-2.5 shrink-0" />
-                Urgent
-              </span>
-            ) : vipWaitingCount > 0 ? (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold leading-none shrink-0">
-                <Crown className="w-2.5 h-2.5 shrink-0" />
-                VIP
-              </span>
-            ) : null}
-          </div>
-
-          {/* Equal-Height, Thumb-Balanced 3-Button Action Dock (full-width on phones, snug on desktop) */}
-          <div className="w-full sm:w-auto grid grid-cols-[1.35fr_1fr_auto] sm:flex items-stretch gap-1.5 sm:gap-2 bakery-dock border rounded-2xl p-1.5 max-w-full">
-            <button
-              type="button"
-              onClick={() => onStartOrder(true)}
-              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold leading-none text-[#FFFDF9] bg-gradient-to-b from-[#DF4D70] to-[#C6385A] hover:from-[#D44164] hover:to-[#B82F50] border border-[#AC2A49] shadow-[inset_0_1px_0_rgba(255,232,238,0.35),0_2px_6px_rgba(122,26,48,0.28)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current shrink-0" />
-              <span>Serve · Lv.{activeLevelDef.level}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="h-[48px] sm:h-[46px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 text-xs sm:text-sm font-bold leading-none text-[#3B2316] bg-gradient-to-b from-[#FAF0E2] to-[#EEDAC1] hover:from-[#F5E7D5] hover:to-[#E6CEB1] border border-[#CCA476] shadow-[inset_0_1px_0_rgba(255,253,248,0.85)] active:scale-[0.97] rounded-xl transition-all whitespace-nowrap cursor-pointer"
-            >
-              <Menu className="w-4 h-4 text-[#9A5A3A] shrink-0" />
-              <span className="min-[400px]:hidden">Menu</span>
-              <span className="hidden min-[400px]:inline">Bakery Menu</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenPetCounter}
-              aria-label="Open Pet Treats Counter"
-              className={`h-[48px] sm:h-[46px] min-w-[48px] flex items-center justify-center gap-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-bold leading-none rounded-xl border shadow-[inset_0_1px_0_rgba(255,253,248,0.75)] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
-                petOrdersCount > 0
-                  ? 'bg-gradient-to-b from-[#E5F0E6] to-[#D4E6D8] hover:from-[#DCEAD0] hover:to-[#C9DFCE] border-[#4A7D63] text-[#1A3B2D]'
-                  : 'bg-gradient-to-b from-[#F1F6F0] to-[#E3ECE3] hover:from-[#E7F0E7] hover:to-[#D8E5D8] border-[#89A993] text-[#224436]'
-              }`}
-            >
-              <PawPrint
-                className={`w-4 h-4 shrink-0 ${
-                  petOrdersCount > 0 ? 'text-[#245A45]' : 'text-[#2F6650]'
-                }`}
-              />
-              <span>Pets</span>
-              {petOrdersCount > 0 && (
-                <span className="font-mono-num text-[11px] font-bold leading-none px-1.5 py-0.5 rounded-full bg-[#265D47] text-[#FFFBF5]">
-                  {petOrdersCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* DAILY CHALLENGES & STREAK BONUS MODAL */}
       {modal === 'daily' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs safe-area-pad modal-enter">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad modal-enter">
           <div className="w-full max-w-md max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
             <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
               <div className="min-w-0">
@@ -1334,17 +1411,13 @@ export function HubOverlay({
               </button>
             </div>
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
-            />
           </div>
         </div>
       )}
 
       {/* 45 CAREER LEVELS & 3 PROGRESSIVE VENUE MAPS MODAL */}
       {modal === 'levels' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad modal-enter">
           <div className="w-full max-w-2xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
             <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
               <div className="min-w-0">
@@ -1511,17 +1584,13 @@ export function HubOverlay({
               })}
             </div>
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none h-8 -mt-8 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
-            />
           </div>
         </div>
       )}
 
       {/* 10 CAKE FLAVORS / RECIPE BOOK MODAL */}
       {modal === 'recipes' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/55 backdrop-blur-xs safe-area-pad modal-enter">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad modal-enter">
           <div className="w-full max-w-2xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
             <div className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
               <div className="min-w-0">
@@ -1599,17 +1668,13 @@ export function HubOverlay({
               })}
             </div>
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
-            />
           </div>
         </div>
       )}
 
       {/* REDESIGNED CLEAN 3-TAB UPGRADE SHOP MODAL */}
       {modal === 'shop' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/58 backdrop-blur-xs safe-area-pad modal-enter">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad modal-enter">
           <div className="w-full max-w-xl max-h-[min(86dvh,calc(100dvh-2rem))] flex flex-col overflow-hidden bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl shadow-2xl">
             {/* Header + Coin Balance */}
             <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-[#EBDCC8] shrink-0">
@@ -1952,13 +2017,9 @@ export function HubOverlay({
               </div>
             )}
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none h-7 -mt-7 relative z-10 bg-gradient-to-t from-[#FFFBF5] via-[#FFFBF5]/85 to-transparent shrink-0"
-            />
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { ArrowRight, Coins, Crown, Flame, PenLine, Sparkles, Truck, Zap } from 'lucide-react';
 import { SHIFT_EVENTS } from '../game/extras';
+import { dedupeLabels } from '../game/nameManager';
 import { FROSTINGS, RECIPES, TOPPINGS } from '../game/recipes';
 import { CustomerOrder, DifficultyTier } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
@@ -35,10 +36,27 @@ export function OrderTicketOverlay({
   const recipe = RECIPES[order.recipeId];
   const frosting = FROSTINGS[order.frostingId];
 
+  const shiftChips =
+    order.shiftEvent && order.shiftEvent !== 'none'
+      ? dedupeLabels([
+          ...SHIFT_EVENTS[order.shiftEvent].title.split('·'),
+          ...SHIFT_EVENTS[order.shiftEvent].shortLabel.split('·'),
+        ])
+      : [];
+
+  const uniqueModifiers = dedupeLabels(
+    order.modifiers.flatMap((m) => m.split('·'))
+  ).filter((m) => !shiftChips.some((sc) => sc.toLowerCase() === m.toLowerCase()));
+
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-10">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Order from ${order.customer.name}`}
+      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad p-3 sm:p-6"
+    >
       <div
-        className={`ticket-slide-in pointer-events-auto w-full max-w-md max-h-[70vh] sm:max-h-[88vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md rounded-2xl p-4 sm:p-6 shadow-2xl border ${
+        className={`ticket-slide-in w-full max-w-md max-h-[min(88dvh,calc(100dvh-1.5rem))] overflow-y-auto bg-[#FFFBF5] rounded-2xl p-4 sm:p-6 shadow-2xl border ${
           order.isMysteryVip
             ? 'border-[#F59E0B] ring-2 ring-[#FCD34D]/60'
             : order.isVip
@@ -123,22 +141,17 @@ export function OrderTicketOverlay({
           </div>
         )}
 
-        {/* Shift Event Banner (Rush Hour / Warm Lamp) */}
-        {order.shiftEvent && order.shiftEvent !== 'none' && (
+        {/* Shift Event Banner (Rush Hour / Warm Lamp — deduplicated) */}
+        {order.shiftEvent && order.shiftEvent !== 'none' && shiftChips.length > 0 && (
           <div
-            className={`mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-bold ${
+            className={`mt-3 flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${
               order.shiftEvent === 'rush_hour'
                 ? 'bg-rose-50 border-rose-300 text-rose-900'
                 : 'bg-amber-50 border-amber-300 text-amber-900'
             }`}
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Zap className="w-4 h-4 shrink-0" />
-              <span>{SHIFT_EVENTS[order.shiftEvent].title}</span>
-            </span>
-            <span className="text-[11px] font-semibold opacity-90">
-              {SHIFT_EVENTS[order.shiftEvent].shortLabel}
-            </span>
+            <Zap className="w-4 h-4 shrink-0" />
+            <span className="truncate">{shiftChips.join(' · ')}</span>
           </div>
         )}
 
@@ -148,9 +161,9 @@ export function OrderTicketOverlay({
         </p>
 
         {/* Level Challenge Rules Summary */}
-        {order.modifiers.length > 0 && (
+        {uniqueModifiers.length > 0 && (
           <div className="mt-2.5 text-xs font-semibold text-[#8C4D32]">
-            Order Rules: {order.modifiers.join(' · ')}
+            Order Rules: {uniqueModifiers.join(' · ')}
           </div>
         )}
 

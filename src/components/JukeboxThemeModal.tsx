@@ -54,7 +54,7 @@ export function JukeboxThemeModal({
   onClose,
 }: JukeboxThemeModalProps) {
   return (
-    <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#231712]/60 backdrop-blur-xs p-3 sm:p-5 safe-area-pad">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] p-3 sm:p-5 safe-area-pad">
       <div className="w-full max-w-xl max-h-[88vh] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-[#EBDCC8]">

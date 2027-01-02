@@ -113,6 +113,9 @@ export interface RenderState {
   shiftEvent: ShiftEventId;
   petOrders: PetOrder[];
   kitchenActors: KitchenActorState[];
+  // Visible virtual horizontal bounds for viewport-aware nameplate/pill clamping (mobile & desktop)
+  visibleMinX?: number;
+  visibleMaxX?: number;
 }
 
 // Performance Safeguard: Single reusable offscreen canvas cache for static wall/tile & rich wood-grain counter layers.
@@ -368,7 +371,9 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
       state.moodTime,
       state.counterStyleId,
       state.lightingAccentId,
-      state.propBounce
+      state.propBounce,
+      state.visibleMinX ?? 0,
+      state.visibleMaxX ?? VIRTUAL_W
     );
   }
 
@@ -407,16 +412,26 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
       break;
   }
 
-  // Artisanal Walnut & Carrara Marble Pet Treats Counter in foreground right (front-of-house)
+  // Artisanal Walnut & Carrara Marble Pet Treats Counter in foreground left under the bakery window (HUB only so ORDER/SERVE customer stays unobstructed)
   if (!isKitchenPhase) {
-    drawPetTreatsCounter(ctx, state.time, state.petOrders, state.propBounce?.petStall ?? 0);
-    // Render crisp staff nameplates above counter lips so they stay legible & unobstructed
-    drawKitchenActorBadges(ctx, state.kitchenActors);
+    const vMinX = state.visibleMinX ?? 0;
+    const vMaxX = state.visibleMaxX ?? VIRTUAL_W;
     if (state.phase === 'HUB') {
-      drawStationStatusIndicators(ctx, state);
+      drawPetTreatsCounter(
+        ctx,
+        state.time,
+        state.petOrders,
+        state.propBounce?.petStall ?? 0,
+        state.moodTime
+      );
+    }
+    // Render crisp staff nameplates above counter lips so they stay legible, non-colliding & clamped inside viewport
+    drawKitchenActorBadges(ctx, state.kitchenActors, vMinX, vMaxX);
+    if (state.phase === 'HUB') {
+      drawStationStatusIndicators(ctx, state, vMinX, vMaxX);
     }
     if (state.sceneBubbles && state.sceneBubbles.length > 0) {
-      drawSceneBubbles(ctx, state.sceneBubbles);
+      drawSceneBubbles(ctx, state.sceneBubbles, vMinX, vMaxX);
     }
   }
 
@@ -912,7 +927,9 @@ function drawBakeryBackdrop(
   moodTime: MoodTimeId,
   counterStyleId: CounterStyleId,
   lightingAccentId: LightingAccentId,
-  propBounce?: RenderState['propBounce']
+  propBounce?: RenderState['propBounce'],
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
 ): void {
   // 1. Offscreen-Cached Custom Wallpaper, Soft Background Depth Veil & Wainscoting Base
   const wallCacheKey = `${theme.id}|${wallpaperId}|${moodTime}`;
@@ -1656,7 +1673,9 @@ function drawBakeryBackdrop(
     venueId,
     waitingCustomers,
     propBounce?.booth ?? 0,
-    propBounce?.boothSeatIdx ?? -1
+    propBounce?.boothSeatIdx ?? -1,
+    visibleMinX,
+    visibleMaxX
   );
 
   // 7. Theme-Specific Floating Ambient Motes (Sakura petals, sunlit dust, fireflies, leaves, snowflakes)
@@ -2172,7 +2191,9 @@ function drawCustomerWaitingLounge(
   venueId: VenueId,
   waitingCustomers: WaitingCustomer[],
   boothBounce = 0,
-  boothSeatIdx = -1
+  boothSeatIdx = -1,
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
 ): void {
   // Recessed architectural 6-Seat Banquette Waiting Lounge positioned cleanly BEHIND the staff service lane
   // Elevated perspective (backTopY=278, tableY=358) + oak/brass partition rail at y=388 ensures seated guests
@@ -2207,9 +2228,20 @@ function drawCustomerWaitingLounge(
   ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
   ctx.fillRect(0, chairRailY, VIRTUAL_W, 1.8);
 
-  // Small classy brass "WAITING LOUNGE" plaque neatly centered on the rail (zero overlap!)
+  // Small classy brass "WAITING LOUNGE" plaque neatly clamped inside visible viewport bounds
+  const plaqueW = 176;
+  const idealPlaqueCx = banquetteLeft + banquetteW / 2;
+  const minPlaqueCx = Math.max(banquetteLeft + plaqueW / 2 + 8, visibleMinX + plaqueW / 2 + 12);
+  const maxPlaqueCx = Math.min(
+    banquetteLeft + banquetteW - plaqueW / 2 - 8,
+    visibleMaxX - plaqueW / 2 - 12
+  );
+  const plaqueCx =
+    minPlaqueCx <= maxPlaqueCx
+      ? Math.max(minPlaqueCx, Math.min(maxPlaqueCx, idealPlaqueCx))
+      : idealPlaqueCx;
   ctx.fillStyle = venueId === 'luxury_mall' ? '#1E1B2E' : '#3E2723';
-  roundRectPath(ctx, banquetteLeft + banquetteW / 2 - 88, chairRailY - 14, 176, 20, 6);
+  roundRectPath(ctx, plaqueCx - plaqueW / 2, chairRailY - 14, plaqueW, 20, 6);
   ctx.fill();
   ctx.strokeStyle = '#D4A14E';
   ctx.lineWidth = 1.4;
@@ -2217,7 +2249,7 @@ function drawCustomerWaitingLounge(
   ctx.fillStyle = '#FEF3C7';
   ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('WAITING LOUNGE · LINE #1–#6', banquetteLeft + banquetteW / 2, chairRailY - 0.5);
+  ctx.fillText('WAITING LOUNGE · LINE #1–#6', plaqueCx, chairRailY - 0.5);
 
   // 2. Continuous Tailored Upholstered Banquette Backrest Frame (recessed café sofa!)
   const woodColor = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
@@ -2315,6 +2347,32 @@ function drawCustomerWaitingLounge(
   ctx.fill();
   ctx.restore();
 
+  // Deduplicate/stagger HURRY badges: show only on the most urgent visible seats with >=240px separation
+  // so identical HURRY pills never stack together or clip off left/right viewport edges on narrow phones
+  const hurryBadgeSeats = new Set<number>();
+  const urgentVisibleCandidates: Array<{ idx: number; sx: number; waitSec: number }> = [];
+  for (let i = 0; i < seatCount; i++) {
+    const occ = waitingCustomers[i];
+    const seatCenterX = startX + i * stepX;
+    if (
+      occ &&
+      occ.waitSec >= 42 &&
+      seatCenterX >= visibleMinX + 46 &&
+      seatCenterX <= visibleMaxX - 46
+    ) {
+      urgentVisibleCandidates.push({ idx: i, sx: seatCenterX, waitSec: occ.waitSec });
+    }
+  }
+  urgentVisibleCandidates.sort((a, b) => (a.idx === 0 ? -1 : b.idx === 0 ? 1 : b.waitSec - a.waitSec));
+  const acceptedHurryX: number[] = [];
+  for (const cand of urgentVisibleCandidates) {
+    if (acceptedHurryX.length >= 2) break;
+    if (acceptedHurryX.every((x) => Math.abs(x - cand.sx) >= 240)) {
+      hurryBadgeSeats.add(cand.idx);
+      acceptedHurryX.push(cand.sx);
+    }
+  }
+
   // 3. Seated Guests strictly clipped inside their booth bay & behind their tabletop + Individual Bistro Tables
   for (let i = 0; i < seatCount; i++) {
     const sx = startX + i * stepX;
@@ -2341,14 +2399,14 @@ function drawCustomerWaitingLounge(
     if (occupant) {
       ctx.save();
       ctx.beginPath();
-      ctx.rect(sx - stepX / 2 + 8, backTopY - 22, stepX - 16, tableY - (backTopY - 22) - 1);
+      ctx.rect(sx - stepX / 2 + 10, backTopY - 10, stepX - 20, tableY - (backTopY - 10) - 2);
       ctx.clip();
 
       if (occupant.customer.partner) {
         // Cozy couple seated snugly side-by-side inside their single booth bay!
         ctx.save();
-        ctx.translate(sx - 18, seatY + 4 + seatHopY);
-        ctx.scale(0.25 * (1 + seatSpring * 0.08), 0.25 * (1 - seatSpring * 0.08));
+        ctx.translate(sx - 18, seatY + 7 + seatHopY);
+        ctx.scale(0.24 * (1 + seatSpring * 0.08), 0.24 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer,
@@ -2360,8 +2418,8 @@ function drawCustomerWaitingLounge(
         ctx.restore();
 
         ctx.save();
-        ctx.translate(sx + 18, seatY + 5 + seatHopY);
-        ctx.scale(0.24 * (1 + seatSpring * 0.08), 0.24 * (1 - seatSpring * 0.08));
+        ctx.translate(sx + 18, seatY + 8 + seatHopY);
+        ctx.scale(0.23 * (1 + seatSpring * 0.08), 0.23 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer.partner,
@@ -2374,8 +2432,8 @@ function drawCustomerWaitingLounge(
       } else {
         // Solo guest seated comfortably centered behind their bistro table
         ctx.save();
-        ctx.translate(sx, seatY + seatHopY);
-        ctx.scale(0.32 * (1 + seatSpring * 0.08), 0.32 * (1 - seatSpring * 0.08));
+        ctx.translate(sx, seatY + 4 + seatHopY);
+        ctx.scale(0.3 * (1 + seatSpring * 0.08), 0.3 * (1 - seatSpring * 0.08));
         drawSingleCustomer(
           ctx,
           occupant.customer,
@@ -2386,6 +2444,9 @@ function drawCustomerWaitingLounge(
         );
         ctx.restore();
       }
+      // Subtle warm atmospheric depth veil over recessed lounge guests so foreground staff stay crisp in front
+      ctx.fillStyle = theme.isNight ? 'rgba(18, 16, 28, 0.14)' : 'rgba(54, 34, 20, 0.06)';
+      ctx.fillRect(sx - stepX / 2 + 10, backTopY - 10, stepX - 20, tableY - (backTopY - 10) - 2);
       ctx.restore();
     }
 
@@ -2484,20 +2545,27 @@ function drawCustomerWaitingLounge(
     ctx.textAlign = 'center';
     ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 10.5);
 
-    // D. Compact Urgent Alert Pill ONLY if waiting too long (>= 42s)
-    if (isUrgentSeat) {
-      const bob = Math.sin(time * 4.2 + i) * 2;
-      const py = backTopY - 6 + bob;
+    // D. Deduplicated, viewport-clamped Urgent Alert Pill tucked cleanly inside the booth crest
+    // (strictly below the WAITING LOUNGE header rail and strictly above tabletop #1-#6 badges)
+    if (hurryBadgeSeats.has(i)) {
+      const bob = Math.sin(time * 4.0 + i) * 1.5;
+      const py = backTopY + 14 + bob;
+      const pillW = 40;
+      const minPillX = Math.max(banquetteLeft + 8, visibleMinX + 12);
+      const maxPillX = Math.min(banquetteLeft + banquetteW - pillW - 8, visibleMaxX - pillW - 12);
+      const rawPillX = sx - stepX / 2 + 12;
+      const pillX =
+        minPillX <= maxPillX ? Math.max(minPillX, Math.min(maxPillX, rawPillX)) : rawPillX;
       ctx.fillStyle = '#FEF3C7';
       ctx.strokeStyle = '#DC2626';
-      ctx.lineWidth = 1.6;
-      roundRectPath(ctx, sx + 12, py - 8, 38, 14, 5);
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, pillX, py - 7, pillW, 14, 5);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#B91C1C';
       ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('HURRY', sx + 31, py + 1.5);
+      ctx.fillText('HURRY', pillX + pillW / 2, py + 2);
     }
 
     ctx.restore();
@@ -2538,13 +2606,13 @@ function drawHubDisplayCounter(
   cakeBounce = 0,
   phoneBounce = 0
 ): void {
-  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the foreground counter
-  // Positioned cleanly between the retro telephone and the artisanal Pet Patisserie bar
-  const cx = 865;
-  const cy = 534;
+  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the foreground right-center counter
+  // Positioned cleanly below Nora · Baker and her nameplate so nothing touches or clips
+  const cx = 948;
+  const cy = 562;
 
   // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings or tapped!)
-  const px = 656;
+  const px = 648;
   const py = 568;
   const ringShake = incomingCallRinging ? Math.sin(time * 38) * 3.5 : 0;
   const phoneScale = 1 + Math.sin(phoneBounce * Math.PI * 2) * phoneBounce * 0.11;
@@ -2609,11 +2677,11 @@ function drawHubDisplayCounter(
   }
   ctx.restore();
 
-  // Gently scaled hero cake stand with tactile tap spring bounce
+  // Sleekly scaled hero cake stand with tactile tap spring bounce & clear vertical breathing room below Nora's nameplate
   const cakeSpring = Math.sin(cakeBounce * Math.PI * 2) * cakeBounce * 0.075;
   ctx.save();
   ctx.translate(cx, cy + 40);
-  ctx.scale(0.88 * (1 + cakeSpring), 0.88 * (1 - cakeSpring * 0.6));
+  ctx.scale(0.75 * (1 + cakeSpring), 0.75 * (1 - cakeSpring * 0.6));
   ctx.translate(-cx, -(cy + 40));
 
   // Grounded multi-layer contact shadow + soft warm brass reflection pool on polished wood counter
@@ -2758,10 +2826,10 @@ function drawHubDisplayCounter(
   ctx.globalAlpha = 1;
   ctx.restore();
 
-  // Mini cupcakes beside stand
+  // Mini cupcakes flanking the hero cake stand (now cleanly unobstructed on the right counter!)
   const miniPositions = [
-    { x: 752, y: 576, frosting: '#7DD3B0' },
-    { x: 1122, y: 580, frosting: '#5D3525' },
+    { x: 820, y: 580, frosting: '#7DD3B0' },
+    { x: 1094, y: 580, frosting: '#5D3525' },
   ];
   miniPositions.forEach((m) => {
     ctx.fillStyle = 'rgba(54,29,14,0.22)';
@@ -8516,13 +8584,16 @@ function drawPetTreatsCounter(
   ctx: CanvasRenderingContext2D,
   time: number,
   petOrders: PetOrder[],
-  stallBounce = 0
+  stallBounce = 0,
+  moodTime: MoodTimeId = 'sunny_morning'
 ): void {
   ctx.save();
-  const baseX = 1012;
-  const baseY = 434;
-  const w = 222;
-  const h = 152;
+  // Positioned on the open left side directly beneath the arched bakery window (x = 112..328, center = 220)
+  // Balances the right-side booths & cake stand with generous left-edge breathing room on desktop & 360px mobile
+  const baseX = 112;
+  const baseY = 438;
+  const w = 216;
+  const h = 148;
   if (stallBounce > 0) {
     const s = Math.sin(stallBounce * Math.PI * 2) * stallBounce * 0.035;
     ctx.translate(baseX + w / 2, baseY + h);
@@ -8530,34 +8601,44 @@ function drawPetTreatsCounter(
     ctx.translate(-(baseX + w / 2), -(baseY + h));
   }
 
-  // Deep two-tier grounded contact shadow + ambient penumbra cast on bakery counter/floor
+  const warmSunAlpha = moodTime === 'cozy_rainy' ? 0.14 : moodTime === 'golden_evening' ? 0.3 : 0.24;
+
+  // Directional grounded floor shadow cast gently down-right to match the arched window light shaft
   const shadowGrad = ctx.createRadialGradient(
-    baseX + w / 2 + 4,
+    baseX + w / 2 + 14,
     baseY + h + 11,
     18,
-    baseX + w / 2 + 4,
+    baseX + w / 2 + 14,
     baseY + h + 11,
-    w * 0.64
+    w * 0.68
   );
-  shadowGrad.addColorStop(0, 'rgba(24, 12, 6, 0.42)');
-  shadowGrad.addColorStop(0.58, 'rgba(30, 16, 10, 0.22)');
-  shadowGrad.addColorStop(1, 'rgba(30, 16, 10, 0)');
+  shadowGrad.addColorStop(0, 'rgba(30, 16, 8, 0.42)');
+  shadowGrad.addColorStop(0.55, 'rgba(36, 20, 10, 0.2)');
+  shadowGrad.addColorStop(1, 'rgba(36, 20, 10, 0)');
   ctx.fillStyle = shadowGrad;
   ctx.beginPath();
-  ctx.ellipse(baseX + w / 2 + 4, baseY + h + 11, w * 0.6, 20, 0, 0, Math.PI * 2);
+  ctx.ellipse(baseX + w / 2 + 14, baseY + h + 11, w * 0.65, 20, 0.04, 0, Math.PI * 2);
   ctx.fill();
-  // Tight occlusion strip right beneath walnut baseboard
-  ctx.fillStyle = 'rgba(18, 9, 5, 0.44)';
-  roundRectPath(ctx, baseX + 4, baseY + h - 2, w - 8, 8, 4);
+  // Tight contact occlusion strip directly beneath the oiled walnut baseboard
+  ctx.fillStyle = 'rgba(22, 11, 6, 0.44)';
+  roundRectPath(ctx, baseX + 4, baseY + h - 2, w - 6, 8, 4);
   ctx.fill();
 
-  // Oiled Walnut Wood & Deep Botanical Sage Cabinetry Body
-  const cabinetGrad = ctx.createLinearGradient(baseX, baseY + 24, baseX, baseY + h);
-  cabinetGrad.addColorStop(0, '#274E45');
-  cabinetGrad.addColorStop(0.55, '#1D3C35');
-  cabinetGrad.addColorStop(1, '#142A25');
+  // Oiled Walnut Wood & Warm Botanical Sage Cabinetry Body (harmonized with bakery lighting — no neon teal)
+  const cabinetGrad = ctx.createLinearGradient(baseX, baseY + 24, baseX + w, baseY + h);
+  cabinetGrad.addColorStop(0, '#335B4F');
+  cabinetGrad.addColorStop(0.45, '#25473E');
+  cabinetGrad.addColorStop(1, '#19312B');
   roundRectPath(ctx, baseX, baseY + 24, w, h - 24, 12);
   ctx.fillStyle = cabinetGrad;
+  ctx.fill();
+
+  // Soft sunlit warmth from the arched window across the left shoulder of the cabinetry
+  const sideSunGrad = ctx.createLinearGradient(baseX, baseY + 24, baseX + 86, baseY + h);
+  sideSunGrad.addColorStop(0, `rgba(255, 240, 204, ${(warmSunAlpha * 0.72).toFixed(3)})`);
+  sideSunGrad.addColorStop(1, 'rgba(255, 240, 204, 0)');
+  ctx.fillStyle = sideSunGrad;
+  roundRectPath(ctx, baseX, baseY + 24, w, h - 24, 12);
   ctx.fill();
 
   // Rich Walnut Frame Molding around cabinetry
@@ -8566,13 +8647,13 @@ function drawPetTreatsCounter(
   ctx.stroke();
 
   // Recessed Architectural Wainscoting Panels on counter front
-  ctx.strokeStyle = 'rgba(218, 184, 124, 0.38)';
+  ctx.strokeStyle = 'rgba(218, 184, 124, 0.36)';
   ctx.lineWidth = 1.4;
   roundRectPath(ctx, baseX + 12, baseY + 36, w - 24, h - 48, 7);
   ctx.stroke();
 
   // Subtle vertical wood trim flutes
-  ctx.strokeStyle = 'rgba(10, 22, 18, 0.35)';
+  ctx.strokeStyle = 'rgba(14, 24, 20, 0.32)';
   ctx.lineWidth = 1.2;
   for (let fx = baseX + 26; fx < baseX + w - 20; fx += 24) {
     ctx.beginPath();
@@ -8581,66 +8662,73 @@ function drawPetTreatsCounter(
     ctx.stroke();
   }
 
-  // Polished Carrara Marble Countertop Slab with Beveled Edge
+  // Polished Warm Carrara Marble Countertop Slab with Sunlit Left Bevel
   const marbleGrad = ctx.createLinearGradient(baseX - 8, baseY + 10, baseX + w + 8, baseY + 30);
-  marbleGrad.addColorStop(0, '#FFFDF9');
-  marbleGrad.addColorStop(0.45, '#F3EEE6');
-  marbleGrad.addColorStop(0.85, '#E4DCD0');
-  marbleGrad.addColorStop(1, '#D2C7B8');
+  marbleGrad.addColorStop(0, '#FFFDF7');
+  marbleGrad.addColorStop(0.42, '#F6EFE3');
+  marbleGrad.addColorStop(0.82, '#E5D9C8');
+  marbleGrad.addColorStop(1, '#CFC0AB');
   roundRectPath(ctx, baseX - 8, baseY + 11, w + 16, 18, 6);
   ctx.fillStyle = marbleGrad;
   ctx.fill();
-  ctx.strokeStyle = '#B8A894';
+  ctx.strokeStyle = '#B29B80';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Subtle marble veining & top specular bevel
-  ctx.strokeStyle = 'rgba(168, 152, 134, 0.4)';
+  // Subtle marble veining & warm window specular edge
+  ctx.strokeStyle = 'rgba(168, 152, 134, 0.38)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(baseX + 12, baseY + 18);
   ctx.bezierCurveTo(baseX + 68, baseY + 23, baseX + 122, baseY + 14, baseX + 195, baseY + 21);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(255, 252, 240, 0.88)';
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.moveTo(baseX - 2, baseY + 13);
-  ctx.lineTo(baseX + w + 2, baseY + 13);
+  ctx.moveTo(baseX - 3, baseY + 13);
+  ctx.lineTo(baseX + w * 0.62, baseY + 13);
   ctx.stroke();
 
-  // Brushed Brass Canopy Posts (left & right)
-  const awningY = baseY - 66;
-  [baseX + 6, baseX + w - 12].forEach((px) => {
+  // Brushed Brass Canopy Posts (left & right) — elevated canopy gives Maya · Pets a wide sunlit window opening
+  const awningY = baseY - 134; // y = 304; sleek valance ends at y = 330 well above Maya's eyes/face
+  [baseX + 6, baseX + w - 12].forEach((px, idx) => {
     const postGrad = ctx.createLinearGradient(px, 0, px + 6, 0);
-    postGrad.addColorStop(0, '#9A6F2E');
+    postGrad.addColorStop(0, idx === 0 ? '#F6DC9A' : '#A67A34');
     postGrad.addColorStop(0.45, '#F2D28B');
     postGrad.addColorStop(1, '#78501C');
     ctx.fillStyle = postGrad;
-    ctx.fillRect(px, awningY + 24, 6, 56);
+    ctx.fillRect(px, awningY + 20, 6, baseY + 14 - (awningY + 20));
   });
 
-  // Tailored French Linen Striped Canopy (Botanical Sage & Warm Ivory) with Scalloped Valance
+  // Tailored French Linen Striped Canopy (Warm Botanical Sage & Bakery Cream) with Sleek Scalloped Valance
   const stripes = 7;
   const stripeW = (w + 14) / stripes;
   // Soft shadow underneath canopy
-  ctx.fillStyle = 'rgba(22, 14, 10, 0.22)';
-  roundRectPath(ctx, baseX - 5, awningY + 22, w + 10, 12, 6);
+  ctx.fillStyle = 'rgba(28, 16, 10, 0.2)';
+  roundRectPath(ctx, baseX - 5, awningY + 16, w + 10, 9, 4.5);
   ctx.fill();
 
   for (let i = 0; i < stripes; i++) {
     const sx = baseX - 7 + i * stripeW;
     const isSage = i % 2 === 0;
-    const sGrad = ctx.createLinearGradient(sx, awningY, sx, awningY + 30);
-    sGrad.addColorStop(0, isSage ? '#2F6F60' : '#FFFDF7');
-    sGrad.addColorStop(0.75, isSage ? '#225348' : '#F3E9D8');
-    sGrad.addColorStop(1, isSage ? '#183C34' : '#DFD1BC');
+    const sGrad = ctx.createLinearGradient(sx, awningY, sx, awningY + 24);
+    sGrad.addColorStop(0, isSage ? '#366D5E' : '#FFFDF7');
+    sGrad.addColorStop(0.72, isSage ? '#275348' : '#F4E9D6');
+    sGrad.addColorStop(1, isSage ? '#1C3E35' : '#DFD0B8');
     ctx.fillStyle = sGrad;
     ctx.beginPath();
-    ctx.rect(sx, awningY, stripeW + 0.6, 22);
-    ctx.arc(sx + stripeW / 2, awningY + 22, stripeW / 2 + 0.3, 0, Math.PI);
+    ctx.rect(sx, awningY, stripeW + 0.6, 14);
+    ctx.arc(sx + stripeW / 2, awningY + 14, Math.min(12, stripeW / 2 + 0.3), 0, Math.PI);
     ctx.fill();
   }
-  // Fine gold trim piping along canopy top
+  // Warm window sunlight catchlight across left top half of canopy
+  const canopyGlow = ctx.createLinearGradient(baseX - 7, awningY, baseX + w * 0.65, awningY + 20);
+  canopyGlow.addColorStop(0, `rgba(255, 245, 212, ${warmSunAlpha.toFixed(3)})`);
+  canopyGlow.addColorStop(1, 'rgba(255, 245, 212, 0)');
+  ctx.fillStyle = canopyGlow;
+  ctx.fillRect(baseX - 7, awningY, w + 14, 16);
+
+  // Fine brushed brass trim piping along canopy top
   ctx.strokeStyle = '#D4A853';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -8648,14 +8736,14 @@ function drawPetTreatsCounter(
   ctx.lineTo(baseX + w + 7, awningY + 1);
   ctx.stroke();
 
-  // Engraved Brass & Cream Boutique Nameplate ("PAW PATISSERIE")
-  const plaqueX = baseX + 22;
-  const plaqueY = baseY + 46;
-  const plaqueW = w - 44;
-  const plaqueH = 30;
+  // Engraved Brass & Cream Boutique Nameplate ("PAW & PET PATISSERIE") cleanly below Maya's counter badge
+  const plaqueX = baseX + 20;
+  const plaqueY = baseY + 48;
+  const plaqueW = w - 40;
+  const plaqueH = 29;
   const plaqueGrad = ctx.createLinearGradient(plaqueX, plaqueY, plaqueX, plaqueY + plaqueH);
   plaqueGrad.addColorStop(0, '#FFFDF7');
-  plaqueGrad.addColorStop(1, '#EFE5D1');
+  plaqueGrad.addColorStop(1, '#EFE4CF');
   roundRectPath(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
   ctx.fillStyle = plaqueGrad;
   ctx.fill();
@@ -8675,72 +8763,72 @@ function drawPetTreatsCounter(
     ctx.fill();
   });
 
-  ctx.fillStyle = '#1D3C35';
+  ctx.fillStyle = '#243F38';
   ctx.font = '800 11px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PAW & PET PATISSERIE', baseX + w / 2, plaqueY + plaqueH / 2 + 0.5);
 
-  // Hand-blown Glass Apothecary Treat Jars sitting on the Marble Countertop
+  // Compact Hand-Blown Glass Apothecary Treat Jars tucked neatly on the far-left marble edge so Maya stays 100% clear
   const jarFills = [
     ['#C9853E', '#A86628'],
     ['#D9786C', '#B85B50'],
     ['#D8A143', '#B07B27'],
   ];
   for (let i = 0; i < 3; i++) {
-    const jx = baseX + 26 + i * 36;
-    const jy = baseY - 19;
-    // Jar contact shadow on marble
+    const jx = baseX + 11 + i * 23;
+    const jy = baseY - 13;
+    // Jar contact shadow on marble (angled slightly right with window light)
     ctx.fillStyle = 'rgba(40, 26, 18, 0.18)';
     ctx.beginPath();
-    ctx.ellipse(jx + 12, baseY + 13, 12, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(jx + 11.5, baseY + 13, 11, 2.8, 0, 0, Math.PI * 2);
     ctx.fill();
     // Glass cylinder body
-    const glassGrad = ctx.createLinearGradient(jx, jy, jx + 24, jy);
-    glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-    glassGrad.addColorStop(0.35, 'rgba(235, 245, 242, 0.32)');
-    glassGrad.addColorStop(0.8, 'rgba(255, 255, 255, 0.55)');
-    glassGrad.addColorStop(1, 'rgba(180, 200, 194, 0.58)');
-    roundRectPath(ctx, jx, jy, 24, 30, 6);
+    const glassGrad = ctx.createLinearGradient(jx, jy, jx + 21, jy);
+    glassGrad.addColorStop(0, 'rgba(255, 253, 245, 0.78)');
+    glassGrad.addColorStop(0.35, 'rgba(244, 240, 232, 0.3)');
+    glassGrad.addColorStop(0.8, 'rgba(255, 252, 246, 0.52)');
+    glassGrad.addColorStop(1, 'rgba(186, 178, 166, 0.54)');
+    roundRectPath(ctx, jx, jy, 21, 26, 5.5);
     ctx.fillStyle = glassGrad;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(120, 140, 134, 0.65)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(138, 128, 116, 0.58)';
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     // Artisan biscuits inside jar
     ctx.fillStyle = jarFills[i][1];
     ctx.beginPath();
-    ctx.ellipse(jx + 8, jy + 22, 4.5, 3.2, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(jx + 16, jy + 23, 4.5, 3.2, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(jx + 7, jy + 19, 4, 2.8, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(jx + 14, jy + 20, 4, 2.8, -0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = jarFills[i][0];
     ctx.beginPath();
-    ctx.ellipse(jx + 12, jy + 16, 4.8, 3.3, 0.1, 0, Math.PI * 2);
-    ctx.ellipse(jx + 9, jy + 11, 4.2, 2.9, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(jx + 10.5, jy + 14, 4.2, 2.9, 0.1, 0, Math.PI * 2);
+    ctx.ellipse(jx + 8.5, jy + 9.5, 3.6, 2.5, -0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glass dual specular highlight streaks + top rim catchlight
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.lineWidth = 2.1;
+    // Warm window glass specular highlight streaks
+    ctx.strokeStyle = 'rgba(255, 254, 248, 0.9)';
+    ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(jx + 4.5, jy + 5);
-    ctx.lineTo(jx + 4.5, jy + 24);
+    ctx.moveTo(jx + 4, jy + 4.5);
+    ctx.lineTo(jx + 4, jy + 21);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(jx + 19.5, jy + 7);
-    ctx.lineTo(jx + 19.5, jy + 22);
+    ctx.moveTo(jx + 17, jy + 6);
+    ctx.lineTo(jx + 17, jy + 19);
     ctx.stroke();
 
     // Natural tapered cork stopper
-    const corkGrad = ctx.createLinearGradient(jx + 5, jy - 6, jx + 19, jy - 6);
-    corkGrad.addColorStop(0, '#C28A54');
-    corkGrad.addColorStop(0.5, '#D8A46E');
-    corkGrad.addColorStop(1, '#946234');
-    roundRectPath(ctx, jx + 5, jy - 5, 14, 6.5, 2.5);
+    const corkGrad = ctx.createLinearGradient(jx + 4.5, jy - 5, jx + 16.5, jy - 5);
+    corkGrad.addColorStop(0, '#D49E66');
+    corkGrad.addColorStop(0.5, '#C28A54');
+    corkGrad.addColorStop(1, '#8E5D30');
+    roundRectPath(ctx, jx + 4.5, jy - 4.5, 12, 5.5, 2.2);
     ctx.fillStyle = corkGrad;
     ctx.fill();
   }
@@ -8749,8 +8837,8 @@ function drawPetTreatsCounter(
   const visiblePets = petOrders.slice(0, 2);
   for (let i = 0; i < visiblePets.length; i++) {
     const p = visiblePets[i];
-    const px = baseX + 58 + i * 106;
-    const py = baseY + 132;
+    const px = baseX + 58 + i * 102;
+    const py = baseY + 128;
     const recipe = PET_RECIPES[p.recipeId];
 
     drawRealisticPet(ctx, p.species, p.furColor, px, py, time, i * 2.1 + 0.5);
@@ -9595,11 +9683,15 @@ function drawKitchenActors(
   for (let i = 0; i < sortedActors.length; i++) {
     const a = sortedActors[i];
     const app = STAFF_APPEARANCES[a.id] ?? STAFF_APPEARANCES.head_chef;
-    const actorScale = a.id === 'head_chef' ? 0.68 : 0.63;
+    const actorScale =
+      a.id === 'head_chef' ? 0.68 : a.id === 'pet_attendant' ? 0.66 : 0.63;
     const bounce = actorBounce?.[a.id] ?? 0;
     const spring = Math.sin(bounce * Math.PI * 2) * bounce * 0.085;
     const hopY = bounce > 0 ? -Math.sin(bounce * Math.PI) * 10 : 0;
-    const anchorY = counterHorizonY - 34 + hopY; // waist smoothly meets counter edge at y=436
+    // Give Nora & Maya clean vertical lift so Nora clears the cake stand and Maya's face sits clearly in the sunlit Pet Patisserie opening
+    const verticalLift =
+      a.id === 'assistant_baker' ? 7 : a.id === 'pet_attendant' ? 10 : 0;
+    const anchorY = counterHorizonY - 34 - verticalLift + hopY;
 
     // 1. Clipped human portrait standing naturally behind the service counter
     ctx.save();
@@ -9673,7 +9765,9 @@ function drawKitchenActors(
 
 function drawKitchenActorBadges(
   ctx: CanvasRenderingContext2D,
-  actors: KitchenActorState[]
+  actors: KitchenActorState[],
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
 ): void {
   if (!actors || actors.length === 0) return;
 
@@ -9687,46 +9781,74 @@ function drawKitchenActorBadges(
     return pa !== pb ? pa - pb : a.x - b.x;
   });
 
-  // Track placed badge bounding boxes so NO two labels can ever collide or drift awkwardly off-center
+  // Deduplicate actors by id so no staff member can ever render a double nameplate
+  const uniqueActors: KitchenActorState[] = [];
+  const seenActorIds = new Set<string>();
+  for (const a of sortedActors) {
+    if (seenActorIds.has(a.id)) continue;
+    seenActorIds.add(a.id);
+    uniqueActors.push(a);
+  }
+
+  // Track placed badge bounding boxes so NO two labels can ever collide or clip at viewport edges
   const placed: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
 
-  for (let i = 0; i < sortedActors.length; i++) {
-    const a = sortedActors[i];
+  for (let i = 0; i < uniqueActors.length; i++) {
+    const a = uniqueActors[i];
     const app = STAFF_APPEARANCES[a.id] ?? STAFF_APPEARANCES.head_chef;
     const isChef = a.id === 'head_chef';
+
+    // Skip actors completely outside the visible viewport (e.g. panned off-screen on portrait mobile)
+    if (a.x < visibleMinX - 58 || a.x > visibleMaxX + 58) continue;
 
     ctx.save();
     ctx.font = '800 13.5px "Plus Jakarta Sans", system-ui, sans-serif';
     const textW = Math.ceil(ctx.measureText(app.badgeTitle).width);
-    const labelW = Math.max(isChef ? 92 : 88, textW + 20);
+    const labelW = Math.max(isChef ? 94 : 90, textW + 20);
     const labelH = 24;
 
-    const minCenter = labelW / 2 + 12;
-    const maxCenter = VIRTUAL_W - labelW / 2 - 12;
-    const anchorCenterX = Math.max(minCenter, Math.min(maxCenter, a.x));
-    const nearPetStall = anchorCenterX > 975;
+    const minCenter = Math.max(labelW / 2 + 12, visibleMinX + labelW / 2 + 12);
+    const maxCenter = Math.min(VIRTUAL_W - labelW / 2 - 12, visibleMaxX - labelW / 2 - 12);
+    const anchorCenterX =
+      minCenter <= maxCenter
+        ? Math.max(minCenter, Math.min(maxCenter, a.x))
+        : (visibleMinX + visibleMaxX) * 0.5;
+    const nearPetStall = a.id === 'pet_attendant' || anchorCenterX < 340;
+    const aboveCakeStand = a.id === 'assistant_baker' || (anchorCenterX > 855 && anchorCenterX < 1045);
 
     const rowBase = counterHorizonY + 6;
-    const rowBelow = counterHorizonY + labelH + 10;
-    const rowAbove = counterHorizonY - labelH - 5;
-    const rowLower2 = counterHorizonY + (labelH + 4) * 2 + 6;
+    const rowCakeClear = counterHorizonY - 12; // y = 424..448 -> crisp clearance above hero cake candle
+    const rowPetLip = counterHorizonY + 11; // y = 447..471 -> centered cleanly on Pet Patisserie marble lip above plaque
+    const rowBelow = counterHorizonY + labelH + 12;
+    const rowAbove = counterHorizonY - labelH - 6;
+    const rowLower2 = counterHorizonY + (labelH + 6) * 2 + 6;
+
+    const clampCx = (x: number) =>
+      minCenter <= maxCenter ? Math.max(minCenter, Math.min(maxCenter, x)) : anchorCenterX;
 
     const candidatePositions: Array<{ cx: number; y: number }> = nearPetStall
       ? [
-          { cx: anchorCenterX, y: rowBase },
+          { cx: anchorCenterX, y: rowPetLip },
+          { cx: clampCx(anchorCenterX - 24), y: rowPetLip },
+          { cx: clampCx(anchorCenterX + 24), y: rowPetLip },
           { cx: anchorCenterX, y: rowAbove },
-          { cx: Math.max(minCenter, anchorCenterX - 24), y: rowBase },
-          { cx: Math.min(maxCenter, anchorCenterX + 24), y: rowBase },
-          { cx: Math.max(minCenter, anchorCenterX - 24), y: rowAbove },
-          { cx: Math.min(maxCenter, anchorCenterX + 24), y: rowAbove },
+          { cx: anchorCenterX, y: rowBase },
+        ]
+      : aboveCakeStand
+      ? [
+          { cx: anchorCenterX, y: rowCakeClear },
+          { cx: clampCx(anchorCenterX - 24), y: rowCakeClear },
+          { cx: clampCx(anchorCenterX + 24), y: rowCakeClear },
+          { cx: anchorCenterX, y: rowAbove },
+          { cx: anchorCenterX, y: rowBase },
         ]
       : [
           { cx: anchorCenterX, y: rowBase },
-          { cx: Math.max(minCenter, anchorCenterX - 18), y: rowBase },
-          { cx: Math.min(maxCenter, anchorCenterX + 18), y: rowBase },
+          { cx: clampCx(anchorCenterX - 22), y: rowBase },
+          { cx: clampCx(anchorCenterX + 22), y: rowBase },
           { cx: anchorCenterX, y: rowBelow },
-          { cx: Math.max(minCenter, anchorCenterX - 22), y: rowBelow },
-          { cx: Math.min(maxCenter, anchorCenterX + 22), y: rowBelow },
+          { cx: clampCx(anchorCenterX - 26), y: rowBelow },
+          { cx: clampCx(anchorCenterX + 26), y: rowBelow },
           { cx: anchorCenterX, y: rowAbove },
           { cx: anchorCenterX, y: rowLower2 },
         ];
@@ -9736,7 +9858,7 @@ function drawKitchenActorBadges(
       const x2 = cx + labelW / 2;
       const y2 = yTop + labelH;
       return placed.some(
-        (p) => x1 < p.x2 + 8 && x2 > p.x1 - 8 && yTop < p.y2 + 4 && y2 > p.y1 - 4
+        (p) => x1 < p.x2 + 10 && x2 > p.x1 - 10 && yTop < p.y2 + 6 && y2 > p.y1 - 6
       );
     };
 
@@ -9754,7 +9876,7 @@ function drawKitchenActorBadges(
 
     // Mobile-fast crisp drop shadow (zero shadowBlur overhead)
     roundRectPath(ctx, lx + 1, ly + 2.5, labelW, labelH, 7.5);
-    ctx.fillStyle = 'rgba(18, 9, 5, 0.32)';
+    ctx.fillStyle = 'rgba(18, 9, 5, 0.34)';
     ctx.fill();
 
     roundRectPath(ctx, lx, ly, labelW, labelH, 7.5);
@@ -9790,14 +9912,21 @@ function drawStatusPill(
   bgColor: string,
   borderColor: string,
   textColor: string,
-  pulse = 0
+  pulse = 0,
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
 ): void {
+  if (cx < visibleMinX - 80 || cx > visibleMaxX + 80) return;
+
   ctx.save();
   ctx.font = '800 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
   const textW = Math.ceil(ctx.measureText(label).width);
   const w = textW + 24;
   const h = 20;
-  const x = Math.max(10, Math.min(VIRTUAL_W - w - 10, cx - w / 2));
+  // Mobile-safe edge padding (14px inside visible viewport) so PETS READY & READY never clip on 360px-430px screens
+  const minX = Math.max(14, visibleMinX + 14);
+  const maxX = Math.min(VIRTUAL_W - w - 14, visibleMaxX - w - 14);
+  const x = minX <= maxX ? Math.max(minX, Math.min(maxX, cx - w / 2)) : minX;
   const y = cy - h / 2;
 
   // Mobile-fast offset shadow (avoids per-frame shadowBlur)
@@ -9828,84 +9957,103 @@ function drawStatusPill(
 
 function drawStationStatusIndicators(
   ctx: CanvasRenderingContext2D,
-  state: RenderState
+  state: RenderState,
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
 ): void {
   const pulse = 0.5 + 0.5 * Math.sin(state.time * 5.2);
 
-  // 1. Main Pastry Counter / Head Chef Station
+  // 1. Main Pastry Counter / Head Chef Station — cleanly ABOVE Chef Fafa's tall Michelin toque (y = 276)
   const chef = state.kitchenActors.find((a) => a.id === 'head_chef');
-  const chefX = chef ? chef.x : 690;
+  const chefX = chef ? chef.x : 760;
   if (state.incomingCallRinging) {
     drawStatusPill(
       ctx,
-      656,
+      648,
       516,
       'CALL RINGING',
-      '#EF4444',
+      '#DC2626',
       'rgba(255, 245, 245, 0.96)',
-      '#EF4444',
+      '#DC2626',
       '#991B1B',
-      pulse
+      pulse,
+      visibleMinX,
+      visibleMaxX
     );
   } else if (chef && chef.station === 'pet_counter') {
     drawStatusPill(
       ctx,
       chefX,
-      308,
+      276,
       'BUSY · PETS',
       '#D97706',
       'rgba(255, 251, 240, 0.95)',
-      '#E5B95C',
+      '#DFB468',
       '#78350F',
-      pulse * 0.6
+      pulse * 0.6,
+      visibleMinX,
+      visibleMaxX
     );
   } else {
     drawStatusPill(
       ctx,
       chefX,
-      308,
+      276,
       'READY',
-      '#1F8A5B',
-      'rgba(255, 251, 245, 0.94)',
+      '#2B6B4F',
+      'rgba(255, 251, 245, 0.95)',
       '#CBB292',
       '#2B1D16',
-      0
+      0,
+      visibleMinX,
+      visibleMaxX
     );
   }
 
-  // 2. Paw & Pet Patisserie Station (centered neatly above the linen canopy)
+  // 2. Paw & Pet Patisserie Station (left side under window) — centered neatly ABOVE the stall canopy roof (roof y = 304, pill y = 285)
   const petCount = state.petOrders.length;
   const petPrepping = petCount > 0 && state.petOrders[0].prepProgress > 0;
   if (petCount > 0) {
     drawStatusPill(
       ctx,
-      1123,
-      354,
+      220,
+      285,
       petPrepping
         ? 'BUSY · PREPPING'
         : `${petCount} PET${petCount > 1 ? 'S' : ''} WAITING`,
-      petPrepping ? '#D97706' : '#2B644D',
-      petPrepping ? 'rgba(255, 248, 232, 0.96)' : 'rgba(235, 245, 238, 0.96)',
-      petPrepping ? '#E0A13B' : '#4E8269',
-      petPrepping ? '#78350F' : '#1B3E2F',
-      pulse
+      petPrepping ? '#C87D20' : '#2C614E',
+      petPrepping ? 'rgba(255, 248, 232, 0.96)' : 'rgba(252, 248, 240, 0.96)',
+      petPrepping ? '#D9A14A' : '#8BA896',
+      petPrepping ? '#78350F' : '#1F3F34',
+      pulse,
+      visibleMinX,
+      visibleMaxX
     );
   } else {
     drawStatusPill(
       ctx,
-      1123,
-      354,
+      220,
+      285,
       'PETS READY',
-      '#2F6F60',
-      'rgba(255, 251, 245, 0.92)',
-      '#B4C5B2',
-      '#26473A',
-      0
+      '#2C614E',
+      'rgba(255, 251, 245, 0.95)',
+      '#C6B092',
+      '#244036',
+      0,
+      visibleMinX,
+      visibleMaxX
     );
   }
 }
 
-function drawSceneBubbles(ctx: CanvasRenderingContext2D, bubbles: SceneBubble[]): void {
+function drawSceneBubbles(
+  ctx: CanvasRenderingContext2D,
+  bubbles: SceneBubble[],
+  visibleMinX = 0,
+  visibleMaxX = VIRTUAL_W
+): void {
+  const placed: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+
   for (const b of bubbles) {
     const t = Math.max(0, Math.min(1, b.life / Math.max(0.2, b.maxLife)));
     // Snappy pop-in over first 14%, gentle fade-out over last 24%
@@ -9918,10 +10066,36 @@ function drawSceneBubbles(ctx: CanvasRenderingContext2D, bubbles: SceneBubble[])
     ctx.font = '700 12px "Plus Jakarta Sans", system-ui, sans-serif';
     const textW = Math.ceil(ctx.measureText(b.text).width);
     const padX = 12;
-    const w = Math.min(240, Math.max(82, textW + padX * 2));
+    const maxBubbleW = Math.max(120, Math.min(232, visibleMaxX - visibleMinX - 28));
+    const w = Math.min(maxBubbleW, Math.max(82, textW + padX * 2));
     const h = 28;
-    const cx = Math.max(w / 2 + 16, Math.min(VIRTUAL_W - w / 2 - 16, b.x));
-    const cy = Math.max(58, b.y + floatY);
+    // Clamp strictly inside active visible viewport bounds so bubbles never clip off 360px-430px edges
+    const minCx = Math.max(w / 2 + 12, visibleMinX + w / 2 + 12);
+    const maxCx = Math.min(VIRTUAL_W - w / 2 - 12, visibleMaxX - w / 2 - 12);
+    const cx = minCx <= maxCx ? Math.max(minCx, Math.min(maxCx, b.x)) : (visibleMinX + visibleMaxX) * 0.5;
+    let cy = Math.max(66, b.y + floatY);
+
+    // Keep bubbles cleanly separated from the WAITING LOUNGE rail header (y=250..270)
+    if (cy > 228 && cy < 276) {
+      cy = 224;
+    }
+
+    // Stagger vertically if another active bubble already occupies this region
+    let safety = 0;
+    while (
+      safety < 4 &&
+      placed.some(
+        (p) =>
+          cx - w / 2 < p.x2 + 8 &&
+          cx + w / 2 > p.x1 - 8 &&
+          cy - h / 2 < p.y2 + 6 &&
+          cy + h / 2 > p.y1 - 6
+      )
+    ) {
+      cy = Math.max(64, cy - (h + 10));
+      safety++;
+    }
+    placed.push({ x1: cx - w / 2, x2: cx + w / 2, y1: cy - h / 2, y2: cy + h / 2 });
 
     ctx.translate(cx, cy);
     ctx.scale(popScale, popScale);

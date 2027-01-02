@@ -92,7 +92,7 @@ export function TutorialGuide({ snapshot, onDismiss }: TutorialGuideProps) {
   if (!step || snapshot.isPaused) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-16 sm:top-20 z-30 flex justify-center px-3 safe-area-x panel-enter">
+    <div className="pointer-events-none fixed inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-3 safe-area-x panel-enter">
       <div className="pointer-events-auto w-full max-w-md bg-[#2B1D16]/94 backdrop-blur-md border border-[#E5C79E]/45 text-[#FFFBF5] rounded-2xl px-3.5 py-2.5 shadow-xl flex items-start gap-2.5">
         <div className="w-8 h-8 rounded-lg bg-[#D94668] text-white flex items-center justify-center shrink-0 mt-0.5">
           <ChefHat className="w-4 h-4" />
@@ -112,7 +112,7 @@ export function TutorialGuide({ snapshot, onDismiss }: TutorialGuideProps) {
           type="button"
           onClick={onDismiss}
           aria-label="Skip tutorial guide"
-          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#EBD6BC] hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+          className="min-w-[44px] min-h-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-xl text-[#EBD6BC] hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>

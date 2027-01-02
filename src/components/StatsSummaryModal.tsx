@@ -49,7 +49,7 @@ export const StatsSummaryModal: React.FC<StatsSummaryModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/65 backdrop-blur-sm safe-area-pad">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad">
       <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 py-3.5 bg-gradient-to-r from-[#FEF3C7] via-[#FFEDD5] to-[#FDE68A] border-b border-[#E6C59C] flex items-center justify-between gap-2 shrink-0">

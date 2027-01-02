@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   BookOpen,
   ChefHat,
@@ -6,11 +7,13 @@ import {
   Mic,
   MicOff,
   Play,
+  RefreshCw,
   RotateCcw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { AudioMode, Handedness, SaveData } from '../game/types';
+import { APP_VERSION, triggerManualUpdateCheck } from '../game/version';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface PauseModalProps {
@@ -40,12 +43,22 @@ export function PauseModal({
   onOpenTutorial,
   onReturnToHub,
 }: PauseModalProps) {
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<'idle' | 'checking' | 'latest' | 'found'>('idle');
+
+  const handleCheckUpdate = async () => {
+    if (updateCheckStatus === 'checking') return;
+    setUpdateCheckStatus('checking');
+    const result = await triggerManualUpdateCheck();
+    setUpdateCheckStatus(result.updateAvailable ? 'found' : 'latest');
+    window.setTimeout(() => setUpdateCheckStatus('idle'), 3200);
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-modal-title"
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/65 backdrop-blur-xs p-4 safe-area-pad modal-enter"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] p-4 safe-area-pad modal-enter"
       onClick={(e) => {
         if (e.target === e.currentTarget) onResume();
       }}
@@ -179,12 +192,35 @@ export function PauseModal({
           </button>
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[#EBDCC8] text-center">
+        <div className="mt-4 pt-3 border-t border-[#EBDCC8] flex items-center justify-between gap-2 text-[11px] text-[#7D6352]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-mono-num font-semibold text-[#6E5646] truncate">
+              {APP_VERSION}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdate()}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F5E9D8] hover:bg-[#ECD9C0] text-[10px] font-bold text-[#5C3A28] transition cursor-pointer shrink-0"
+            >
+              <RefreshCw
+                className={`w-2.5 h-2.5 ${updateCheckStatus === 'checking' ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {updateCheckStatus === 'checking'
+                  ? 'Checking…'
+                  : updateCheckStatus === 'found'
+                  ? 'Update Ready!'
+                  : updateCheckStatus === 'latest'
+                  ? 'Up to Date'
+                  : 'Check Update'}
+              </span>
+            </button>
+          </div>
           <a
             href="/privacy-policy.html"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2"
+            className="text-xs font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 shrink-0"
           >
             Privacy Policy
           </a>

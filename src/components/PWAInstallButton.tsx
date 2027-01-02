@@ -72,12 +72,12 @@ export function PWAInstallButton({ variant = 'compact' }: PWAInstallButtonProps)
           role="dialog"
           aria-modal="true"
           aria-labelledby="pwa-install-guide-title"
-          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/65 backdrop-blur-xs safe-area-pad p-4"
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad p-4"
         >
           <div className="modal-enter w-full max-w-sm rounded-2xl bg-[#FFFBF5] border border-[#DFCBB0] p-5 sm:p-6 shadow-2xl">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EBDCC8]">
               <div className="flex items-center gap-2">
-                <span className="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#1F8A5B] shrink-0">
+                <span className="w-9 h-9 rounded-xl bg-[#F3ECE0] border border-[#D4BEA0] flex items-center justify-center text-[#2F5B4E] shrink-0">
                   <Smartphone className="w-5 h-5" />
                 </span>
                 <div>
@@ -238,11 +238,20 @@ export function PWAUpdateBanner() {
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(() =>
     typeof window !== 'undefined' ? Boolean(window.__FAFA_SW_UPDATE_READY__) : false
   );
+  const [latestVersion, setLatestVersion] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? window.__FAFA_LATEST_VERSION__ ?? null : null
+  );
   const [dismissed, setDismissed] = useState(false);
   const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
-    const handleUpdateAvailable = () => {
+    const handleUpdateAvailable = (event: Event) => {
+      const detail = (event as CustomEvent<{ version?: string | null }>).detail;
+      if (detail?.version) {
+        setLatestVersion(detail.version);
+      } else if (typeof window !== 'undefined' && window.__FAFA_LATEST_VERSION__) {
+        setLatestVersion(window.__FAFA_LATEST_VERSION__);
+      }
       setUpdateAvailable(true);
       setDismissed(false);
     };
@@ -255,11 +264,12 @@ export function PWAUpdateBanner() {
   if (!updateAvailable || dismissed) return null;
 
   const handleApplyUpdate = () => {
+    if (updating) return;
     setUpdating(true);
     if (typeof window !== 'undefined' && typeof window.__FAFA_APPLY_SW_UPDATE__ === 'function') {
-      window.__FAFA_APPLY_SW_UPDATE__();
+      void window.__FAFA_APPLY_SW_UPDATE__();
       // Safety fallback reload in case controllerchange does not fire promptly
-      window.setTimeout(() => window.location.reload(), 1600);
+      window.setTimeout(() => window.location.reload(), 2000);
     } else {
       window.location.reload();
     }
@@ -269,14 +279,20 @@ export function PWAUpdateBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/55 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
+      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/60 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
     >
       <div className="flex items-center gap-2 min-w-0">
         <Sparkles className="w-4 h-4 text-[#FCD34D] shrink-0" />
         <div className="min-w-0 leading-tight">
-          <div className="font-bold text-[#FFFBF5] truncate">Update Available</div>
+          <div className="font-bold text-[#FFFBF5] truncate">
+            New Fafa Bakery update ready
+          </div>
           <div className="text-[11px] text-[#E6D5C3] truncate">
-            {updating ? 'Refreshing Fafa Bakery…' : 'New bakery build ready · Saves stay safe'}
+            {updating
+              ? 'Loading latest bakery build…'
+              : latestVersion
+              ? `${latestVersion} · Your saves stay safe`
+              : 'Tap to refresh · Your saves stay safe'}
           </div>
         </div>
       </div>
@@ -286,16 +302,16 @@ export function PWAUpdateBanner() {
           type="button"
           onClick={handleApplyUpdate}
           disabled={updating}
-          className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-75"
+          className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-75"
         >
           <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${updating ? 'animate-spin' : ''}`} />
-          <span>{updating ? 'Updating' : 'Update'}</span>
+          <span>{updating ? 'Refreshing' : 'Refresh Now'}</span>
         </button>
         <button
           type="button"
           onClick={() => setDismissed(true)}
           aria-label="Dismiss update notice"
-          className="flex min-w-[36px] min-h-[36px] items-center justify-center rounded-xl text-[#E6D5C3] hover:bg-white/10 transition-colors cursor-pointer"
+          className="flex min-w-[36px] min-h-[40px] items-center justify-center rounded-xl text-[#E6D5C3] hover:bg-white/10 transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>

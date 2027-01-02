@@ -173,21 +173,21 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#132A24]/70 backdrop-blur-sm safe-area-pad"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad"
     >
-      <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#F7FEFC] border-2 border-[#5EEAD4] shadow-2xl flex flex-col overflow-hidden">
-        {/* Header — Distinct Pet-Safe Emerald Palette */}
-        <div className="px-4 py-3.5 bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#10B981] text-white flex items-center justify-between gap-2 shrink-0">
+      <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFBF5] border-2 border-[#C9B08A] shadow-2xl flex flex-col overflow-hidden">
+        {/* Header — Warm Botanical Sage & Brushed Brass Palette */}
+        <div className="px-4 py-3.5 bg-gradient-to-r from-[#1E3F37] via-[#275247] to-[#2F6154] text-[#FFFDF7] border-b border-[#C99642]/50 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
-              <PawPrint className="w-5 h-5 text-amber-200" />
+            <div className="w-10 h-10 rounded-2xl bg-[#FFFDF7]/15 border border-[#E5C17B]/45 flex items-center justify-center shrink-0">
+              <PawPrint className="w-5 h-5 text-[#F6DA98]" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-black leading-tight truncate">
-                Pet Treats Counter
+                Paw &amp; Pet Patisserie
               </h2>
-              <p className="text-[11px] font-bold text-emerald-100 truncate">
-                100% Pet-Safe Zone · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
+              <p className="text-[11px] font-bold text-[#E6DFC8] truncate">
+                100% Pet-Safe Counter · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
               </p>
             </div>
           </div>
@@ -195,21 +195,21 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Pet Treats Counter"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 flex items-center justify-center text-white shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 border border-[#E5C17B]/35 flex items-center justify-center text-white shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Chef Routing & Staff Status Strip — clean 2-col responsive layout with zero crowding at 360px */}
-        <div className="px-3.5 sm:px-4 py-2.5 bg-[#ECFDF5] border-b border-[#A7F3D0] grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 shrink-0">
+        {/* Chef Routing & Staff Status Strip — warm cream & sage layout with zero crowding at 360px */}
+        <div className="px-3.5 sm:px-4 py-2.5 bg-[#F6EFE3] border-b border-[#E2D1B8] grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleChefAutoHelp}
-            className={`min-h-[44px] min-w-0 px-3 rounded-xl border-2 text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[44px] min-w-0 px-3 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               save.chefAutoHelpPets
-                ? 'bg-[#065F46] text-white border-[#065F46]'
-                : 'bg-white text-[#065F46] border-[#6EE7B7]'
+                ? 'bg-[#254B41] text-[#FFFDF7] border-[#1B3931]'
+                : 'bg-[#FFFDF9] text-[#254B41] border-[#CDB697] hover:bg-[#F3E8D8]'
             }`}
           >
             <ChefHat className="w-4 h-4 shrink-0" />
@@ -219,9 +219,9 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
           <button
             type="button"
             onClick={onOpenStaffModal}
-            className="min-h-[44px] min-w-0 px-3 rounded-xl bg-white border border-[#6EE7B7] text-[#065F46] text-xs font-black flex items-center justify-center gap-1.5 hover:bg-[#D1FAE5] cursor-pointer"
+            className="min-h-[44px] min-w-0 px-3 rounded-xl bg-[#FFFDF9] border border-[#CDB697] text-[#2B1D16] text-xs font-black flex items-center justify-center gap-1.5 hover:bg-[#F3E8D8] cursor-pointer"
           >
-            <Users className="w-4 h-4 shrink-0" />
+            <Users className="w-4 h-4 text-[#254B41] shrink-0" />
             <span className="truncate">
               {attendantActive
                 ? `Maya Lv.${petAttendant.level} Helping`
@@ -235,10 +235,10 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('queue')}
-            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               tab === 'queue'
-                ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-sm'
-                : 'bg-white text-[#0F766E] border-[#99F6E4]'
+                ? 'bg-[#254B41] text-[#FFFDF7] border-[#1B3931] shadow-sm'
+                : 'bg-[#FAF3E8] text-[#254B41] border-[#D8C2A4] hover:bg-[#F1E4D1]'
             }`}
           >
             <PawPrint className="w-4 h-4 shrink-0" />
@@ -247,10 +247,10 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('menu')}
-            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`flex-1 min-w-0 min-h-[44px] rounded-2xl px-2 text-xs font-black border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               tab === 'menu'
-                ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-sm'
-                : 'bg-white text-[#0F766E] border-[#99F6E4]'
+                ? 'bg-[#254B41] text-[#FFFDF7] border-[#1B3931] shadow-sm'
+                : 'bg-[#FAF3E8] text-[#254B41] border-[#D8C2A4] hover:bg-[#F1E4D1]'
             }`}
           >
             <Sparkles className="w-4 h-4 shrink-0" />
@@ -261,7 +261,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-3.5 sm:p-4 pb-8 overflow-y-auto flex-1 min-h-0 space-y-3">
+        <div className="p-3.5 sm:p-4 pb-[max(2.5rem,calc(var(--safe-bottom)+1.5rem))] overflow-y-auto flex-1 min-h-0 space-y-3">
           {tab === 'queue' ? (
             <>
               {chefMovingToPets && (
@@ -272,11 +272,11 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
               )}
 
               {petOrders.length === 0 ? (
-                <div className="rounded-2xl border-2 border-dashed border-[#99F6E4] bg-white p-6 text-center">
-                  <PawPrint className="w-8 h-8 text-[#10B981] mx-auto mb-2" />
-                  <p className="text-sm font-black text-[#065F46]">No pets waiting right now!</p>
-                  <p className="text-xs font-semibold text-[#0F766E]/80 mt-1">
-                    Puppies, kitties, bunnies, and birds stop by the Pet Treats Counter automatically during your bakery day.
+                <div className="rounded-2xl border-2 border-dashed border-[#D8C2A4] bg-[#FAF4EA] p-6 text-center">
+                  <PawPrint className="w-8 h-8 text-[#2F6154] mx-auto mb-2" />
+                  <p className="text-sm font-black text-[#2B1D16]">No pets waiting right now!</p>
+                  <p className="text-xs font-semibold text-[#6E5646] mt-1">
+                    Puppies, kitties, bunnies, and birds stop by the Paw &amp; Pet Patisserie automatically during your bakery day.
                   </p>
                 </div>
               ) : (
@@ -290,42 +290,42 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                   return (
                     <div
                       key={order.id}
-                      className="rounded-2xl bg-white border-2 border-[#A7F3D0] p-3.5 shadow-sm space-y-2.5"
+                      className="rounded-2xl bg-[#FFFDF9] border border-[#DCC6A8] p-3.5 shadow-sm space-y-2.5"
                     >
                       <div className="flex items-center gap-3">
                         <PetAvatarSvg species={order.species} coatColor={order.furColor} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-black text-sm text-[#064E3B] truncate">
+                            <span className="font-black text-sm text-[#2B1D16] truncate">
                               {order.petName}
                             </span>
-                            <span className="text-xs font-black text-amber-700 flex items-center gap-1 shrink-0">
-                              <Coins className="w-3.5 h-3.5" />+{order.rewardCoins}c
+                            <span className="text-xs font-black text-[#9A6820] flex items-center gap-1 shrink-0">
+                              <Coins className="w-3.5 h-3.5 text-[#C98A2E]" />+{order.rewardCoins}c
                             </span>
                           </div>
-                          <div className="text-xs font-extrabold text-[#0F766E] truncate">
+                          <div className="text-xs font-extrabold text-[#254B41] truncate">
                             Wants: {recipe.name}
                           </div>
-                          <div className="mt-1 flex items-center gap-2 text-[11px] font-bold text-[#047857]">
+                          <div className="mt-1 flex items-center gap-2 text-[11px] font-bold text-[#6E5646]">
                             <span className="inline-flex items-center gap-0.5">
                               <Timer className="w-3 h-3" /> {Math.ceil(order.patienceSec)}s
                             </span>
-                            <span className="inline-flex items-center gap-0.5 text-rose-600">
-                              <Heart className="w-3 h-3 fill-rose-500" /> +{order.affectionBonus}
+                            <span className="inline-flex items-center gap-0.5 text-[#C23658]">
+                              <Heart className="w-3 h-3 fill-[#D94668]" /> +{order.affectionBonus}
                             </span>
                           </div>
                         </div>
                       </div>
 
                       {/* Patience Bar */}
-                      <div className="h-2 rounded-full bg-stone-200 overflow-hidden">
+                      <div className="h-2 rounded-full bg-[#EADCC8] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             patiencePct > 45
-                              ? 'bg-emerald-500'
+                              ? 'bg-[#2E6B52]'
                               : patiencePct > 22
-                              ? 'bg-amber-500'
-                              : 'bg-rose-500'
+                              ? 'bg-[#D99B26]'
+                              : 'bg-[#DC2626]'
                           }`}
                           style={{ width: `${patiencePct}%` }}
                         />
@@ -334,13 +334,13 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                       {/* Prep progress + Tap button */}
                       <div className="flex items-center gap-2">
                         <div className="flex-1">
-                          <div className="flex items-center justify-between text-[10px] font-black uppercase text-[#065F46] mb-1">
+                          <div className="flex items-center justify-between text-[10px] font-black uppercase text-[#5C4436] mb-1">
                             <span>Treat Prep</span>
                             <span>{prepPct}%</span>
                           </div>
-                          <div className="h-2.5 rounded-full bg-[#D1FAE5] overflow-hidden">
+                          <div className="h-2.5 rounded-full bg-[#EADCC8] overflow-hidden">
                             <div
-                              className="h-full bg-gradient-to-r from-[#10B981] to-[#059669] transition-all"
+                              className="h-full bg-gradient-to-r from-[#2D6153] to-[#3B7D6A] transition-all"
                               style={{ width: `${prepPct}%` }}
                             />
                           </div>
@@ -348,7 +348,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onPrepPetOrder(order.id)}
-                          className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#059669] to-[#10B981] text-white text-xs font-black shadow active:scale-95 transition-transform shrink-0"
+                          className="min-h-[44px] px-4 rounded-xl bg-gradient-to-b from-[#2E6355] to-[#214B40] hover:brightness-105 text-[#FFFDF7] border border-[#1B3B32] text-xs font-black shadow-sm active:scale-95 transition-transform shrink-0 cursor-pointer"
                         >
                           {prepPct >= 66 ? 'Serve Treat!' : 'Prep Treat'}
                         </button>
@@ -360,10 +360,10 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
             </>
           ) : (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-black text-[#065F46] px-1">
+              <div className="flex items-center justify-between text-xs font-black text-[#2B1D16] px-1">
                 <span>Separate Pet-Safe Recipe Menu</span>
-                <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 px-2.5 py-1 rounded-full">
-                  <Coins className="w-3.5 h-3.5" /> {save.coins}c
+                <span className="inline-flex items-center gap-1 bg-[#F5E9D6] border border-[#DCC4A2] text-[#784A18] px-2.5 py-1 rounded-full">
+                  <Coins className="w-3.5 h-3.5 text-[#C98A2E]" /> {save.coins}c
                 </span>
               </div>
 
@@ -374,10 +374,10 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                 return (
                   <div
                     key={id}
-                    className={`rounded-2xl border-2 p-3 flex items-center justify-between gap-3 ${
+                    className={`rounded-2xl border p-3 flex items-center justify-between gap-3 ${
                       unlocked
-                        ? 'bg-white border-[#6EE7B7]'
-                        : 'bg-[#F0FDFA] border-[#CCFBF1]'
+                        ? 'bg-[#FFFDF9] border-[#D8C2A4]'
+                        : 'bg-[#FAF3E8] border-[#E6D5BE]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -388,20 +388,20 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                         <PawPrint className="w-5 h-5" style={{ color: rec.colorPrimary }} />
                       </div>
                       <div className="min-w-0">
-                        <div className="font-black text-sm text-[#064E3B] truncate">
+                        <div className="font-black text-sm text-[#2B1D16] truncate">
                           {rec.name}
                         </div>
-                        <p className="text-[11px] font-semibold text-[#0F766E]/90 leading-snug">
+                        <p className="text-[11px] font-semibold text-[#6E5646] leading-snug">
                           {rec.description}
                         </p>
-                        <div className="text-[10px] font-black text-[#047857] mt-0.5">
+                        <div className="text-[10px] font-black text-[#254B41] mt-0.5">
                           Pays +{rec.baseCoins}c · +{rec.affectionBonus} ♥ Affection
                         </div>
                       </div>
                     </div>
 
                     {unlocked ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-black">
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EAF3EE] border border-[#BDD3C7] text-[#224B40] text-xs font-black">
                         <Check className="w-3.5 h-3.5" /> Active
                       </span>
                     ) : (
@@ -409,10 +409,10 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
                         type="button"
                         disabled={!canAfford}
                         onClick={() => onUnlockPetRecipe(id)}
-                        className={`shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-black flex items-center gap-1 border-2 ${
+                        className={`shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-black flex items-center gap-1 border ${
                           canAfford
-                            ? 'bg-amber-500 text-white border-amber-600 shadow active:scale-95'
-                            : 'bg-stone-200 text-stone-500 border-stone-300 cursor-not-allowed'
+                            ? 'bg-[#C98A2E] text-white border-[#A56E1F] shadow-sm active:scale-95 cursor-pointer'
+                            : 'bg-[#EFE6D8] text-[#9A8470] border-[#DFCBB0] cursor-not-allowed'
                         }`}
                       >
                         <Lock className="w-3.5 h-3.5" />
@@ -425,10 +425,6 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
             </div>
           )}
         </div>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none h-6 -mt-6 relative z-10 bg-gradient-to-t from-[#F7FEFC] via-[#F7FEFC]/80 to-transparent shrink-0"
-        />
       </div>
     </div>
   );

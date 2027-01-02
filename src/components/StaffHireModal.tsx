@@ -231,7 +231,7 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A1810]/70 backdrop-blur-sm safe-area-pad"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] safe-area-pad"
     >
       <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFDF8] border-2 border-[#E6C59C] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
@@ -374,14 +374,14 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-[#F0FDFA] border border-[#99F6E4] p-3">
-                  <div className="text-[11px] font-bold text-[#0F766E] flex items-center gap-1">
-                    <PawPrint className="w-3.5 h-3.5" /> Pet Treats Today
+                <div className="rounded-2xl bg-[#F6EFE3] border border-[#D8C2A4] p-3">
+                  <div className="text-[11px] font-bold text-[#254B41] flex items-center gap-1">
+                    <PawPrint className="w-3.5 h-3.5 text-[#3B6D5F]" /> Pet Treats Today
                   </div>
-                  <div className="text-xl font-black text-[#064E3B] font-mono-num mt-0.5">
+                  <div className="text-xl font-black text-[#1E3B33] font-mono-num mt-0.5">
                     {r.petOrdersServed}
                   </div>
-                  <div className="text-[11px] font-semibold text-[#047857]">
+                  <div className="text-[11px] font-semibold text-[#3B6D5F]">
                     All-time: {save.petOrdersServed} served
                   </div>
                 </div>

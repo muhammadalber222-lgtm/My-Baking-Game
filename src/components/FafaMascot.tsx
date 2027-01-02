@@ -208,7 +208,7 @@ export const FafaMascot: React.FC<FafaMascotProps> = ({
           type="button"
           onClick={() => setCollapsed(true)}
           aria-label="Hide Fafa tip"
-          className="min-w-[36px] min-h-[36px] rounded-xl bg-white/80 border border-[#E6C59C] flex items-center justify-center text-[#6E4023] shrink-0"
+          className="min-w-[44px] min-h-[44px] rounded-xl bg-white/85 border border-[#E6C59C] flex items-center justify-center text-[#6E4023] shrink-0 cursor-pointer"
         >
           <ChevronDown className="w-4 h-4" />
         </button>

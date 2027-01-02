@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Camera,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -30,6 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { SHIFT_EVENTS } from '../game/extras';
+import { dedupeLabels } from '../game/nameManager';
 import {
   FROSTINGS,
   FROSTING_ORDER,
@@ -141,6 +143,7 @@ export function GameHUD({
   const [desktopWriteOpen, setDesktopWriteOpen] = useState(false);
   const [inscriptionInput, setInscriptionInput] = useState('');
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [rulesExpanded, setRulesExpanded] = useState(false);
 
   const order = snapshot.order;
   const recipe = RECIPES[order?.recipeId ?? snapshot.selectedRecipeId];
@@ -154,6 +157,18 @@ export function GameHUD({
   const isLeftHanded = save.handedness === 'left';
   const waitingPetsCount = snapshot.petOrders?.length ?? 0;
 
+  // Deduplicate shift-event + order modifier chips via centralized helper (never "Slow Oven · Slow Oven"!)
+  const activeShiftDef =
+    snapshot.shiftEvent && snapshot.shiftEvent !== 'none'
+      ? SHIFT_EVENTS[snapshot.shiftEvent]
+      : null;
+  const statusChips = dedupeLabels([
+    ...(activeShiftDef
+      ? [...activeShiftDef.title.split('·'), ...activeShiftDef.shortLabel.split('·')]
+      : []),
+    ...(order?.modifiers ? order.modifiers.flatMap((mod) => mod.split('·')) : []),
+  ]);
+
   // Pre-fill custom writing input when a new order asks for an inscription
   useEffect(() => {
     if (order?.requestedInscription) {
@@ -164,6 +179,11 @@ export function GameHUD({
       setInscriptionInput('');
     }
   }, [order?.id, order?.requestedInscription, snapshot.inscription?.text]);
+
+  useEffect(() => {
+    setTicketExpanded(false);
+    setRulesExpanded(false);
+  }, [order?.id, snapshot.phase]);
 
   const activeMobileDecorTab: 'frosting' | 'toppings' | 'write' =
     snapshot.activeTool === 'write'
@@ -192,7 +212,8 @@ export function GameHUD({
       : PHASE_LABELS[snapshot.phase].full;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2 overflow-x-clip">
+    <>
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between safe-area-hud sm:px-3 sm:py-2 overflow-x-clip">
       {/* SLIM UNCROWDED TOP BAR — single compact row on laptops, overflow-proof at 360px */}
       <div className="pointer-events-auto flex items-center justify-between gap-1 sm:gap-2 min-w-0">
         <div className="flex items-center gap-1 sm:gap-2 bakery-surface border rounded-xl px-1.5 sm:px-3 py-1 sm:py-1.5 min-w-0 shrink">
@@ -266,7 +287,7 @@ export function GameHUD({
                     type="button"
                     onClick={onUsePatienceBoost}
                     title="Use +20s Patience Boost"
-                    className="px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-[10px] font-extrabold hover:bg-[#D1FAE5] cursor-pointer"
+                    className="px-1.5 py-0.5 rounded-md bg-[#F3ECE0] border border-[#C7B398] text-[#254B41] text-[10px] font-extrabold hover:bg-[#E9DFCE] cursor-pointer"
                   >
                     +20s
                   </button>
@@ -315,10 +336,10 @@ export function GameHUD({
             onClick={onOpenPetCounter}
             aria-label="Open Pet Treats Counter"
             title="Switch to Pet Treats Counter"
-            className={`min-w-[44px] min-h-[44px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer ${
+            className={`min-w-[44px] min-h-[44px] px-2 sm:px-2.5 flex items-center justify-center gap-1 rounded-lg border transition-colors cursor-pointer ${
               waitingPetsCount > 0
-                ? 'bg-[#ECFDF5] border-[#34D399] text-[#065F46] animate-pulse'
-                : 'bg-transparent border-transparent text-[#0F766E] hover:bg-[#ECFDF5]'
+                ? 'bg-[#254B41] border-[#C9A567] text-[#FFFDF7] shadow-xs'
+                : 'bg-[#FAF2E6] border-[#D8BFA0] text-[#274E45] hover:bg-[#F2E5D3]'
             }`}
           >
             <PawPrint className="w-4 h-4 shrink-0" />
@@ -413,137 +434,152 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* SHIFT EVENT + STAFF TIP + RECOVERABLE OOPS ALERTS */}
-      <div className="pointer-events-none flex flex-col items-center gap-1.5 mt-1.5 px-2">
-        {snapshot.shiftEvent && snapshot.shiftEvent !== 'none' && (
-          <div
-            className={`px-3 py-1 rounded-full text-[11px] font-black shadow-sm border flex items-center gap-1.5 ${
-              snapshot.shiftEvent === 'rush_hour'
-                ? 'bg-rose-600 text-white border-rose-300'
-                : 'bg-amber-100 text-amber-950 border-amber-400'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {SHIFT_EVENTS[snapshot.shiftEvent].title} · {SHIFT_EVENTS[snapshot.shiftEvent].shortLabel}
-            </span>
-          </div>
-        )}
+      {/* SINGLE COMPACT STATUS/ORDER STRIP — tucks Ref Photo, Modifiers & Team Help behind clean toggle chips so bowl, pan & oven stay the hero */}
+      <div className="pointer-events-none flex flex-col gap-1.5 mt-1.5 min-w-0">
+        {order &&
+          (snapshot.phase === 'PREP_MIX' ||
+            snapshot.phase === 'POUR' ||
+            snapshot.phase === 'BAKE' ||
+            snapshot.phase === 'DECORATE') && (
+            <div className="relative flex flex-col items-start gap-1.5 min-w-0">
+              {/* ONE sleek single-row strip with tucked toggle chips */}
+              <div className="pointer-events-auto flex items-center gap-1.5 max-w-full overflow-x-auto pb-0.5">
+                {/* Collapsible Order Slip Pill */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRulesExpanded(false);
+                    setTicketExpanded((v) => !v);
+                  }}
+                  aria-expanded={ticketExpanded}
+                  className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#FFFBF5]/95 border border-[#D8BFA0] hover:bg-[#F5E9D8] shadow-sm text-xs font-bold text-[#2B1D16] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  {order.isPhoneDelivery ? (
+                    <Truck className="w-3.5 h-3.5 text-[#C82A48] shrink-0" />
+                  ) : order.isMysteryVip ? (
+                    <Crown className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                  ) : (
+                    <span className="w-2 h-2 rounded-full bg-[#D94668] shrink-0" />
+                  )}
+                  <span className="max-w-[144px] sm:max-w-[200px] truncate">
+                    Order · {recipe.name}
+                  </span>
+                  {ticketExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-[#7D6352] shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#7D6352] shrink-0" />
+                  )}
+                </button>
 
-        {/* Mobile Dual Active Order Queue Switcher + Team Help (inline inside top bar on laptops!) */}
-        {order && (
-          <div className="pointer-events-auto flex sm:hidden flex-wrap items-center justify-center gap-1.5 max-w-full">
-            <div className="min-h-[36px] px-2.5 py-1 rounded-full bg-[#FFFBF5]/94 border border-[#DFCBB0] shadow-xs text-[11px] font-extrabold text-[#4A2E20] flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#D94668] shrink-0" />
-              <span className="truncate max-w-[115px]">
-                {recipe.name}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenPetCounter}
-              className={`min-h-[44px] px-2.5 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
-                waitingPetsCount > 0
-                  ? 'bg-[#0F766E] text-white border-[#34D399]'
-                  : 'bg-[#F0FDFA]/94 text-[#0F766E] border-[#99F6E4] hover:bg-[#CCFBF1]'
-              }`}
-            >
-              <PawPrint className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {waitingPetsCount > 0 ? `Pets (${waitingPetsCount})` : 'Pets'}
-              </span>
-              {snapshot.chefMovingToPets && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-[#2B1D16] font-black">
-                  Chef
-                </span>
-              )}
-            </button>
-            {snapshot.activeStaffCount > 0 && (
-              <button
-                type="button"
-                disabled={snapshot.staffAssistCooldownSec > 0}
-                onClick={onRequestStaffHelp}
-                title="Call an all-rounder staff member to assist with the current step"
-                className={`min-h-[44px] px-2.5 py-1 rounded-full border shadow-xs text-[11px] font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                  snapshot.staffAssistCooldownSec > 0
-                    ? 'bg-[#F3E5D3]/92 text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
-                    : 'bg-[#4F46E5] hover:bg-[#4338CA] text-white border-[#818CF8] cursor-pointer active:scale-95'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {snapshot.staffAssistCooldownSec > 0
-                    ? `Team ${snapshot.staffAssistCooldownSec}s`
-                    : 'Team Help'}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {snapshot.staffTipNotice && (
-          <div className="px-3 py-1 rounded-full bg-[#065F46]/95 text-emerald-50 border border-emerald-300 text-[11px] font-bold shadow">
-            {snapshot.staffTipNotice}
-          </div>
-        )}
-
-        {snapshot.activeOops && (
-          <div className="pointer-events-auto w-full max-w-md rounded-2xl bg-rose-50/96 border-2 border-rose-400 px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 animate-bounce">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs font-black text-rose-900 truncate">
-                  {snapshot.activeOops.title}
-                </div>
-                <p className="text-[11px] font-bold text-rose-800 leading-tight">
-                  {snapshot.activeOops.subtitle}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onRecoverOops}
-              className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shrink-0 shadow cursor-pointer active:scale-95"
-            >
-              {snapshot.activeOops.buttonLabel}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* COMPACT COLLAPSIBLE ORDER SLIP + REFERENCE PHOTO PREVIEW (top-left) */}
-      {order &&
-        (snapshot.phase === 'PREP_MIX' ||
-          snapshot.phase === 'POUR' ||
-          snapshot.phase === 'BAKE' ||
-          snapshot.phase === 'DECORATE') && (
-          <div className="pointer-events-auto self-start mt-1 flex flex-col gap-1.5">
-            <div className="w-44 sm:w-48 bg-[#FFFBF5]/94 backdrop-blur-sm border border-[#DFCBB0] rounded-xl shadow-md overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setTicketExpanded((v) => !v)}
-                className="w-full min-h-[38px] flex items-center justify-between px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#F5E9D8] text-xs font-semibold text-[#2B1D16] cursor-pointer"
-              >
-                <span className="truncate flex items-center gap-1">
-                  {order.isPhoneDelivery && <Truck className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />}
-                  <span className="truncate">Order · {recipe.name}</span>
-                </span>
-                {ticketExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                {/* Tucked Ref Photo Toggle Chip */}
+                {order.hasReferencePhoto && (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoModalOpen(true)}
+                    className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#FFF9EE]/96 border border-[#D9B684] hover:border-[#C23658] shadow-sm text-xs font-bold text-[#4A2511] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98] transition-all"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#C23658] shrink-0" />
+                    <span>Ref Photo</span>
+                  </button>
                 )}
-              </button>
+
+                {/* Tucked Modifiers / Shift Rules Toggle Chip (keeps canvas unobstructed — never a giant multi-tag banner!) */}
+                {statusChips.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTicketExpanded(false);
+                      setRulesExpanded((v) => !v);
+                    }}
+                    aria-expanded={rulesExpanded}
+                    className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border shadow-sm text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      snapshot.shiftEvent === 'rush_hour'
+                        ? 'bg-[#B91C1C]/95 text-[#FFFDF9] border-[#FCA5A5]'
+                        : snapshot.shiftEvent === 'warm_lamp'
+                        ? 'bg-[#FFF5DC]/96 text-[#78350F] border-[#DFB468]'
+                        : 'bg-[#FAF2E6]/95 text-[#5C3A28] border-[#D8BFA0] hover:bg-[#F2E5D3]'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {activeShiftDef
+                        ? activeShiftDef.title
+                        : statusChips.length === 1
+                        ? statusChips[0]
+                        : `Rules (${statusChips.length})`}
+                    </span>
+                    {rulesExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                    )}
+                  </button>
+                )}
+
+                {/* Tucked Mobile Team Help Chip */}
+                {snapshot.activeStaffCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={snapshot.staffAssistCooldownSec > 0}
+                    onClick={onRequestStaffHelp}
+                    title="Call an all-rounder staff member to assist with the current step"
+                    className={`sm:hidden min-h-[44px] px-2.5 py-1.5 rounded-xl border shadow-sm text-xs font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
+                      snapshot.staffAssistCooldownSec > 0
+                        ? 'bg-[#F3E5D3]/95 text-[#7D6352] border-[#DFCBB0] cursor-not-allowed'
+                        : 'bg-gradient-to-b from-[#B4633A] to-[#964D28] text-[#FFFDF9] border-[#7E3E1E] cursor-pointer active:scale-95'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {snapshot.staffAssistCooldownSec > 0
+                        ? `Team ${snapshot.staffAssistCooldownSec}s`
+                        : 'Team Help'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Tucked Deduplicated Rules / Shift Event Popover */}
+              {rulesExpanded && statusChips.length > 0 && (
+                <div className="pointer-events-auto w-[min(272px,calc(100vw-1.5rem))] bg-[#FFFBF5]/98 backdrop-blur-md border border-[#D8BFA0] rounded-2xl shadow-xl p-3 space-y-2 text-xs text-[#4A3224] z-20">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#EBDCC8]">
+                    <span className="font-extrabold text-[#2B1D16] flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-[#C97B4B]" />
+                      Active Order Modifiers
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRulesExpanded(false)}
+                      aria-label="Close modifiers"
+                      className="w-7 h-7 rounded-lg hover:bg-[#F3E5D3] flex items-center justify-center text-[#7D6352] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {statusChips.map((chip) => (
+                      <span
+                        key={chip}
+                        className="px-2 py-1 rounded-lg bg-[#FAF2E6] border border-[#E2CEB4] text-[11px] font-bold text-[#4A3224]"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Anchored Order Details Popover (only visible when expanded) */}
               {ticketExpanded && (
-                <div className="p-2.5 sm:p-3 space-y-1.5 text-xs text-[#5C4436]">
+                <div className="pointer-events-auto w-[min(272px,calc(100vw-1.5rem))] bg-[#FFFBF5]/98 backdrop-blur-md border border-[#D8BFA0] rounded-2xl shadow-xl p-3 space-y-1.5 text-xs text-[#5C4436] z-20">
                   {order.isMysteryVip && (
-                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B] rounded px-1.5 py-0.5">
+                    <div className="flex items-center gap-1 text-[10px] font-extrabold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B] rounded-lg px-2 py-1">
                       <Crown className="w-3 h-3 text-[#D97706] shrink-0" />
                       <span>VIP Mystery · 2× Coins + ★</span>
                     </div>
                   )}
                   {order.isPhoneDelivery && (
-                    <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded px-1.5 py-0.5">
+                    <div className="text-[10px] font-bold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2 py-1">
                       Urgent Express Phone Delivery
                     </div>
                   )}
@@ -622,26 +658,40 @@ export function GameHUD({
                 </div>
               )}
             </div>
+          )}
 
-            {/* Compact clickable Customer Reference Photo Preview */}
-            {order.hasReferencePhoto && (
-              <div className="w-44 sm:w-48">
-                <ReferencePhotoCard
-                  recipeId={order.recipeId}
-                  frostingId={order.frostingId}
-                  toppings={order.toppings}
-                  inscription={order.requestedInscription}
-                  source={order.referencePhotoSource ?? 'in_shop'}
-                  compact
-                  onExpand={() => setPhotoModalOpen(true)}
-                />
-              </div>
-            )}
+        {snapshot.staffTipNotice && (
+          <div className="self-center px-3 py-1 rounded-full bg-[#24473D]/95 text-[#FFFDF7] border border-[#C9A567]/75 text-[11px] font-bold shadow">
+            {snapshot.staffTipNotice}
           </div>
         )}
 
-      {/* BOTTOM TACTILE WORKBENCH BAR — SPARSE & AIRY ON PHONES */}
-      <div className="pointer-events-auto mt-auto flex justify-center">
+        {snapshot.activeOops && (
+          <div className="pointer-events-auto self-center w-full max-w-md rounded-2xl bg-rose-50/96 border-2 border-rose-400 px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 animate-bounce">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-black text-rose-900 truncate">
+                  {snapshot.activeOops.title}
+                </div>
+                <p className="text-[11px] font-bold text-rose-800 leading-tight">
+                  {snapshot.activeOops.subtitle}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRecoverOops}
+              className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shrink-0 shadow cursor-pointer active:scale-95"
+            >
+              {snapshot.activeOops.buttonLabel}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* BOTTOM TACTILE WORKBENCH BAR — SPARSE & AIRY ON PHONES, SAFE-AREA SPACED */}
+      <div className="pointer-events-auto mt-auto pb-[max(0.25rem,var(--safe-bottom))] flex justify-center">
         {/* STEP 2: PREP & WHISK */}
         {snapshot.phase === 'PREP_MIX' && (
           <div
@@ -1525,12 +1575,13 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Expanded Customer Reference Photo Zoom Modal */}
+      {/* Expanded Customer Reference Photo Zoom Modal — rendered at root tier above HUD & toasts */}
+      </div>
       {photoModalOpen && order?.hasReferencePhoto && (
         <div
           role="dialog"
           aria-modal="true"
-          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#231712]/70 backdrop-blur-xs p-4 safe-area-pad"
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#160D08]/84 backdrop-blur-[4px] p-4 safe-area-pad"
           onClick={() => setPhotoModalOpen(false)}
         >
           <div
@@ -1567,6 +1618,6 @@ export function GameHUD({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

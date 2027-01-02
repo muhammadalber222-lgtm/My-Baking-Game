@@ -25,6 +25,44 @@ const PRECACHE_EXTENSIONS = new Set([
   '.otf',
 ]);
 
+function resolveBuildVersion(): {version: string; buildTime: string} {
+  const now = new Date();
+  const buildTime = now.toISOString();
+  const pkgPath = path.resolve(__dirname, 'package.json');
+  let baseVersion = '1.0.0';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {version?: string};
+    if (pkg.version && pkg.version !== '0.0.0') {
+      baseVersion = pkg.version;
+    }
+  } catch {
+    // Fallback to 1.0.0
+  }
+
+  const commitSha = (
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.GITHUB_SHA ||
+    process.env.COMMIT_REF ||
+    ''
+  )
+    .trim()
+    .slice(0, 7);
+
+  const stamp = [
+    now.getUTCFullYear().toString().slice(-2),
+    String(now.getUTCMonth() + 1).padStart(2, '0'),
+    String(now.getUTCDate()).padStart(2, '0'),
+    String(now.getUTCHours()).padStart(2, '0'),
+    String(now.getUTCMinutes()).padStart(2, '0'),
+  ].join('');
+
+  const suffix = commitSha ? `${commitSha}` : stamp;
+  return {
+    version: `v${baseVersion}-${suffix}`,
+    buildTime,
+  };
+}
+
 function collectDistPrecacheAssets(distDir: string): string[] {
   const discovered = new Set<string>(['/', '/index.html']);
 
@@ -43,7 +81,11 @@ function collectDistPrecacheAssets(distDir: string): string[] {
         continue;
       }
 
-      if (relPath === 'sw.js' || relPath === 'precache-manifest.json') {
+      if (
+        relPath === 'sw.js' ||
+        relPath === 'precache-manifest.json' ||
+        relPath === 'version.json'
+      ) {
         continue;
       }
 
@@ -58,11 +100,35 @@ function collectDistPrecacheAssets(distDir: string): string[] {
   return Array.from(discovered).sort();
 }
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const {version: buildVersion, buildTime} = resolveBuildVersion();
+  const effectiveVersion = command === 'serve' ? 'v1.0.0-dev' : buildVersion;
+
   return {
+    define: {
+      __FAFA_APP_VERSION__: JSON.stringify(effectiveVersion),
+      __FAFA_BUILD_TIME__: JSON.stringify(buildTime),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      // Serve /version.json cleanly in local dev mode so update checks never 404
+      {
+        name: 'fafa-dev-version-endpoint',
+        configureServer(server) {
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(
+              JSON.stringify({
+                version: effectiveVersion,
+                cacheName: 'fafa-bakery-dev',
+                buildTime,
+              }),
+            );
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -81,8 +147,8 @@ export default defineConfig(() => {
           }
         },
       },
-      // Generates precache-manifest.json and injects the actual built app shell
-      // (index.html, hashed JS/CSS bundles, manifest, icons) + version hash into dist/sw.js.
+      // Generates version.json + precache-manifest.json and injects the actual built app shell
+      // (index.html, hashed JS/CSS bundles, manifest, icons) + version/hash into dist/sw.js.
       {
         name: 'fafa-sw-precache-manifest',
         apply: 'build',
@@ -98,6 +164,7 @@ export default defineConfig(() => {
 
           const assets = collectDistPrecacheAssets(distDir);
           const hash = crypto.createHash('sha256');
+          hash.update(effectiveVersion);
           for (const assetUrl of assets) {
             hash.update(assetUrl);
             if (assetUrl === '/') continue;
@@ -107,16 +174,43 @@ export default defineConfig(() => {
             }
           }
           const shortHash = hash.digest('hex').slice(0, 8);
-          const cacheVersion = `fafa-bakery-v6-${shortHash}`;
+          const cacheVersion = `fafa-bakery-${effectiveVersion}-${shortHash}`;
+
+          fs.writeFileSync(
+            path.resolve(distDir, 'version.json'),
+            JSON.stringify(
+              {
+                version: effectiveVersion,
+                cacheName: cacheVersion,
+                buildTime,
+              },
+              null,
+              2,
+            ) + '\n',
+            'utf8',
+          );
 
           fs.writeFileSync(
             path.resolve(distDir, 'precache-manifest.json'),
-            JSON.stringify({version: cacheVersion, assets}, null, 2) + '\n',
+            JSON.stringify(
+              {
+                version: effectiveVersion,
+                cacheName: cacheVersion,
+                buildTime,
+                assets,
+              },
+              null,
+              2,
+            ) + '\n',
             'utf8',
           );
 
           const swSource = fs.readFileSync(distSwPath, 'utf8');
           const injectedSw = swSource
+            .replace(
+              /const APP_VERSION = '[^']+';/,
+              `const APP_VERSION = '${effectiveVersion}';`,
+            )
             .replace(
               /const CACHE_NAME = '[^']+';/,
               `const CACHE_NAME = '${cacheVersion}';`,

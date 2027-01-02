@@ -15,6 +15,7 @@ import {
   VenueId,
 } from './types';
 import { getVenueForLevel } from './worlds';
+import { assignUniqueCustomerIdentity, dedupeLabels, isReservedStaffName } from './nameManager';
 
 export interface InscriptionInkDef {
   id: InscriptionInkId;
@@ -1435,6 +1436,7 @@ export function generateCustomerOrder(
     isEndless?: boolean;
     endlessOrderNum?: number;
     forceMysteryVip?: boolean;
+    excludeNames?: Iterable<string>;
   }
 ): CustomerOrder {
   const isEndless = Boolean(options?.isEndless);
@@ -1452,9 +1454,20 @@ export function generateCustomerOrder(
   const mysteryVipChance = isPhoneDelivery ? 0 : isEndless ? 0.24 : stageLevel === 1 ? 0.16 : Math.min(0.32, 0.18 + stageLevel * 0.005);
   const isMysteryVip = Boolean(options?.forceMysteryVip) || (!isPhoneDelivery && Math.random() < mysteryVipChance);
   const isVip = isMysteryVip || (!isPhoneDelivery && Math.random() < lvl.vipChance);
+  const safeOverride =
+    customerOverride && !isReservedStaffName(customerOverride.name)
+      ? customerOverride
+      : undefined;
   const customer = isVip
-    ? VIP_CUSTOMERS[Math.floor(Math.random() * VIP_CUSTOMERS.length)]
-    : customerOverride || CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
+    ? assignUniqueCustomerIdentity(
+        VIP_CUSTOMERS[Math.floor(Math.random() * VIP_CUSTOMERS.length)],
+        { isVip: true, excludeNames: options?.excludeNames }
+      )
+    : safeOverride ??
+      assignUniqueCustomerIdentity(
+        CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
+        { isVip: false, excludeNames: options?.excludeNames }
+      );
 
   const defaultBias = isMysteryVip ? 0.15 : stageLevel <= 3 ? 0.58 : 0.34;
   const frostingId =
@@ -1609,7 +1622,7 @@ export function generateCustomerOrder(
     bakeSpeedMult: endlessBakeSpeed,
     mixEffortMult: lvl.mixEffortMult,
     frostingMatchThreshold: isVip ? Math.max(0.75, lvl.frostingMatchThreshold) : lvl.frostingMatchThreshold,
-    modifiers: ticketModifiers,
+    modifiers: dedupeLabels(ticketModifiers),
     rewardCoins,
     xpMultiplier: lvl.xpMultiplier * (isVip ? 1.25 : isPhoneDelivery ? 1.25 : 1.0),
     hasReferencePhoto,

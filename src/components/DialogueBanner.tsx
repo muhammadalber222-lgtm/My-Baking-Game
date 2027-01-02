@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChefHat, PhoneCall, User, Users, Volume2 } from 'lucide-react';
 import { DialogueMessage } from '../game/types';
+import { cleanQuoteRedundancy } from '../game/nameManager';
 
 interface Props {
   dialogue: DialogueMessage | null;
@@ -37,7 +38,7 @@ export const DialogueBanner: React.FC<Props> = ({ dialogue, onReplay }) => {
     : 'bg-[#D94668] text-white';
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-[72px] sm:top-[76px] z-30 flex justify-center px-3">
+    <div className="pointer-events-none fixed inset-x-0 top-[72px] sm:top-[76px] z-20 flex justify-center px-3">
       <button
         type="button"
         onClick={onReplay}
@@ -69,7 +70,7 @@ export const DialogueBanner: React.FC<Props> = ({ dialogue, onReplay }) => {
             )}
           </div>
           <p className="text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2">
-            &ldquo;{dialogue.text}&rdquo;
+            &ldquo;{cleanQuoteRedundancy(dialogue.speaker, dialogue.text)}&rdquo;
           </p>
         </div>
         <div className="w-7 h-7 rounded-full bg-black/5 flex items-center justify-center shrink-0">

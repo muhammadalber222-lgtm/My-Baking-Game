@@ -1,4 +1,5 @@
-const CACHE_NAME = 'fafa-bakery-v6';
+const APP_VERSION = 'v1.0.0-dev';
+const CACHE_NAME = 'fafa-bakery-v7';
 
 // Populated automatically during `vite build` with the actual hashed JS/CSS bundles and static files.
 const BUILD_PRECACHE_ASSETS = [];
@@ -95,7 +96,7 @@ self.addEventListener('install', (event) => {
       const cache = await caches.open(CACHE_NAME);
       const urlsToPrecache = new Set([...CORE_ASSETS, ...BUILD_PRECACHE_ASSETS]);
 
-      // Fetch and store the real app shell (/index.html) first, then discover any referenced JS/CSS bundles
+      // Fetch and store the latest app shell (/index.html) bypassing HTTP cache, then discover referenced JS/CSS bundles
       const indexResponse = await cacheUrl(cache, '/index.html');
       if (indexResponse) {
         await cache.put('/', indexResponse.clone());
@@ -111,6 +112,9 @@ self.addEventListener('install', (event) => {
 
       urlsToPrecache.delete('/');
       urlsToPrecache.delete('/index.html');
+      urlsToPrecache.delete('/version.json');
+      urlsToPrecache.delete('/precache-manifest.json');
+      urlsToPrecache.delete('/sw.js');
 
       await Promise.allSettled(
         Array.from(urlsToPrecache).map((url) => cacheUrl(cache, url))
@@ -134,8 +138,19 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  const data = event.data;
+  if (!data) return;
+
+  if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+
+  if (data.type === 'GET_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({
+      version: APP_VERSION,
+      cacheName: CACHE_NAME,
+    });
   }
 });
 
@@ -163,9 +178,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept non-http(s) requests, platform paths, assetlinks, or Vite dev-server modules
+  // Never intercept non-http(s) requests, platform paths, assetlinks, version probes, or Vite dev-server modules
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (
+    url.pathname === '/sw.js' ||
+    url.pathname === '/version.json' ||
+    url.pathname === '/precache-manifest.json' ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/__/') ||
     url.pathname.startsWith('/_/') ||
@@ -211,7 +229,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. HTML / Navigation requests: Network-first with clean cached index.html fallback
+  // 1. HTML / Navigation requests & index.html: Network-first (bypassing browser HTTP cache) with safe offline fallback
   const isNavigation =
     request.mode === 'navigate' ||
     request.destination === 'document' ||
@@ -222,7 +240,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         try {
-          const response = await fetch(request);
+          const networkRequest = new Request(request.url, {
+            cache: 'no-cache',
+            credentials: 'same-origin',
+            redirect: 'follow',
+          });
+          const response = await fetch(networkRequest);
           if (response && response.ok && response.type === 'basic') {
             const cache = await caches.open(CACHE_NAME);
             cache.put(request, response.clone()).catch(() => {});
@@ -232,7 +255,6 @@ self.addEventListener('fetch', (event) => {
             }
             return response;
           }
-          // Fall through to cached app shell if server returned 5xx
           if (response && response.status < 500) {
             return response;
           }
@@ -255,12 +277,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Static assets (JS, CSS, images, icons, fonts, manifest): Cache-first
+  // 2. Web App Manifest: Network-first so icon/display updates propagate without reinstalling
+  if (url.pathname === '/manifest.json') {
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(new Request(request.url, { cache: 'no-cache', credentials: 'same-origin' }));
+          if (response && response.ok && response.type === 'basic') {
+            const cache = await caches.open(CACHE_NAME);
+            cache.put('/manifest.json', response.clone()).catch(() => {});
+            return response;
+          }
+        } catch {
+          // Offline — fall back to cached manifest
+        }
+        const cached = await matchFromCache(request, '/manifest.json', true);
+        return cached || new Response('', { status: 503, statusText: 'Offline' });
+      })()
+    );
+    return;
+  }
+
+  // 3. Hashed static assets & media (JS, CSS, images, icons, fonts): Cache-first
   const isStaticAsset =
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/src/assets/') ||
-    url.pathname === '/manifest.json' ||
     STATIC_ASSET_REGEX.test(url.pathname);
 
   if (isStaticAsset) {
@@ -287,7 +329,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Other same-origin GET requests: Network-first with cached fallback
+  // 4. Other same-origin GET requests: Network-first with cached fallback
   event.respondWith(
     (async () => {
       try {

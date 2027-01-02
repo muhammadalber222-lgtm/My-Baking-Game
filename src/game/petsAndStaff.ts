@@ -7,6 +7,7 @@ import {
   SaveData,
   StaffRoleId,
 } from './types';
+import { drawUniquePetName } from './nameManager';
 
 // =============================================================================
 // PET TREATS COUNTER — 5 SEPARATE PET-SAFE RECIPES
@@ -142,18 +143,22 @@ const PET_CUSTOMER_ROSTER: Record<
 
 let petOrderSeq = 1;
 
-export function generatePetOrder(unlockedPetRecipes: PetRecipeId[]): PetOrder {
+export function generatePetOrder(
+  unlockedPetRecipes: PetRecipeId[],
+  excludePetNames?: Iterable<string>
+): PetOrder {
   const pool =
     unlockedPetRecipes.length > 0 ? unlockedPetRecipes : DEFAULT_UNLOCKED_PET_RECIPES;
   const recipeId = pool[Math.floor(Math.random() * pool.length)];
   const recipe = PET_RECIPES[recipeId];
   const roster = PET_CUSTOMER_ROSTER[recipe.species];
   const pet = roster[Math.floor(Math.random() * roster.length)];
+  const uniquePetName = drawUniquePetName(recipe.species, excludePetNames);
   const maxPatienceSec = 42 + Math.floor(Math.random() * 14);
 
   return {
     id: `pet-${Date.now()}-${petOrderSeq++}`,
-    petName: pet.name,
+    petName: uniquePetName,
     species: recipe.species,
     recipeId,
     patienceSec: maxPatienceSec,

@@ -87,6 +87,10 @@ const INITIAL_SNAPSHOT: UISnapshot = {
   nextCustomerName: null,
   activeDialogue: null,
   incomingCall: null,
+  snoozedCall: null,
+  phoneCallCooldownSec: 28,
+  callGraceBufferSec: 0,
+  loungePatienceRate: 1,
   ingredientsAdded: [],
   allIngredientsAdded: false,
   whiskActive: false,
@@ -887,6 +891,21 @@ export default function App() {
     engineRef.current?.declinePhoneCall();
   }, [guardAction]);
 
+  const handleSnoozePhoneCall = useCallback(() => {
+    if (!guardAction('phone_action', 300)) return;
+    engineRef.current?.snoozePhoneCall();
+  }, [guardAction]);
+
+  const handleResumeSnoozedCall = useCallback(() => {
+    if (!guardAction('phone_action', 300)) return;
+    engineRef.current?.resumeSnoozedPhoneCall();
+  }, [guardAction]);
+
+  const handleCancelSnoozedCall = useCallback(() => {
+    if (!guardAction('phone_action', 300)) return;
+    engineRef.current?.cancelSnoozedPhoneCall();
+  }, [guardAction]);
+
   const handleReplyBusyPhoneCall = useCallback(
     (preset: 'call_back_soon' | 'please_call_later') => {
       if (!guardAction('phone_action', 300)) return;
@@ -991,10 +1010,16 @@ export default function App() {
   }, [closeAllOverlays, guardAction]);
 
   const totalStarsEarned = Object.values(save.stageStars).reduce((s, n) => s + n, 0);
+  const activePetOrders = snapshot.petOrders.filter(
+    (p) => p.patienceSec > 0 && p.prepProgress < 100
+  );
 
   const showTutorial =
     (forceShowTutorial || (!save.tutorialCompleted && (snapshot.order?.stageLevel ?? 1) === 1)) &&
-    (snapshot.phase === 'ORDER' || isGameplayPhase);
+    (snapshot.phase === 'ORDER' || isGameplayPhase) &&
+    !snapshot.isPaused &&
+    !showPetCounter &&
+    !showStaffHire;
 
   return (
     <main className="relative w-full max-w-full h-dvh overflow-hidden overflow-x-clip bg-[#231712]">
@@ -1022,8 +1047,10 @@ export default function App() {
           nextCustomerIsVip={snapshot.nextCustomerIsVip}
           nextCustomerUrgent={snapshot.nextCustomerUrgent}
           nextCustomerName={snapshot.nextCustomerName}
-          petOrdersCount={snapshot.petOrders.length}
+          petOrdersCount={activePetOrders.length}
           incomingCall={snapshot.incomingCall}
+          snoozedCall={snapshot.snoozedCall}
+          phoneCallCooldownSec={snapshot.phoneCallCooldownSec}
           onSelectRecipe={handleSelectRecipe}
           onSelectStageLevel={handleSelectStageLevel}
           onSelectVenue={handleSelectVenue}
@@ -1080,23 +1107,42 @@ export default function App() {
         />
       )}
 
-      {/* Urgent Express Phone Delivery Incoming Call Modal */}
-      {snapshot.phase === 'HUB' && snapshot.incomingCall && (
-        <PhoneCallModal
-          call={snapshot.incomingCall}
-          onAnswer={handleAnswerPhoneCall}
-          onDecline={handleDeclinePhoneCall}
-          onReplyBusy={handleReplyBusyPhoneCall}
-        />
-      )}
+      {/* Non-Blocking Compact Express Phone Delivery Pill / Dock (z-30) */}
+      {snapshot.phase === 'HUB' &&
+        (snapshot.incomingCall || snapshot.snoozedCall || snapshot.callGraceBufferSec > 0) && (
+          <PhoneCallModal
+            call={snapshot.incomingCall}
+            snoozedCall={snapshot.snoozedCall}
+            callGraceBufferSec={snapshot.callGraceBufferSec}
+            onAnswer={handleAnswerPhoneCall}
+            onSnooze={handleSnoozePhoneCall}
+            onResumeSnoozed={handleResumeSnoozedCall}
+            onCancelSnoozed={handleCancelSnoozedCall}
+            onDecline={handleDeclinePhoneCall}
+            onReplyBusy={handleReplyBusyPhoneCall}
+          />
+        )}
 
-      {/* Live Spoken Customer, Staff & Polite Chef Dialogue Captions */}
-      {snapshot.activeDialogue && (
-        <DialogueBanner
-          dialogue={snapshot.activeDialogue}
-          onReplay={handleReplayDialogue}
-        />
-      )}
+      {/* Live Spoken Customer, Staff & Polite Chef Dialogue Captions — hidden when blocking modals are active */}
+      {snapshot.activeDialogue &&
+        snapshot.phase !== 'ORDER' &&
+        snapshot.phase !== 'SERVE' &&
+        !snapshot.isPaused &&
+        !snapshot.grabMiniGamePending &&
+        !showPetCounter &&
+        !showStaffHire &&
+        !showReviewsWall &&
+        !showStats &&
+        giftCardRecipe === null &&
+        jukeboxTab === null &&
+        !showSpinWheel &&
+        !showRecipeBook &&
+        !showAchievements && (
+          <DialogueBanner
+            dialogue={snapshot.activeDialogue}
+            onReplay={handleReplayDialogue}
+          />
+        )}
 
       {/* Step 1: Customer Order Ticket */}
       {snapshot.phase === 'ORDER' && snapshot.order && (
@@ -1207,7 +1253,7 @@ export default function App() {
       {showPetCounter && (
         <PetCounterModal
           save={save}
-          petOrders={snapshot.petOrders}
+          petOrders={activePetOrders}
           chefMovingToPets={snapshot.chefMovingToPets}
           onPrepPetOrder={handlePrepPetOrder}
           onUnlockPetRecipe={handleUnlockPetRecipe}

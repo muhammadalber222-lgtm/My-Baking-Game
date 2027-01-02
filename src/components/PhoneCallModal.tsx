@@ -1,40 +1,115 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Coins,
   MessageSquareText,
   PenLine,
   PhoneCall,
   PhoneOff,
+  ShieldCheck,
   Timer,
   Truck,
+  X,
 } from 'lucide-react';
 import { FROSTINGS, RECIPES } from '../game/recipes';
-import { IncomingPhoneOrder } from '../game/types';
+import { IncomingPhoneOrder, SnoozedPhoneOrderSummary } from '../game/types';
 import { RecipeIcon } from './RecipeIcon';
 import { ReferencePhotoCard } from './ReferencePhotoCard';
 
 interface Props {
   call: IncomingPhoneOrder | null;
+  snoozedCall: SnoozedPhoneOrderSummary | null;
+  callGraceBufferSec: number;
   onAnswer: () => void;
+  onSnooze: () => void;
+  onResumeSnoozed: () => void;
+  onCancelSnoozed: () => void;
   onReplyBusy: (preset: 'call_back_soon' | 'please_call_later') => void;
   onDecline: () => void;
 }
 
 export const PhoneCallModal: React.FC<Props> = ({
   call,
+  snoozedCall,
+  callGraceBufferSec,
   onAnswer,
+  onSnooze,
+  onResumeSnoozed,
+  onCancelSnoozed,
   onReplyBusy,
   onDecline,
 }) => {
+  const [expanded, setExpanded] = useState(false);
   const [showBusyMessages, setShowBusyMessages] = useState(false);
   const submittedRef = useRef(false);
 
   useEffect(() => {
     submittedRef.current = false;
+    setExpanded(false);
     setShowBusyMessages(false);
   }, [call?.id]);
 
-  if (!call) return null;
+  // 1) Compact Held / Snoozed Call Pill (non-blocking, z-30)
+  if (!call && snoozedCall) {
+    const heldRecipe = RECIPES[snoozedCall.recipeId];
+    return (
+      <div
+        role="region"
+        aria-label="Express Call on Hold"
+        className="pointer-events-none fixed top-[max(4.1rem,calc(var(--safe-top)+3.6rem))] left-2.5 right-2.5 sm:left-auto sm:right-4 sm:w-[356px] z-30 flex justify-center sm:justify-end"
+      >
+        <div className="pointer-events-auto w-full rounded-2xl bg-[#FFFBF4]/96 border-2 border-[#E5B869] shadow-lg px-2.5 py-2 flex items-center gap-2">
+          <div className="w-9 h-9 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/50 flex items-center justify-center text-[#B45309] shrink-0">
+            <Clock className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#78350F] truncate">
+              <span className="truncate">{snoozedCall.customerName} on Hold</span>
+              <span className="font-mono-num px-1.5 py-0.5 rounded-full bg-[#FDE68A] text-[#92400E] shrink-0">
+                {snoozedCall.secondsLeft}s
+              </span>
+            </div>
+            <div className="text-[11px] font-semibold text-[#6E472B] truncate">
+              {heldRecipe.name} · +{snoozedCall.rewardCoins + snoozedCall.bonusCoins}c
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onResumeSnoozed}
+            className="min-h-[40px] px-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold shadow-xs active:scale-95 transition shrink-0 cursor-pointer"
+          >
+            Pick Up
+          </button>
+          <button
+            type="button"
+            onClick={onCancelSnoozed}
+            aria-label="Cancel held call"
+            className="min-w-[40px] min-h-[40px] rounded-xl bg-[#F4E6D6] hover:bg-[#EAD4BE] text-[#6B442C] flex items-center justify-center active:scale-95 transition shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 2) Subtle Post-Call Lounge & Pets Grace Buffer Notice (non-blocking, pointer-events-none)
+  if (!call) {
+    if (callGraceBufferSec <= 0) return null;
+    return (
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed top-[max(4.1rem,calc(var(--safe-top)+3.6rem))] left-1/2 -translate-x-1/2 z-30"
+      >
+        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFBF5]/95 border border-[#C9B08A] text-[#254B41] text-[11px] font-extrabold shadow-md whitespace-nowrap">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#3B6D5F] shrink-0" />
+          <span>Lounge &amp; Pets paused · {callGraceBufferSec}s</span>
+        </div>
+      </div>
+    );
+  }
 
   const runOnce = (fn: () => void) => {
     if (submittedRef.current) return;
@@ -50,47 +125,50 @@ export const PhoneCallModal: React.FC<Props> = ({
     Math.min(100, (call.ringTimeLeftSec / Math.max(1, call.ringMaxSec)) * 100)
   );
   const attemptNum = call.attemptNumber ?? 1;
+  const snoozeUsed = call.snoozeCount ?? 0;
   const isRingUrgent = ringLeft <= 4;
 
+  // 3) Compact, Non-Blocking, Dismissible Incoming Call Dock (z-30, bakery floor stays visible & playable)
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1E1008]/60 backdrop-blur-sm safe-area-pad pointer-events-auto"
+      role="region"
+      aria-label={`Incoming Express Call from ${call.customer.name}`}
+      className="pointer-events-none fixed top-[max(4.1rem,calc(var(--safe-top)+3.6rem))] left-2.5 right-2.5 sm:left-auto sm:right-4 sm:w-[368px] z-30 flex justify-center sm:justify-end"
     >
       <div
-        className={`ticket-slide-in w-full max-w-sm max-h-[92vh] rounded-3xl bg-[#FFFDF9] border-2 shadow-2xl overflow-hidden flex flex-col transition-colors ${
+        className={`pointer-events-auto ticket-slide-in w-full rounded-2xl bg-[#FFFDF9]/98 border-2 shadow-xl overflow-hidden flex flex-col transition-colors ${
           isRingUrgent
-            ? 'border-[#EF4444] ring-4 ring-[#EF4444]/30'
+            ? 'border-[#DC2626] ring-2 ring-[#EF4444]/35'
             : 'border-[#E6A948]'
         }`}
       >
-        {/* Animated Urgent Call Header */}
+        {/* Compact Animated Call Strip */}
         <div
-          className={`px-4 py-3 text-white shrink-0 transition-colors ${
+          className={`px-3 py-2 text-white shrink-0 transition-colors ${
             isRingUrgent
               ? 'bg-gradient-to-r from-[#B91C1C] via-[#DC2626] to-[#EA580C]'
               : 'bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C]'
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+          <div className="flex items-center gap-2">
+            <div className="relative w-9 h-9 shrink-0 flex items-center justify-center">
               <span
-                className="call-ring-ripple absolute inset-0 rounded-2xl border-2 border-white/60 pointer-events-none"
+                className="call-ring-ripple absolute inset-0 rounded-xl border-2 border-white/60 pointer-events-none"
                 aria-hidden="true"
               />
-              <div className="call-ring-wiggle relative w-11 h-11 rounded-2xl bg-white/20 border border-white/35 flex items-center justify-center">
-                <PhoneCall className="w-5 h-5 text-white" />
+              <div className="call-ring-wiggle relative w-9 h-9 rounded-xl bg-white/20 border border-white/35 flex items-center justify-center">
+                <PhoneCall className="w-4 h-4 text-white" />
               </div>
             </div>
+
             <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-black/20 px-2 py-0.5 rounded-full truncate">
-                  <Truck className="w-3 h-3 shrink-0" />
-                  {attemptNum > 1 ? `Calling Again (#${attemptNum})` : 'Express Delivery Call'}
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-black/20 px-1.5 py-0.5 rounded-full truncate">
+                  <Truck className="w-2.5 h-2.5 shrink-0" />
+                  {attemptNum > 1 ? 'Hold Callback' : 'Express Call'}
                 </span>
                 <span
-                  className={`inline-flex items-center gap-1 text-[11px] font-mono-num font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                  className={`inline-flex items-center gap-0.5 text-[11px] font-mono-num font-extrabold px-1.5 py-0.5 rounded-full shrink-0 ${
                     isRingUrgent ? 'bg-red-950/60 text-amber-200 animate-pulse' : 'bg-black/25'
                   }`}
                 >
@@ -98,17 +176,33 @@ export const PhoneCallModal: React.FC<Props> = ({
                   {ringLeft}s
                 </span>
               </div>
-              <h3 className="font-display text-lg font-extrabold leading-tight truncate mt-0.5">
+              <div className="text-sm font-extrabold leading-tight truncate mt-0.5">
                 {call.customer.name} is calling!
-              </h3>
-              <p className="text-[11px] text-white/90 truncate">
-                {isRingUrgent ? 'Hurry! Caller is about to hang up...' : call.customer.title}
-              </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? 'Hide call details' : 'Show call details'}
+              title={expanded ? 'Compact view' : 'View call details & photo'}
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white shrink-0 cursor-pointer"
+            >
+              {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => runOnce(onDecline)}
+              aria-label="Dismiss incoming call"
+              title="Dismiss call"
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-black/20 hover:bg-black/35 border border-white/20 flex items-center justify-center text-white shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          {/* Ring Timeout Countdown Bar */}
-          <div className="mt-2.5 h-1.5 w-full rounded-full bg-black/25 overflow-hidden">
+          {/* Slim Ring Timeout Bar */}
+          <div className="mt-1.5 h-1 w-full rounded-full bg-black/25 overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
                 isRingUrgent ? 'bg-[#FCA5A5] animate-pulse' : 'bg-amber-200'
@@ -118,117 +212,134 @@ export const PhoneCallModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Call Details */}
-        <div className="p-4 space-y-3 overflow-y-auto flex-1">
-          <p className="text-xs sm:text-sm font-medium text-[#5A3A28] bg-[#FFF5E6] border border-[#F0D5B0] rounded-2xl p-3 leading-snug">
-            &ldquo;{call.urgentNote}&rdquo;
-          </p>
-
-          {call.hasReferencePhoto && (
-            <ReferencePhotoCard
-              recipeId={call.recipeId}
-              frostingId={call.frostingId}
-              toppings={call.toppings}
-              inscription={call.requestedInscription}
-              source="phone_message"
-            />
-          )}
-
-          <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#FAF2E8] border border-[#EAD4BA]">
-            <div className="w-12 h-12 rounded-xl bg-white border border-[#EAD4BA] flex items-center justify-center shrink-0">
-              <RecipeIcon recipeId={call.recipeId} className="w-10 h-10" />
+        {/* Compact Summary + Fairness Badge + Primary Actions */}
+        <div className="px-3 py-2.5 space-y-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#FAF2E8] border border-[#EAD4BA] flex items-center justify-center shrink-0">
+              <RecipeIcon recipeId={call.recipeId} className="w-8 h-8" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-extrabold text-[#3B2317] truncate">{recipe.name}</div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7A5038] mt-0.5">
-                <span
-                  className="inline-block w-3 h-3 rounded-full border border-black/15 shrink-0"
-                  style={{ backgroundColor: frosting.color }}
-                />
-                <span className="truncate">{frosting.name} Frosting</span>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs sm:text-sm font-extrabold text-[#3B2317] truncate">
+                  {recipe.name}
+                </span>
+                <span className="inline-flex items-center gap-0.5 text-xs font-mono-num font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-lg shrink-0">
+                  <Coins className="w-3 h-3 text-amber-500" />+
+                  {call.rewardCoins + call.bonusCoins}
+                </span>
               </div>
+              <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A5038] truncate">
+                  <span
+                    className="inline-block w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: frosting.color }}
+                  />
+                  <span className="truncate">{frosting.name}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-1.5 py-0.5 rounded-full shrink-0">
+                  <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                  Lounge 75% slower
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Expandable Details (Note, Ref Photo, Inscription, Quick Busy Replies) */}
+          {expanded && (
+            <div className="space-y-2 pt-1 border-t border-[#EFE1CE] max-h-[38dvh] overflow-y-auto pr-0.5">
+              <p className="text-xs font-medium text-[#5A3A28] bg-[#FFF5E6] border border-[#F0D5B0] rounded-xl p-2.5 leading-snug">
+                &ldquo;{call.urgentNote}&rdquo;
+              </p>
+
               {call.requestedInscription && (
-                <div className="flex items-center gap-1 text-[11px] font-bold text-[#C23658] mt-0.5 truncate">
-                  <PenLine className="w-3 h-3 shrink-0" />
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#C23658] bg-[#FDF1F4] border border-[#F4C2D0] rounded-xl px-2.5 py-1.5">
+                  <PenLine className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Write: &ldquo;{call.requestedInscription}&rdquo;</span>
                 </div>
               )}
-            </div>
-          </div>
 
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
-            <span className="text-xs font-bold">Express Reward + Bonus</span>
-            <span className="inline-flex items-center gap-1 text-sm font-extrabold">
-              <Coins className="w-4 h-4 text-amber-500" />
-              +{call.rewardCoins + call.bonusCoins}
-            </span>
-          </div>
+              {call.hasReferencePhoto && (
+                <ReferencePhotoCard
+                  recipeId={call.recipeId}
+                  frostingId={call.frostingId}
+                  toppings={call.toppings}
+                  inscription={call.requestedInscription}
+                  source="phone_message"
+                />
+              )}
 
-          {/* Quick Busy Message Options */}
-          {showBusyMessages && (
-            <div className="rounded-2xl bg-[#FFF7EC] border border-[#E6C59C] p-2.5 space-y-2">
-              <div className="text-[11px] font-extrabold text-[#7A4B2B] px-1">
-                Send a polite quick message (no penalty):
-              </div>
               <button
                 type="button"
-                onClick={() =>
-                  runOnce(() => {
-                    setShowBusyMessages(false);
-                    onReplyBusy('call_back_soon');
-                  })
-                }
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
+                onClick={() => setShowBusyMessages((v) => !v)}
+                className="w-full min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl bg-[#FFF3DF] hover:bg-[#FDE6C4] border border-[#E5BE84] text-[#7A441B] font-extrabold text-xs transition active:scale-[0.98] cursor-pointer"
               >
-                &ldquo;We&apos;re busy right now — we&apos;ll call you back soon!&rdquo;
+                <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {showBusyMessages ? 'Hide Quick Busy Replies' : 'Quick Busy Message (No Penalty)'}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  runOnce(() => {
-                    setShowBusyMessages(false);
-                    onReplyBusy('please_call_later');
-                  })
-                }
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
-              >
-                &ldquo;Handling a rush — please call us back in a few minutes!&rdquo;
-              </button>
+
+              {showBusyMessages && (
+                <div className="rounded-xl bg-[#FFF7EC] border border-[#E6C59C] p-2 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOnce(() => {
+                        setShowBusyMessages(false);
+                        onReplyBusy('call_back_soon');
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
+                  >
+                    &ldquo;We&apos;re busy right now — we&apos;ll call you back soon!&rdquo;
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runOnce(() => {
+                        setShowBusyMessages(false);
+                        onReplyBusy('please_call_later');
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-[#DFC5A4] text-left text-xs font-bold text-[#4A2511] transition active:scale-[0.98] cursor-pointer"
+                  >
+                    &ldquo;Handling a rush — please call us back in a few minutes!&rdquo;
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Touch-friendly Action Buttons: Decline, Busy Message, Answer */}
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => runOnce(onDecline)}
-              className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#F4E6D6] hover:bg-[#EAD4BE] text-[#6B442C] font-bold text-sm transition active:scale-95 cursor-pointer"
-            >
-              <PhoneOff className="w-4 h-4" />
-              Decline
-            </button>
+          {/* Crisp 3-Action Bar: Answer · Hold/Snooze · Decline (all >=44px) */}
+          <div className="grid grid-cols-[1.25fr_0.95fr_0.8fr] gap-1.5">
             <button
               type="button"
               onClick={() => runOnce(onAnswer)}
-              className="min-h-[46px] flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#16A34A] to-[#15803D] hover:brightness-105 text-white font-extrabold text-sm shadow-md transition active:scale-95 cursor-pointer"
+              className="min-h-[44px] flex items-center justify-center gap-1 rounded-xl bg-gradient-to-b from-[#16A34A] to-[#15803D] hover:brightness-105 text-white font-extrabold text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer px-2"
             >
-              <PhoneCall className="w-4 h-4" />
-              Answer Order
+              <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+              <span>Answer</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runOnce(onSnooze)}
+              title="Put caller on Hold for 20s and pause lounge/pets for 8s"
+              className="min-h-[44px] flex items-center justify-center gap-1 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#E5B869] text-[#854D0E] font-extrabold text-xs transition active:scale-95 cursor-pointer px-2"
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{snoozeUsed >= 2 ? 'Later' : 'Hold 20s'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runOnce(onDecline)}
+              className="min-h-[44px] flex items-center justify-center gap-1 rounded-xl bg-[#F4E6D6] hover:bg-[#EAD4BE] border border-[#D8BFA0] text-[#6B442C] font-bold text-xs transition active:scale-95 cursor-pointer px-2"
+            >
+              <PhoneOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Decline</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setShowBusyMessages((v) => !v)}
-            className="w-full min-h-[44px] flex items-center justify-center gap-1.5 rounded-2xl bg-[#FFF3DF] hover:bg-[#FDE6C4] border border-[#E5BE84] text-[#7A441B] font-extrabold text-xs sm:text-sm transition active:scale-[0.98] cursor-pointer"
-          >
-            <MessageSquareText className="w-4 h-4 shrink-0" />
-            <span>
-              {showBusyMessages
-                ? 'Hide Quick Busy Replies'
-                : 'Message: Busy, Call Back Later'}
-            </span>
-          </button>
         </div>
       </div>
     </div>

@@ -14,7 +14,7 @@ export const AchievementToast: React.FC<AchievementToastProps> = ({
   if (!toast) return null;
 
   return (
-    <div className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-sm pointer-events-auto animate-bounce">
+    <div className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-20 w-[92vw] max-w-sm pointer-events-auto animate-bounce">
       <button
         onClick={onOpenAchievements}
         className="w-full text-left bg-gradient-to-r from-[#4A2E20] via-[#6B3B24] to-[#4A2E20] border-2 border-[#FCD34D] text-white rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-center gap-3 cursor-pointer"

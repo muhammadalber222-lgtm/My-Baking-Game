@@ -157,8 +157,13 @@ export function ServeSummaryOverlay({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex items-end justify-center sm:items-center sm:justify-end safe-area-pad sm:p-8 modal-enter">
-      <div className="pointer-events-auto w-full max-w-md max-h-[62vh] sm:max-h-[90vh] overflow-y-auto bg-[#FFFBF5]/96 backdrop-blur-md border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Order Result Summary"
+      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#160D08]/86 backdrop-blur-[4px] safe-area-pad p-3 sm:p-6 modal-enter"
+    >
+      <div className="w-full max-w-md max-h-[min(88dvh,calc(100dvh-1.5rem))] overflow-y-auto bg-[#FFFBF5] border border-[#DFCBB0] rounded-2xl p-4 sm:p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className={`text-xs font-bold ${tierStyle.verdictColor}`}>

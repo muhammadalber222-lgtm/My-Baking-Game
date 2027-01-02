@@ -350,6 +350,16 @@ export interface IncomingPhoneOrder {
   ringTimeLeftSec: number;
   ringMaxSec: number;
   attemptNumber?: number;
+  snoozeCount?: number;
+}
+
+export interface SnoozedPhoneOrderSummary {
+  id: string;
+  customerName: string;
+  recipeId: RecipeId;
+  secondsLeft: number;
+  rewardCoins: number;
+  bonusCoins: number;
 }
 
 export interface RequiredTopping {
@@ -636,6 +646,10 @@ export interface UISnapshot {
   nextCustomerName: string | null;
   activeDialogue: DialogueMessage | null;
   incomingCall: IncomingPhoneOrder | null;
+  snoozedCall: SnoozedPhoneOrderSummary | null;
+  phoneCallCooldownSec: number;
+  callGraceBufferSec: number;
+  loungePatienceRate: number;
   // Prep & Mix
   grabMiniGamePending: boolean;
   shiftEvent: ShiftEventId;
