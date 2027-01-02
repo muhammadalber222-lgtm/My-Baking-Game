@@ -48,6 +48,10 @@ function resolveBuildVersion(): {version: string; buildTime: string} {
     .trim()
     .slice(0, 7);
 
+  const deployTag = (process.env.VERCEL_DEPLOYMENT_ID || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(-6);
+
   const stamp = [
     now.getUTCFullYear().toString().slice(-2),
     String(now.getUTCMonth() + 1).padStart(2, '0'),
@@ -56,7 +60,7 @@ function resolveBuildVersion(): {version: string; buildTime: string} {
     String(now.getUTCMinutes()).padStart(2, '0'),
   ].join('');
 
-  const suffix = commitSha ? `${commitSha}` : stamp;
+  const suffix = commitSha ? (deployTag ? `${commitSha}-${deployTag}` : `${commitSha}`) : stamp;
   return {
     version: `v${baseVersion}-${suffix}`,
     buildTime,
@@ -64,7 +68,8 @@ function resolveBuildVersion(): {version: string; buildTime: string} {
 }
 
 function collectDistPrecacheAssets(distDir: string): string[] {
-  const discovered = new Set<string>(['/', '/index.html']);
+  // Never precache `/` or `/index.html` into static cache — navigations stay strict network-first.
+  const discovered = new Set<string>();
 
   const walk = (dir: string): void => {
     const entries = fs.readdirSync(dir, {withFileTypes: true});
@@ -82,6 +87,7 @@ function collectDistPrecacheAssets(distDir: string): string[] {
       }
 
       if (
+        relPath === 'index.html' ||
         relPath === 'sw.js' ||
         relPath === 'precache-manifest.json' ||
         relPath === 'version.json'
@@ -122,7 +128,7 @@ export default defineConfig(({command}) => {
             res.end(
               JSON.stringify({
                 version: effectiveVersion,
-                cacheName: 'fafa-bakery-dev',
+                cacheName: 'fafa-bakery-v8-dev',
                 buildTime,
               }),
             );
@@ -147,8 +153,8 @@ export default defineConfig(({command}) => {
           }
         },
       },
-      // Generates version.json + precache-manifest.json and injects the actual built app shell
-      // (index.html, hashed JS/CSS bundles, manifest, icons) + version/hash into dist/sw.js.
+      // Generates version.json + precache-manifest.json and injects the actual built static assets
+      // (hashed JS/CSS bundles, manifest, icons — excluding index.html) + version/hash into dist/sw.js.
       {
         name: 'fafa-sw-precache-manifest',
         apply: 'build',
@@ -165,6 +171,10 @@ export default defineConfig(({command}) => {
           const assets = collectDistPrecacheAssets(distDir);
           const hash = crypto.createHash('sha256');
           hash.update(effectiveVersion);
+          const indexHtmlPath = path.resolve(distDir, 'index.html');
+          if (fs.existsSync(indexHtmlPath)) {
+            hash.update(fs.readFileSync(indexHtmlPath));
+          }
           for (const assetUrl of assets) {
             hash.update(assetUrl);
             if (assetUrl === '/') continue;
@@ -174,7 +184,7 @@ export default defineConfig(({command}) => {
             }
           }
           const shortHash = hash.digest('hex').slice(0, 8);
-          const cacheVersion = `fafa-bakery-${effectiveVersion}-${shortHash}`;
+          const cacheVersion = `fafa-bakery-v8-${effectiveVersion}-${shortHash}`;
 
           fs.writeFileSync(
             path.resolve(distDir, 'version.json'),

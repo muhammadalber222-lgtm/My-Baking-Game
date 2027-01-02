@@ -255,44 +255,135 @@ export function PWAUpdateBanner() {
       setUpdateAvailable(true);
       setDismissed(false);
     };
+
     window.addEventListener('fafa-sw-update-available', handleUpdateAvailable);
+
+    // Explicit Service Worker waiting + updatecheck + controllerchange observer inside the app
+    let disposed = false;
+    let observedReg: ServiceWorkerRegistration | null = null;
+    let reloadingFromBanner = false;
+    const hadController =
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller);
+
+    const markWaitingReady = () => {
+      if (disposed) return;
+      setUpdateAvailable(true);
+      setDismissed(false);
+    };
+
+    const handleControllerChange = () => {
+      if (disposed || reloadingFromBanner) return;
+      if (hadController) {
+        reloadingFromBanner = true;
+        window.location.reload();
+      }
+    };
+
+    const handleUpdateFound = () => {
+      const installing = observedReg?.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          markWaitingReady();
+        }
+      });
+    };
+
+    const runSwUpdateCheck = () => {
+      if (disposed || !observedReg || !navigator.onLine) return;
+      observedReg
+        .update()
+        .then(() => {
+          if (observedReg?.waiting && navigator.serviceWorker.controller) {
+            markWaitingReady();
+          }
+        })
+        .catch(() => {});
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        runSwUpdateCheck();
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+      navigator.serviceWorker
+        .getRegistration('/')
+        .then((reg) => {
+          if (disposed || !reg) return;
+          observedReg = reg;
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            markWaitingReady();
+          }
+          reg.addEventListener('updatefound', handleUpdateFound);
+        })
+        .catch(() => {});
+
+      document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.addEventListener('focus', handleVisibilityOrFocus);
+    }
+
     return () => {
+      disposed = true;
       window.removeEventListener('fafa-sw-update-available', handleUpdateAvailable);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      }
+      if (observedReg) {
+        observedReg.removeEventListener('updatefound', handleUpdateFound);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
   }, []);
 
   if (!updateAvailable || dismissed) return null;
 
-  const handleApplyUpdate = () => {
+  const handleApplyUpdate = async () => {
     if (updating) return;
     setUpdating(true);
-    if (typeof window !== 'undefined' && typeof window.__FAFA_APPLY_SW_UPDATE__ === 'function') {
-      void window.__FAFA_APPLY_SW_UPDATE__();
-      // Safety fallback reload in case controllerchange does not fire promptly
-      window.setTimeout(() => window.location.reload(), 2000);
-    } else {
-      window.location.reload();
+    try {
+      if (typeof window !== 'undefined' && typeof window.__FAFA_APPLY_SW_UPDATE__ === 'function') {
+        await window.__FAFA_APPLY_SW_UPDATE__();
+        window.setTimeout(() => window.location.reload(), 2000);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        if (reg?.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          window.setTimeout(() => window.location.reload(), 1800);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to clean reload without touching localStorage
     }
+    window.location.reload();
   };
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/60 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
+      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/65 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
     >
       <div className="flex items-center gap-2 min-w-0">
         <Sparkles className="w-4 h-4 text-[#FCD34D] shrink-0" />
         <div className="min-w-0 leading-tight">
           <div className="font-bold text-[#FFFBF5] truncate">
-            New Fafa Bakery update ready
+            Update Available
           </div>
           <div className="text-[11px] text-[#E6D5C3] truncate">
             {updating
-              ? 'Loading latest bakery build…'
+              ? 'Applying new build…'
               : latestVersion
-              ? `${latestVersion} · Your saves stay safe`
-              : 'Tap to refresh · Your saves stay safe'}
+              ? `${latestVersion} · Saves stay intact`
+              : 'New version ready · Saves stay intact'}
           </div>
         </div>
       </div>
@@ -300,18 +391,18 @@ export function PWAUpdateBanner() {
       <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
-          onClick={handleApplyUpdate}
+          onClick={() => void handleApplyUpdate()}
           disabled={updating}
-          className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-75"
+          className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] hover:bg-[#176E48] active:scale-[0.97] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-75"
         >
           <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${updating ? 'animate-spin' : ''}`} />
-          <span>{updating ? 'Refreshing' : 'Refresh Now'}</span>
+          <span>{updating ? 'Refreshing…' : 'Refresh'}</span>
         </button>
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          aria-label="Dismiss update notice"
-          className="flex min-w-[36px] min-h-[40px] items-center justify-center rounded-xl text-[#E6D5C3] hover:bg-white/10 transition-colors cursor-pointer"
+          aria-label="Dismiss update banner"
+          className="flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl text-[#E6D5C3] hover:bg-white/10 transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -319,3 +410,4 @@ export function PWAUpdateBanner() {
     </div>
   );
 }
+

@@ -160,6 +160,8 @@ export function createDailyProgressReport(dateKey = getTodayDateKey()): DailyPro
     staffAssistsUsed: 0,
     callsAnswered: 0,
     callsRepliedBusy: 0,
+    gfOrdersCompleted: 0,
+    regularsServed: 0,
   };
 }
 
@@ -178,6 +180,8 @@ export function ensureCurrentDailyReport(saved?: Partial<DailyProgressReport> | 
     staffAssistsUsed: safeNonNegInt(saved.staffAssistsUsed),
     callsAnswered: safeNonNegInt(saved.callsAnswered),
     callsRepliedBusy: safeNonNegInt(saved.callsRepliedBusy),
+    gfOrdersCompleted: safeNonNegInt(saved.gfOrdersCompleted),
+    regularsServed: safeNonNegInt(saved.regularsServed),
   };
 }
 
@@ -270,6 +274,7 @@ function createDefaultSave(): SaveData {
     gfDfOrdersServed: 0,
     gfPerfectSafeStreak: 0,
     safeCocoaOrdersServed: 0,
+    regularCustomers: [],
   };
 }
 
@@ -523,6 +528,29 @@ export function loadSaveData(): SaveData {
       gfDfOrdersServed: safeNonNegInt(parsed.gfDfOrdersServed, 0),
       gfPerfectSafeStreak: safeNonNegInt(parsed.gfPerfectSafeStreak, 0),
       safeCocoaOrdersServed: safeNonNegInt(parsed.safeCocoaOrdersServed, 0),
+      regularCustomers: Array.isArray(parsed.regularCustomers)
+        ? parsed.regularCustomers
+            .filter(
+              (r): r is SaveData['regularCustomers'][number] =>
+                isPlainObject(r) &&
+                typeof r.name === 'string' &&
+                r.name.trim().length > 0 &&
+                typeof r.favoriteRecipeId === 'string' &&
+                RECIPE_ORDER.includes(r.favoriteRecipeId as RecipeId)
+            )
+            .slice(0, 24)
+            .map((r) => ({
+              name: r.name.trim(),
+              visits: Math.max(1, safeNonNegInt(r.visits, 1)),
+              favoriteRecipeId: r.favoriteRecipeId as RecipeId,
+              prefersDietary:
+                r.prefersDietary === 'gf_df' || r.prefersDietary === 'gluten_free'
+                  ? r.prefersDietary
+                  : 'standard',
+              lastSeenDate:
+                typeof r.lastSeenDate === 'string' ? r.lastSeenDate : getTodayDateKey(),
+            }))
+        : [],
     };
   } catch {
     return createDefaultSave();

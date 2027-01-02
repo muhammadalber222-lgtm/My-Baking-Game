@@ -603,3 +603,302 @@ export function createDefaultDietaryPrefs(): DietaryPreferences {
     chocolateOption: 'pure_cocoa',
   };
 }
+
+export interface IngredientLabelCard {
+  id: IngredientId;
+  title: string;
+  subtitle: string;
+  statusBadge: string;
+  statusTone: 'safe' | 'dairy' | 'risk' | 'neutral';
+  ingredientsLine: string;
+  safetyNote: string;
+  quickSwapAction?: 'use_gf_flour' | 'use_df_base' | 'use_safe_cocoa';
+  quickSwapLabel?: string;
+}
+
+/**
+ * Returns a realistic, compact pantry package label card for tapping or
+ * long-pressing ingredients during Prep & Mix without cluttering the canvas.
+ */
+export function getIngredientLabelCard(
+  id: IngredientId,
+  prefs: {
+    glutenFree: boolean;
+    dairyFree: boolean;
+    safeFlour?: SafeFlourId;
+    dairyFreeBase?: DairyFreeBaseId;
+    chocolateOption?: ChocolateOptionId;
+  }
+): IngredientLabelCard {
+  const safeFlour = SAFE_FLOURS[prefs.safeFlour ?? 'almond'] ?? SAFE_FLOURS.almond;
+  const chocOpt =
+    CHOCOLATE_OPTIONS[prefs.chocolateOption ?? 'pure_cocoa'] ?? CHOCOLATE_OPTIONS.pure_cocoa;
+  const dfBase = prefs.dairyFreeBase ?? 'oat_milk';
+
+  if (id === 'flour') {
+    if (prefs.glutenFree) {
+      return {
+        id,
+        title: safeFlour.name,
+        subtitle: 'Dedicated Celiac-Safe Mill',
+        statusBadge: 'Certified GF',
+        statusTone: 'safe',
+        ingredientsLine: `Ingredients: 100% ${safeFlour.name}, processed in a dedicated gluten-free facility (<10 ppm).`,
+        safetyNote: safeFlour.note + ' · Pair with Clean Pan check for full cross-contact safety.',
+      };
+    }
+    return {
+      id,
+      title: 'Classic Wheat Cake Flour',
+      subtitle: 'Contains Wheat Gluten',
+      statusBadge: 'Contains Gluten',
+      statusTone: 'risk',
+      ingredientsLine: 'Ingredients: Enriched bleached wheat flour (gluten).',
+      safetyNote: 'Not safe for celiac or GF guests. Swap to Almond, Rice, Coconut, Chickpea, or Certified GF Oat flour.',
+      quickSwapAction: 'use_gf_flour',
+      quickSwapLabel: 'Swap to Safe GF Flour',
+    };
+  }
+
+  if (id === 'cocoa') {
+    if (!prefs.glutenFree && !prefs.dairyFree) {
+      return {
+        id,
+        title: 'Classic Dutch Cocoa',
+        subtitle: 'Standard Bakery Cocoa Tin',
+        statusBadge: 'Pure Cocoa · GF/DF',
+        statusTone: 'safe',
+        ingredientsLine: 'Ingredients: Unsweetened Dutch-process cocoa powder (no milk solids, no barley malt).',
+        safetyNote: 'Always verify certified gluten-free labeling for celiac bakes and avoid malt-flavored chocolate.',
+      };
+    }
+    if (chocOpt.tier === 'safe_cocoa') {
+      return {
+        id,
+        title: chocOpt.name,
+        subtitle: 'Celiac & Lactose-Free Approved',
+        statusBadge: 'Certified GF · Safe-Cocoa',
+        statusTone: 'safe',
+        ingredientsLine:
+          chocOpt.id === 'pure_cocoa'
+            ? 'Ingredients: 100% pure unsweetened cocoa powder. Zero dairy, zero wheat, zero barley malt.'
+            : 'Ingredients: Cocoa mass, cocoa butter, cane sugar. Certified GF · Zero milk solids or whey.',
+        safetyNote: chocOpt.gentleHint,
+      };
+    }
+    if (chocOpt.tier === 'cross_contact_risk') {
+      return {
+        id,
+        title: 'Malt / Unlabeled Chocolate',
+        subtitle: 'Shared Equipment & Barley Malt Warning',
+        statusBadge: 'Barley Malt / Cross-Contact Risk',
+        statusTone: 'risk',
+        ingredientsLine: 'Ingredients: Cocoa, sugar, barley malt extract. Made on shared wheat & dairy lines.',
+        safetyNote: chocOpt.gentleHint,
+        quickSwapAction: 'use_safe_cocoa',
+        quickSwapLabel: 'Swap to Pure Cocoa',
+      };
+    }
+    return {
+      id,
+      title: chocOpt.name,
+      subtitle: 'Dairy Solids / Whey Warning',
+      statusBadge: 'Contains Milk / Lactose',
+      statusTone: 'dairy',
+      ingredientsLine:
+        chocOpt.id === 'white_choc'
+          ? 'Ingredients: Cocoa butter, whole milk powder (lactose), sugar, soy lecithin.'
+          : 'Ingredients: Sugar, cocoa butter, milk solids, whey powder (dairy/lactose).',
+      safetyNote: chocOpt.gentleHint,
+      quickSwapAction: 'use_safe_cocoa',
+      quickSwapLabel: 'Swap to Cert. GF Dark',
+    };
+  }
+
+  if (id === 'milk') {
+    if (prefs.dairyFree) {
+      const isAlmond = dfBase === 'almond_milk';
+      return {
+        id,
+        title: isAlmond ? 'Unsweetened Almond Milk' : 'Certified GF Oat Milk',
+        subtitle: 'Plant-Based · Lactose-Free',
+        statusBadge: 'Dairy-Free · Certified GF',
+        statusTone: 'safe',
+        ingredientsLine: isAlmond
+          ? 'Ingredients: Filtered water, roasted almonds, sea salt. 100% lactose-free.'
+          : 'Ingredients: Filtered water, purity-protocol GF oats, sunflower oil. 100% lactose-free.',
+        safetyNote: 'Silky plant milk swap safe for lactose-intolerant & GF+DF orders.',
+      };
+    }
+    return {
+      id,
+      title: 'Farm Whole Milk',
+      subtitle: 'Traditional Dairy Carton',
+      statusBadge: 'Contains Milk / Lactose',
+      statusTone: 'dairy',
+      ingredientsLine: 'Ingredients: Grade A pasteurized cow’s milk (contains lactose & casein).',
+      safetyNote: 'Naturally gluten-free, but swap to Oat Milk or Almond Milk for GF + Dairy-Free guests.',
+      quickSwapAction: 'use_df_base',
+      quickSwapLabel: 'Swap to Oat Milk',
+    };
+  }
+
+  if (id === 'butter') {
+    if (prefs.dairyFree) {
+      return {
+        id,
+        title: 'Plant-Based Bakery Butter',
+        subtitle: 'Cultured Coconut & Olive Oil Blend',
+        statusBadge: 'Dairy-Free · Certified GF',
+        statusTone: 'safe',
+        ingredientsLine: 'Ingredients: Coconut oil, olive oil, sea salt, natural plant cultures. Zero lactose.',
+        safetyNote: 'Bakes rich and golden without dairy solids or whey.',
+      };
+    }
+    return {
+      id,
+      title: 'Sweet Creamery Butter',
+      subtitle: 'Traditional Dairy Block',
+      statusBadge: 'Contains Milk / Lactose',
+      statusTone: 'dairy',
+      ingredientsLine: 'Ingredients: Pasteurized sweet cream (milk), pinch of sea salt.',
+      safetyNote: 'Swap to Plant Butter when preparing Dairy-Free / GF + DF orders.',
+      quickSwapAction: 'use_df_base',
+      quickSwapLabel: 'Swap to Plant Butter',
+    };
+  }
+
+  if (id === 'cream') {
+    if (prefs.dairyFree) {
+      return {
+        id,
+        title: 'Whipped Coconut Cream',
+        subtitle: 'Rich Plant Whipping Base',
+        statusBadge: 'Dairy-Free · Certified GF',
+        statusTone: 'safe',
+        ingredientsLine: 'Ingredients: Organic pressed coconut cream, filtered water. Zero dairy or gluten.',
+        safetyNote: 'Whips light and velvety for lactose-free tarts, cakes, and ganache.',
+      };
+    }
+    return {
+      id,
+      title: 'Heavy Whipping Cream',
+      subtitle: 'Traditional Dairy Cream',
+      statusBadge: 'Contains Milk / Lactose',
+      statusTone: 'dairy',
+      ingredientsLine: 'Ingredients: Heavy dairy cream (contains lactose).',
+      safetyNote: 'Swap to Coconut Cream for lactose-free / GF + DF guests.',
+      quickSwapAction: 'use_df_base',
+      quickSwapLabel: 'Swap to Coconut Cream',
+    };
+  }
+
+  if (id === 'baking_powder') {
+    if (prefs.glutenFree) {
+      return {
+        id,
+        title: 'Certified GF Baking Powder',
+        subtitle: 'Cornstarch-Based Leavener',
+        statusBadge: 'Certified GF',
+        statusTone: 'safe',
+        ingredientsLine: 'Ingredients: Baking soda, non-GMO cornstarch, cream of tartar (no wheat starch).',
+        safetyNote: 'Tested gluten-free for an airy, reliable rise.',
+      };
+    }
+    return {
+      id,
+      title: 'Standard Baking Powder',
+      subtitle: 'Check Starch Source for GF',
+      statusBadge: 'Check Label for GF',
+      statusTone: 'neutral',
+      ingredientsLine: 'Ingredients: Sodium bicarbonate, acid salts, starch.',
+      safetyNote: 'Turn on GF Flour mode to switch automatically to Certified GF Baking Powder.',
+      quickSwapAction: 'use_gf_flour',
+      quickSwapLabel: 'Switch to GF Mode',
+    };
+  }
+
+  const base = INGREDIENTS[id];
+  return {
+    id,
+    title: base.name,
+    subtitle: 'Naturally Allergen-Friendly Pantry Staple',
+    statusBadge: 'Naturally GF & DF',
+    statusTone: 'safe',
+    ingredientsLine: `Ingredients: 100% pure ${base.name.toLowerCase()} — no wheat gluten or dairy lactose.`,
+    safetyNote: base.actionHint,
+  };
+}
+
+/**
+ * Generates warm, authentic celiac & lactose-intolerant customer thank-you quotes
+ * when a special dietary order is served safely.
+ */
+export function getGenuineDietaryThankYouNote(
+  customerName: string,
+  recipeName: string,
+  requested: DietaryRequirement,
+  usedSafeCocoa: boolean
+): string {
+  const first = customerName.split(' ')[0] || customerName;
+  const seed = Math.abs(
+    (customerName.length * 13 + recipeName.length * 7 + (usedSafeCocoa ? 5 : 1)) % 4
+  );
+
+  if (usedSafeCocoa && requested === 'gf_df') {
+    const notes = [
+      `Pure cocoa, zero dairy, and a sealed GF box—${first} can finally enjoy real chocolate cake without a single worry!`,
+      `No milk solids, no barley malt, and spotless utensils! This ${recipeName} tastes like pure joy.`,
+      `Seeing "Sealed · GF + DF" with safe dark cocoa made my whole week—thank you for truly caring!`,
+      `Rich, fudgy, and 100% celiac & lactose-safe! Best bakery in town for real allergy care.`,
+    ];
+    return notes[seed];
+  }
+
+  if (requested === 'gf_df') {
+    const notes = [
+      `I haven't had a ${recipeName} this soft since going gluten- and dairy-free—thank you for keeping the pan spotless!`,
+      `Seeing that Sealed · GF + DF sticker gave me instant peace of mind. Every bite was cloud-soft!`,
+      `Zero wheat, zero lactose, and zero compromise on flavor—you really understand allergy-safe baking!`,
+      `My stomach and my sweet tooth are both smiling! Thank you for the plant-milk swap and clean station.`,
+    ];
+    return notes[seed];
+  }
+
+  const gfNotes = [
+    `I haven't tasted a ${recipeName} this tender since my celiac diagnosis—thank you for checking the clean pan!`,
+    `That Sealed · Gluten-Free sticker means everything to someone with celiac. Safe, warm, and delicious!`,
+    `Zero cross-contact and melt-in-your-mouth crumb—I’m telling my whole gluten-free community about Fafa Bakery!`,
+    `Finally a bakery that treats gluten-free with real craft and care. Worth every single crumb!`,
+  ];
+  return gfNotes[seed];
+}
+
+export const COMFORT_MOOD_RECIPE_IDS: RecipeId[] = [
+  'chocolate_fudge',
+  'gf_chocolate_torte',
+  'gf_dark_cocoa_brownie',
+  'caramel_pudding',
+  'dry_pound_cake',
+  'chocolate_muffin',
+  'tiramisu_gateau',
+  'gingerbread_spice',
+  'caramel_tart',
+  'gf_almond_sponge',
+];
+
+export function pickMoodNudgedRecipe(
+  unlockedRecipes: RecipeId[],
+  moodTime: 'sunny_morning' | 'golden_evening' | 'cozy_rainy'
+): RecipeId {
+  const pool = unlockedRecipes.length > 0 ? unlockedRecipes : (['vanilla_cupcake'] as RecipeId[]);
+  if (moodTime === 'cozy_rainy' || moodTime === 'golden_evening') {
+    const comfortUnlocked = pool.filter((id) => COMFORT_MOOD_RECIPE_IDS.includes(id));
+    // Gentle 55% preference nudge toward warm comfort bakes during Rainy / Golden Evening moods
+    if (comfortUnlocked.length > 0 && Math.random() < 0.55) {
+      return comfortUnlocked[Math.floor(Math.random() * comfortUnlocked.length)];
+    }
+  }
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+

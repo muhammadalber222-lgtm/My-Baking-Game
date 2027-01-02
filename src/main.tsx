@@ -19,6 +19,7 @@ function registerServiceWorker(): void {
   if (typeof window === 'undefined') return;
 
   let reloading = false;
+  let userRequestedRefresh = false;
   let swRegistration: ServiceWorkerRegistration | null = null;
   let latestRemoteVersion: string | null = null;
 
@@ -26,6 +27,36 @@ function registerServiceWorker(): void {
     if (reloading) return;
     reloading = true;
     window.location.reload();
+  };
+
+  const waitForWaitingWorker = (
+    reg: ServiceWorkerRegistration,
+    timeoutMs = 3500
+  ): Promise<ServiceWorker | null> => {
+    if (reg.waiting) return Promise.resolve(reg.waiting);
+    const installing = reg.installing;
+    if (!installing) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (worker: ServiceWorker | null) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(worker);
+      };
+      const timer = window.setTimeout(() => {
+        finish(reg.waiting || null);
+      }, timeoutMs);
+
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed') {
+          finish(reg.waiting || installing);
+        } else if (installing.state === 'redundant') {
+          finish(reg.waiting || null);
+        }
+      });
+    });
   };
 
   const announceUpdate = (
@@ -38,30 +69,29 @@ function registerServiceWorker(): void {
     window.__FAFA_SW_UPDATE_READY__ = true;
     window.__FAFA_LATEST_VERSION__ = latestRemoteVersion;
     window.__FAFA_APPLY_SW_UPDATE__ = async () => {
+      userRequestedRefresh = true;
       try {
         const reg =
           swRegistration ||
           ('serviceWorker' in navigator
             ? await navigator.serviceWorker.getRegistration('/')
             : undefined);
-        const worker = waitingWorker || reg?.waiting || null;
+
+        let worker = waitingWorker || reg?.waiting || null;
+        if (!worker && reg) {
+          await reg.update().catch(() => {});
+          worker = reg.waiting || (await waitForWaitingWorker(reg, 3500));
+        }
+
         if (worker) {
           worker.postMessage({type: 'SKIP_WAITING'});
           // Safety fallback in case controllerchange does not fire promptly in some WebViews
-          window.setTimeout(safeReload, 1500);
+          window.setTimeout(safeReload, 1800);
           return;
         }
-        // Fallback when detected via /version.json before SW finished installing:
-        // force SW update check, clear stale app caches (NEVER touching localStorage), then reload cleanly
-        if (reg) {
-          await reg.update().catch(() => {});
-          const refreshedWaiting = reg.waiting as ServiceWorker | null;
-          if (refreshedWaiting) {
-            refreshedWaiting.postMessage({type: 'SKIP_WAITING'});
-            window.setTimeout(safeReload, 1500);
-            return;
-          }
-        }
+
+        // Fallback if detected via /version.json without a waiting SW yet:
+        // clear stale CacheStorage buckets (NEVER touching localStorage) and hard reload cleanly.
         if ('caches' in window) {
           const keys = await caches.keys();
           await Promise.all(
@@ -106,7 +136,7 @@ function registerServiceWorker(): void {
       if (remoteVer && remoteVer !== APP_VERSION && !remoteVer.endsWith('-dev')) {
         latestRemoteVersion = remoteVer;
         if (swRegistration) {
-          swRegistration.update().catch(() => {});
+          await swRegistration.update().catch(() => {});
         }
         announceUpdate(swRegistration?.waiting ?? null, remoteVer);
         return {updateAvailable: true, latestVersion: remoteVer};
@@ -141,8 +171,13 @@ function registerServiceWorker(): void {
 
   try {
     if ('serviceWorker' in navigator) {
+      const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+
+      // Reload automatically when a new service worker takes control after an upgrade
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        safeReload();
+        if (hadControllerAtBoot || userRequestedRefresh) {
+          safeReload();
+        }
       });
 
       navigator.serviceWorker
@@ -150,27 +185,38 @@ function registerServiceWorker(): void {
         .then((registration) => {
           swRegistration = registration;
 
-          // If an updated worker is already waiting, invite the user to refresh smoothly
+          const attachUpdateFoundListener = (reg: ServiceWorkerRegistration) => {
+            reg.addEventListener('updatefound', () => {
+              const installing = reg.installing;
+              if (!installing) return;
+              installing.addEventListener('statechange', () => {
+                if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                  announceUpdate(reg.waiting || installing, latestRemoteVersion);
+                }
+              });
+            });
+          };
+
+          attachUpdateFoundListener(registration);
+
+          // If an updated worker is already waiting, immediately surface the Refresh banner
           if (registration.waiting && navigator.serviceWorker.controller) {
             announceUpdate(registration.waiting, latestRemoteVersion);
           }
 
-          // Detect newly built bundles installing in the background
-          registration.addEventListener('updatefound', () => {
-            const installing = registration.installing;
-            if (!installing) return;
-            installing.addEventListener('statechange', () => {
-              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-                announceUpdate(registration.waiting || installing, latestRemoteVersion);
-              }
-            });
-          });
-
-          // Re-check for updated app-shell bundles when connectivity returns, tab/PWA resumes, or every 3 minutes
+          // Re-check for updated Vercel builds when PWA resumes (visibility, focus, pageshow), comes online, or every 2 minutes
           const onResumeOrOnline = () => {
-            void checkAllUpdates();
+            if (navigator.onLine) {
+              void checkAllUpdates();
+            }
           };
           window.addEventListener('online', onResumeOrOnline);
+          window.addEventListener('focus', onResumeOrOnline);
+          window.addEventListener('pageshow', (ev) => {
+            if (ev.persisted || document.visibilityState === 'visible') {
+              onResumeOrOnline();
+            }
+          });
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
               onResumeOrOnline();
@@ -180,14 +226,14 @@ function registerServiceWorker(): void {
             if (document.visibilityState === 'visible' && navigator.onLine) {
               void checkAllUpdates();
             }
-          }, 180_000);
+          }, 120_000);
 
-          // Run an initial non-blocking version probe shortly after boot
+          // Run an immediate non-blocking SW update + version check shortly after boot
           window.setTimeout(() => {
             if (navigator.onLine) {
-              void checkRemoteVersion();
+              void checkAllUpdates();
             }
-          }, 3000);
+          }, 1500);
         })
         .catch(() => {
           // Even if SW is unavailable in a restricted frame, /version.json still works
@@ -195,7 +241,7 @@ function registerServiceWorker(): void {
             if (navigator.onLine) {
               void checkRemoteVersion();
             }
-          }, 4000);
+          }, 3000);
         });
     }
   } catch {
@@ -204,9 +250,9 @@ function registerServiceWorker(): void {
 }
 
 if (typeof window !== 'undefined') {
-  if (document.readyState === 'complete') {
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
     registerServiceWorker();
   } else {
-    window.addEventListener('load', registerServiceWorker, {once: true});
+    window.addEventListener('DOMContentLoaded', registerServiceWorker, {once: true});
   }
 }

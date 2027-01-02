@@ -123,6 +123,16 @@ export interface DailyProgressReport {
   staffAssistsUsed: number;
   callsAnswered: number;
   callsRepliedBusy: number;
+  gfOrdersCompleted: number;
+  regularsServed: number;
+}
+
+export interface RegularCustomerRecord {
+  name: string;
+  visits: number;
+  favoriteRecipeId: RecipeId;
+  prefersDietary: DietaryRequirement;
+  lastSeenDate: string;
 }
 
 export interface KitchenActorState {
@@ -342,6 +352,9 @@ export interface WaitingCustomer {
   seed: number;
   waitSec: number;
   isVip?: boolean;
+  isRegular?: boolean;
+  regularVisits?: number;
+  prefersDietary?: DietaryRequirement;
 }
 
 export interface DialogueMessage {
@@ -379,6 +392,8 @@ export interface IncomingPhoneOrder {
   attemptNumber?: number;
   snoozeCount?: number;
   dietaryRequirement?: DietaryRequirement;
+  isRegular?: boolean;
+  regularVisits?: number;
 }
 
 export interface SnoozedPhoneOrderSummary {
@@ -456,6 +471,9 @@ export interface CustomerOrder {
   referencePhotoSource?: 'phone_message' | 'in_shop';
   requestedInscription?: string;
   dietaryRequirement?: DietaryRequirement;
+  isRegular?: boolean;
+  regularVisits?: number;
+  regularFavoriteRecipeId?: RecipeId;
 }
 
 export interface FrostingDot {
@@ -566,6 +584,8 @@ export interface ScoreBreakdown {
   dietarySummaryLabel?: string | null;
   dietaryFeedback?: string | null;
   safeCocoaUsed?: boolean;
+  sealedGlutenFree?: boolean;
+  genuineDietaryNote?: string | null;
 }
 
 export interface SaveData {
@@ -640,6 +660,7 @@ export interface SaveData {
   gfDfOrdersServed: number;
   gfPerfectSafeStreak: number;
   safeCocoaOrdersServed: number;
+  regularCustomers: RegularCustomerRecord[];
 }
 
 export interface DragItem {
@@ -707,6 +728,7 @@ export interface UISnapshot {
   prepSafeFlour: SafeFlourId;
   prepDairyFreeBase: DairyFreeBaseId;
   prepChocolateOption: ChocolateOptionId;
+  inspectedIngredientId?: IngredientId | null;
   // Pour
   pourProgress: number; // 0..100
   // Bake
