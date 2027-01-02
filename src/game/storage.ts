@@ -222,6 +222,8 @@ function createDefaultSave(): SaveData {
       ovenLevel: 1,
       turntableLevel: 1,
       patienceLevel: 1,
+      gfKitLevel: 1,
+      petCounterLevel: 1,
     },
     muted: false,
     musicMuted: false,
@@ -381,10 +383,12 @@ export function loadSaveData(): SaveData {
       endlessBestOrders: safeNonNegInt(parsed.endlessBestOrders, 0),
       unlockedRecipes: unlocked,
       upgrades: {
-        mixerLevel: safeIntRange(rawUpgrades.mixerLevel, 1, 3, 1),
-        ovenLevel: safeIntRange(rawUpgrades.ovenLevel, 1, 3, 1),
-        turntableLevel: safeIntRange(rawUpgrades.turntableLevel, 1, 2, 1),
-        patienceLevel: safeIntRange(rawUpgrades.patienceLevel, 1, 3, 1),
+        mixerLevel: safeIntRange(rawUpgrades.mixerLevel, 1, 5, 1),
+        ovenLevel: safeIntRange(rawUpgrades.ovenLevel, 1, 5, 1),
+        turntableLevel: safeIntRange(rawUpgrades.turntableLevel, 1, 3, 1),
+        patienceLevel: safeIntRange(rawUpgrades.patienceLevel, 1, 4, 1),
+        gfKitLevel: safeIntRange(rawUpgrades.gfKitLevel, 1, 4, 1),
+        petCounterLevel: safeIntRange(rawUpgrades.petCounterLevel, 1, 4, 1),
       },
       muted: Boolean(parsed.muted),
       musicMuted: Boolean(parsed.musicMuted),
@@ -472,7 +476,7 @@ export function loadSaveData(): SaveData {
             if (isPlainObject(s)) {
               base[role] = {
                 hired: Boolean(s.hired),
-                level: safeIntRange(s.level, 1, 3, 1),
+                level: safeIntRange(s.level, 1, 4, 1),
                 active: typeof s.active === 'boolean' ? s.active : true,
               };
             }

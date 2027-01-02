@@ -474,9 +474,11 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
                 const state = save.staff?.[roleId] ?? { hired: false, level: 1, active: false };
                 const meetsStars = totalStars >= def.minStarsRequired;
                 const canHire = !state.hired && meetsStars && save.coins >= def.hireCostCoins;
-                const isMax = state.level >= 3;
+                const isMax = state.level >= 4;
                 const upgradeCost = !isMax ? def.upgradeCosts[state.level - 1] ?? 999 : 0;
                 const canUpgrade = state.hired && !isMax && save.coins >= upgradeCost;
+                const nextDelta = !isMax ? def.nextDeltas[state.level - 1] : null;
+                const coinsShort = Math.max(0, upgradeCost - save.coins);
 
                 return (
                   <div
@@ -494,8 +496,8 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
                         <div className="relative shrink-0">
                           <StaffPortraitSvg roleId={roleId} />
                           {state.hired && (
-                            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-black bg-[#3B2316] text-amber-200 px-1.5 py-0.5 rounded-full leading-none border border-amber-400/60">
-                              Lv.{state.level}
+                            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-black bg-[#3B2316] text-amber-200 px-1.5 py-0.5 rounded-full leading-none border border-amber-400/60 whitespace-nowrap">
+                              Lv.{state.level}/4
                             </span>
                           )}
                         </div>
@@ -514,8 +516,13 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
                             All-Rounder: {def.allRounderNote}
                           </p>
                           <p className="text-[11px] font-black text-emerald-700 mt-1">
-                            {def.levelBenefits[(state.level || 1) - 1]}
+                            Active: {def.levelBenefits[(state.level || 1) - 1]}
                           </p>
+                          {state.hired && nextDelta && (
+                            <p className="text-[11px] font-bold text-[#155E3E] bg-[#E8F6EE] border border-[#BFE2CD] rounded-md px-1.5 py-0.5 inline-block mt-1">
+                              Next Lv.{state.level + 1}: {nextDelta}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -592,8 +599,16 @@ export const StaffHireModal: React.FC<StaffHireModalProps> = ({
                                   : 'bg-stone-200 text-stone-500 border-stone-300 cursor-not-allowed'
                               }`}
                             >
-                              <ArrowUpCircle className="w-4 h-4" />
-                              <span>Lv.{state.level + 1} · {upgradeCost}c</span>
+                              {canUpgrade ? (
+                                <ArrowUpCircle className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {canUpgrade
+                                  ? `Lv.${state.level + 1} · ${upgradeCost}c`
+                                  : `Need ${coinsShort}c (${upgradeCost}c)`}
+                              </span>
                             </button>
                           )}
                         </>

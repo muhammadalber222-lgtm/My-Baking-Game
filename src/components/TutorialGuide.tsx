@@ -31,8 +31,8 @@ function getTutorialStep(snapshot: UISnapshot): StepInfo | null {
       if (snapshot.smoothness < 80) {
         return {
           stepNumber: 2,
-          title: 'Whisk the Batter Smooth',
-          body: 'Grab the whisk and swirl in circles inside the bowl until the bar turns green, then tap Pour.',
+          title: 'Mix the Batter Smooth',
+          body: 'Grab the electric mixer and swirl in circles inside the bowl until the bar turns green, then tap Pour.',
         };
       }
       return {

@@ -167,7 +167,40 @@ function registerServiceWorker(): void {
     return checkRemoteVersion();
   };
 
+  const forceSyncLatest = async (): Promise<void> => {
+    userRequestedRefresh = true;
+    try {
+      const reg =
+        swRegistration ||
+        ('serviceWorker' in navigator
+          ? await navigator.serviceWorker.getRegistration('/')
+          : undefined);
+      if (reg) {
+        await reg.update().catch(() => {});
+        const waiting = reg.waiting || (await waitForWaitingWorker(reg, 2500));
+        if (waiting) {
+          waiting.postMessage({type: 'SKIP_WAITING'});
+          window.setTimeout(safeReload, 1500);
+          return;
+        }
+      }
+      // Clear only CacheStorage app buckets (NEVER touch localStorage game saves!)
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('fafa-bakery-'))
+            .map((k) => caches.delete(k))
+        );
+      }
+    } catch {
+      // Safe reload fallback
+    }
+    safeReload();
+  };
+
   window.__FAFA_CHECK_UPDATES__ = checkAllUpdates;
+  window.__FAFA_FORCE_SYNC__ = forceSyncLatest;
 
   try {
     if ('serviceWorker' in navigator) {

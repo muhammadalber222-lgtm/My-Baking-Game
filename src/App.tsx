@@ -43,6 +43,7 @@ import {
   FestivalId,
   FrostingId,
   Handedness,
+  HubZoneId,
   InscriptionInkId,
   LightingAccentId,
   MoodTimeId,
@@ -53,6 +54,7 @@ import {
   StaffRoleId,
   ToppingId,
   UISnapshot,
+  UpgradeKey,
   VenueId,
   WallpaperId,
 } from './game/types';
@@ -81,6 +83,7 @@ const INITIAL_SNAPSHOT: UISnapshot = {
   moodTime: 'sunny_morning',
   counterStyleId: 'warm_oak',
   lightingAccentId: 'none',
+  activeHubZone: 'counter' as HubZoneId,
   waitingCustomersCount: 6,
   urgentWaitingCount: 0,
   vipWaitingCount: 0,
@@ -541,19 +544,20 @@ export default function App() {
   );
 
   const handleBuyUpgrade = useCallback(
-    (key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel', _cost: number) => {
-      if (!guardAction(`upgrade:${key}`, 300)) return;
+    (key: UpgradeKey, _cost: number) => {
+      if (!guardAction(`upgrade:${key}`, 320)) return;
       const def = UPGRADES.find((u) => u.key === key);
       if (!def) return;
       sound.unlock();
       commitSave((prev) => {
-        const currentLv = prev.upgrades[key];
+        const currentLv = prev.upgrades[key] ?? 1;
         if (currentLv >= def.maxLevel) return prev;
         const baseCost = def.costs[currentLv - 1];
         if (baseCost === undefined) return prev;
         const actualCost = getDiscountedCost(baseCost, prev.festivalId);
         if (prev.coins < actualCost) return prev;
         sound.playUpgrade();
+        triggerHaptic('success');
         return {
           ...prev,
           coins: prev.coins - actualCost,
@@ -776,10 +780,11 @@ export default function App() {
       if (!def) return;
       commitSave((prev) => {
         const current = prev.staff?.[roleId];
-        if (!current?.hired || current.level >= 3) return prev;
+        if (!current?.hired || current.level >= 4) return prev;
         const cost = def.upgradeCosts[current.level - 1] ?? 999;
         if (prev.coins < cost) return prev;
         sound.playUpgrade();
+        triggerHaptic('success');
         return {
           ...prev,
           coins: prev.coins - cost,
@@ -1171,6 +1176,7 @@ export default function App() {
             sound.playClick();
             setGiftCardRecipe(RECIPES[snapshot.selectedRecipeId]?.name ?? 'Fafa Special Cake');
           }}
+          activeHubZone={snapshot.activeHubZone}
           onSelectHubZone={(zone) => {
             sound.playClick();
             engineRef.current?.setHubCameraZone(zone);

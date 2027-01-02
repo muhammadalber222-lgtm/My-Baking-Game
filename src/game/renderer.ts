@@ -74,6 +74,9 @@ export interface RenderState {
   recipe: RecipeDef;
   mixerLevel: number;
   ovenLevel: number;
+  patienceLevel?: number;
+  gfKitLevel?: number;
+  petCounterLevel?: number;
   // Prep & mix
   ingredients: DragItem[];
   ingredientsAdded: IngredientId[];
@@ -397,9 +400,7 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
       drawHubDisplayCounter(
         ctx,
         state.time,
-        state.incomingCallRinging,
-        state.propBounce?.cake ?? 0,
-        state.propBounce?.phone ?? 0
+        state.propBounce?.cake ?? 0
       );
       break;
     case 'ORDER':
@@ -432,7 +433,8 @@ export function renderGame(ctx: CanvasRenderingContext2D, state: RenderState): v
         state.time,
         state.petOrders,
         state.propBounce?.petStall ?? 0,
-        state.moodTime
+        state.moodTime,
+        state.petCounterLevel ?? 1
       );
     }
     // Render crisp staff nameplates above counter lips so they stay legible, non-colliding & clamped inside viewport
@@ -2612,89 +2614,87 @@ function drawCustomerWaitingLounge(
 function drawHubDisplayCounter(
   ctx: CanvasRenderingContext2D,
   time: number,
-  incomingCallRinging = false,
-  cakeBounce = 0,
-  phoneBounce = 0
+  cakeBounce = 0
 ): void {
-  // Showcase a gorgeous illustrated hero cake on a brass pedestal on the foreground right-center counter
-  // Positioned cleanly below Nora · Baker and her nameplate so nothing touches or clips
-  const cx = 948;
-  const cy = 562;
+  // Re-anchored Showcase Cake Stand resting cleanly on a real Oak & Carrara Marble Pastry Display Table
+  // Positioned neatly on the right bakery display lane (x=1018, y=506) — zero stray floor cupcakes, zero floor phone!
+  const cx = 1018;
+  const cy = 502;
+  const tableW = 194;
+  const tableLeft = cx - tableW / 2;
+  const tableTopY = cy + 54; // y = 556
+  const tableFloorY = 620;
 
-  // Retro Brass & Cream Bakery Order Telephone on Counter (vibrates when urgent delivery rings or tapped!)
-  const px = 648;
-  const py = 568;
-  const ringShake = incomingCallRinging ? Math.sin(time * 38) * 3.5 : 0;
-  const phoneScale = 1 + Math.sin(phoneBounce * Math.PI * 2) * phoneBounce * 0.11;
   ctx.save();
-  ctx.translate(px + ringShake, py);
-  ctx.scale(phoneScale, 2 - phoneScale * 0.5 - 0.5 + (phoneScale - 1) * 0.6);
-  // Grounded two-tier contact shadow under retro counter telephone
-  ctx.fillStyle = 'rgba(34, 16, 8, 0.18)';
+  // Grounded floor shadow directly beneath the display table legs
+  const tableFloorShadow = ctx.createRadialGradient(cx + 8, tableFloorY + 4, 16, cx + 8, tableFloorY + 4, tableW * 0.62);
+  tableFloorShadow.addColorStop(0, 'rgba(26, 13, 6, 0.42)');
+  tableFloorShadow.addColorStop(0.6, 'rgba(30, 16, 8, 0.18)');
+  tableFloorShadow.addColorStop(1, 'rgba(30, 16, 8, 0)');
+  ctx.fillStyle = tableFloorShadow;
   ctx.beginPath();
-  ctx.ellipse(3, 25, 42, 11.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + 8, tableFloorY + 4, tableW * 0.6, 15, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(26, 12, 6, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(0, 23, 30, 7, 0, 0, Math.PI * 2);
+
+  // Tapered oiled-oak display table legs + brass cross-stretcher rail
+  const legPositions = [tableLeft + 18, tableLeft + tableW - 28];
+  legPositions.forEach((lx) => {
+    // Tight leg contact shadow
+    ctx.fillStyle = 'rgba(20, 10, 4, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(lx + 5, tableFloorY + 1, 10, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const legGrad = ctx.createLinearGradient(lx, tableTopY + 14, lx + 10, tableTopY + 14);
+    legGrad.addColorStop(0, '#8A5A37');
+    legGrad.addColorStop(0.5, '#684125');
+    legGrad.addColorStop(1, '#442815');
+    ctx.fillStyle = legGrad;
+    roundRectPath(ctx, lx, tableTopY + 12, 10, tableFloorY - (tableTopY + 11), 3);
+    ctx.fill();
+    // Brass foot ferrule
+    ctx.fillStyle = '#D4A14E';
+    ctx.fillRect(lx + 1, tableFloorY - 6, 8, 6);
+  });
+
+  // Lower brass stretcher bar & warm oak apron
+  ctx.fillStyle = '#B8873D';
+  roundRectPath(ctx, tableLeft + 24, tableFloorY - 18, tableW - 48, 4.5, 2);
   ctx.fill();
-  // Shaded enamel phone body
-  const phoneGrad = ctx.createLinearGradient(-28, -4, 28, 22);
-  phoneGrad.addColorStop(0, incomingCallRinging ? '#EF4444' : '#DC5F7A');
-  phoneGrad.addColorStop(0.55, incomingCallRinging ? '#DC2626' : '#C84B66');
-  phoneGrad.addColorStop(1, incomingCallRinging ? '#991B1B' : '#8F2B42');
-  ctx.fillStyle = phoneGrad;
-  roundRectPath(ctx, -28, -4, 56, 26, 10);
+  const apronGrad = ctx.createLinearGradient(tableLeft, tableTopY + 10, tableLeft, tableTopY + 28);
+  apronGrad.addColorStop(0, '#6F462A');
+  apronGrad.addColorStop(1, '#4A2C18');
+  ctx.fillStyle = apronGrad;
+  roundRectPath(ctx, tableLeft + 8, tableTopY + 10, tableW - 16, 17, 4);
   ctx.fill();
-  // Specular enamel highlight on top shoulder of phone
-  ctx.fillStyle = 'rgba(255, 240, 244, 0.3)';
-  roundRectPath(ctx, -22, -2, 44, 4, 2);
+
+  // Polished Cream Marble Tabletop Slab anchoring the brass cake pedestal
+  const slabGrad = ctx.createLinearGradient(tableLeft, tableTopY, tableLeft + tableW, tableTopY + 14);
+  slabGrad.addColorStop(0, '#FFFDF8');
+  slabGrad.addColorStop(0.5, '#F4EBDC');
+  slabGrad.addColorStop(1, '#DDD0BC');
+  ctx.fillStyle = slabGrad;
+  roundRectPath(ctx, tableLeft, tableTopY, tableW, 14, 6);
   ctx.fill();
-  ctx.fillStyle = '#FFF7ED';
-  ctx.beginPath();
-  ctx.arc(0, 10, 10, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#D4A14E';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#B59B7C';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
-  // Brass cradle & handset
-  ctx.fillStyle = '#D4A14E';
-  ctx.fillRect(-16, -12, 5, 10);
-  ctx.fillRect(11, -12, 5, 10);
-  const handsetLift = incomingCallRinging
-    ? -4 + Math.abs(Math.sin(time * 24)) * -4
-    : phoneBounce > 0
-    ? -Math.sin(phoneBounce * Math.PI) * 5
-    : 0;
-  ctx.fillStyle = incomingCallRinging ? '#EF4444' : '#B83A56';
-  roundRectPath(ctx, -34, -22 + handsetLift, 68, 12, 6);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 242, 245, 0.28)';
-  roundRectPath(ctx, -28, -20 + handsetLift, 56, 3, 1.5);
-  ctx.fill();
-  // Acoustic ring arcs when ringing!
-  if (incomingCallRinging) {
-    ctx.strokeStyle = '#FCD34D';
-    ctx.lineWidth = 2.6;
-    for (let r = 0; r < 2; r++) {
-      const rr = 28 + r * 12 + ((time * 22) % 10);
-      ctx.globalAlpha = 0.85 - r * 0.3;
-      ctx.beginPath();
-      ctx.arc(0, -18, rr, Math.PI * 1.18, Math.PI * 1.82);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(tableLeft + 6, tableTopY + 2.2);
+  ctx.lineTo(tableLeft + tableW - 6, tableTopY + 2.2);
+  ctx.stroke();
   ctx.restore();
 
-  // Sleekly scaled hero cake stand with tactile tap spring bounce & clear vertical breathing room below Nora's nameplate
+  // Sleekly scaled hero cake stand resting solidly on the marble pastry display table
   const cakeSpring = Math.sin(cakeBounce * Math.PI * 2) * cakeBounce * 0.075;
   ctx.save();
   ctx.translate(cx, cy + 40);
-  ctx.scale(0.75 * (1 + cakeSpring), 0.75 * (1 - cakeSpring * 0.6));
+  ctx.scale(0.68 * (1 + cakeSpring), 0.68 * (1 - cakeSpring * 0.6));
   ctx.translate(-cx, -(cy + 40));
 
-  // Grounded multi-layer contact shadow + soft warm brass reflection pool on polished wood counter
+  // Grounded contact shadow directly on the marble display tabletop
   const standAmbGrad = ctx.createRadialGradient(cx + 8, cy + 88, 22, cx + 8, cy + 88, 168);
   standAmbGrad.addColorStop(0, 'rgba(32, 16, 8, 0.34)');
   standAmbGrad.addColorStop(0.55, 'rgba(38, 20, 10, 0.16)');
@@ -2835,36 +2835,6 @@ function drawHubDisplayCounter(
   }
   ctx.globalAlpha = 1;
   ctx.restore();
-
-  // Mini cupcakes flanking the hero cake stand (now cleanly unobstructed on the right counter!)
-  const miniPositions = [
-    { x: 820, y: 580, frosting: '#7DD3B0' },
-    { x: 1094, y: 580, frosting: '#5D3525' },
-  ];
-  miniPositions.forEach((m) => {
-    ctx.fillStyle = 'rgba(54,29,14,0.22)';
-    ctx.beginPath();
-    ctx.ellipse(m.x, m.y + 28, 36, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Fluted wrapper
-    ctx.fillStyle = '#E890A4';
-    ctx.beginPath();
-    ctx.moveTo(m.x - 26, m.y - 4);
-    ctx.lineTo(m.x + 26, m.y - 4);
-    ctx.lineTo(m.x + 19, m.y + 26);
-    ctx.lineTo(m.x - 19, m.y + 26);
-    ctx.closePath();
-    ctx.fill();
-    // Frosting swirl
-    ctx.fillStyle = m.frosting;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y - 8, 24, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(m.x, m.y - 23, 14, Math.PI, 0);
-    ctx.fill();
-    drawToppingGraphic(ctx, 'cherry', m.x, m.y - 34, 0.72, 0, time);
-  });
 }
 
 function drawCustomer(
@@ -4268,13 +4238,21 @@ function drawPrepMixScene(ctx: CanvasRenderingContext2D, state: RenderState): vo
   }
   ctx.restore();
 
-  // Bowl crisp front ceramic rim
-  ctx.strokeStyle = '#FFF9F2';
+  // Bowl crisp front ceramic rim (subtle botanical-sage dedicated GF glazed band when GF mode & gfKitLevel >= 2)
+  const showDedicatedGfRim = Boolean(state.prepGlutenFree && (state.gfKitLevel ?? 1) >= 2);
+  ctx.strokeStyle = showDedicatedGfRim ? '#E9F4EE' : '#FFF9F2';
   ctx.lineWidth = 8;
   ctx.beginPath();
   ctx.ellipse(bx, by, rx - 4, ry - 4, 0, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(139, 90, 56, 0.25)';
+  if (showDedicatedGfRim) {
+    ctx.strokeStyle = (state.gfKitLevel ?? 1) >= 3 ? '#2F7D5E' : '#4C8B72';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx - 1, ry - 1, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = showDedicatedGfRim ? 'rgba(47, 125, 94, 0.42)' : 'rgba(139, 90, 56, 0.25)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
@@ -4377,8 +4355,8 @@ function drawPrepMixScene(ctx: CanvasRenderingContext2D, state: RenderState): vo
     drawIngredientSprite(ctx, item, isRequired, isAdded, state.time, dietaryPrefs);
   });
 
-  // Draw Whisk (highlights warmly when all ingredients are added)
-  drawWhiskSprite(ctx, state.whisk, allAdded, state.mixerLevel, state.time);
+  // Draw Electric Egg Beater / Hand Mixer (spins smoothly when active, scales cleanly with mixerLevel 1..5)
+  drawWhiskSprite(ctx, state.whisk, allAdded, state.mixerLevel, state.time, state.whiskActive);
 }
 
 function drawIngredientSprite(
@@ -4639,62 +4617,147 @@ function drawWhiskSprite(
   whisk: DragItem,
   ready: boolean,
   mixerLevel: number,
-  time: number
+  time: number,
+  activeMixing = false
 ): void {
   ctx.save();
-  ctx.translate(whisk.x, whisk.y);
+  // Subtle ergonomic motor vibration while actively mixing batter
+  const vibX = activeMixing ? Math.sin(time * 58) * (1.1 + mixerLevel * 0.16) : 0;
+  const vibY = activeMixing ? Math.cos(time * 64) * 0.85 : 0;
+  ctx.translate(whisk.x + vibX, whisk.y + vibY);
 
-  if (ready) {
-    const pulse = 0.65 + Math.sin(time * 5) * 0.35;
-    ctx.strokeStyle = `rgba(217, 70, 104, ${pulse})`;
-    ctx.lineWidth = 3.5;
+  if (ready && !activeMixing) {
+    const pulse = 0.58 + Math.sin(time * 4.8) * 0.34;
+    ctx.strokeStyle = `rgba(217, 70, 104, ${pulse.toFixed(3)})`;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.arc(0, -4, 52, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  ctx.rotate(whisk.tilt);
+  ctx.rotate(whisk.tilt * 0.72);
 
-  // Handle color upgrades with mixerLevel
-  const handleColor = mixerLevel >= 3 ? '#D4A14E' : mixerLevel === 2 ? '#C26D4A' : '#8C583A';
-  const wireColor = mixerLevel >= 3 ? '#F4D484' : mixerLevel === 2 ? '#E8A57E' : '#CBD5E1';
+  // Tiered Electric Hand Mixer finishes (Lv.1 Pearl Cream -> Lv.2 Rose -> Lv.3 Copper -> Lv.4 Brass -> Lv.5 Master Espresso & Gold)
+  const bodyPalette: Record<number, { top: string; mid: string; dark: string; accent: string }> = {
+    1: { top: '#FFFDF9', mid: '#F0E4D4', dark: '#C6B39B', accent: '#D94668' },
+    2: { top: '#FCE1E7', mid: '#E38A9E', dark: '#B8556E', accent: '#FDE68A' },
+    3: { top: '#F6CBAE', mid: '#CE7E54', dark: '#944D2C', accent: '#FFF7ED' },
+    4: { top: '#FAF0C8', mid: '#D6A64F', dark: '#986C24', accent: '#3B2316' },
+    5: { top: '#583A2B', mid: '#3A2318', dark: '#21120B', accent: '#F2C96B' },
+  };
+  const pal = bodyPalette[Math.min(5, Math.max(1, mixerLevel))] ?? bodyPalette[1];
+  const beaterColor = mixerLevel >= 4 ? '#F3D487' : mixerLevel === 3 ? '#E7B08A' : '#CBD5E1';
+  const beaterHighlight = mixerLevel >= 4 ? '#FFF7D6' : '#F8FAFC';
 
-  // Wire loops
-  ctx.strokeStyle = wireColor;
-  ctx.lineWidth = 3.2;
-  [-16, -8, 0, 8, 16].forEach((w) => {
+  // 1. Dual Spinning Stainless Beaters (3D foreshortened dual blades spinning rapidly during mixing)
+  const spinSpeed = activeMixing ? 22 + mixerLevel * 5 : ready ? 3.5 : 0;
+  const beaterOffsets = [-12, 12];
+  beaterOffsets.forEach((bx, idx) => {
+    const phase = time * spinSpeed + idx * Math.PI * 0.5;
+    const wA = Math.max(2.2, Math.abs(Math.cos(phase)) * 10.5);
+    const wB = Math.max(2.2, Math.abs(Math.sin(phase)) * 10.5);
+
+    // Center drive shaft
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.bezierCurveTo(w * 2.1, 22, w * 1.9, 64, 0, 68);
+    ctx.moveTo(bx, -6);
+    ctx.lineTo(bx, 52);
+    ctx.stroke();
+
+    // Subtle motion-blur halo around fast-spinning beaters while active
+    if (activeMixing) {
+      ctx.fillStyle = 'rgba(255, 252, 245, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(bx, 38, 12.5, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dual crossed wire beater cages
+    ctx.strokeStyle = beaterColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(bx, 38, wA, 19, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = beaterHighlight;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(bx, 38, wB, 18, 0, 0, Math.PI * 2);
     ctx.stroke();
   });
-  // Center oval loop
-  ctx.beginPath();
-  ctx.ellipse(0, 30, 12, 36, 0, 0, Math.PI * 2);
+
+  // 2. Chrome Beater Sockets / Lower Collar
+  ctx.fillStyle = '#64748B';
+  roundRectPath(ctx, -20, -14, 40, 10, 4);
+  ctx.fill();
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(-16, -12, 32, 3);
+
+  // 3. Ergonomic Rounded Electric Mixer Housing Body (compact & balanced)
+  const bodyGrad = ctx.createLinearGradient(-26, -68, 28, -12);
+  bodyGrad.addColorStop(0, pal.top);
+  bodyGrad.addColorStop(0.55, pal.mid);
+  bodyGrad.addColorStop(1, pal.dark);
+  ctx.fillStyle = bodyGrad;
+  roundRectPath(ctx, -26, -64, 52, 52, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(43, 29, 22, 0.34)';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Collar
-  ctx.fillStyle = '#94A3B8';
-  roundRectPath(ctx, -9, -16, 18, 12, 3);
+  // Top arched ergonomic grip handle cutout
+  ctx.strokeStyle = pal.dark;
+  ctx.lineWidth = 8.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-16, -60);
+  ctx.quadraticCurveTo(0, -86, 18, -60);
+  ctx.stroke();
+  ctx.strokeStyle = pal.top;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-15, -61);
+  ctx.quadraticCurveTo(0, -84, 17, -61);
+  ctx.stroke();
+
+  // Specular enamel gleam & cooling louver slots
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+  roundRectPath(ctx, -19, -56, 38, 7, 3.5);
   ctx.fill();
 
-  // Wooden / Copper / Brass handle
-  ctx.fillStyle = handleColor;
-  roundRectPath(ctx, -11, -92, 22, 78, 10);
+  ctx.strokeStyle = 'rgba(35, 22, 16, 0.36)';
+  ctx.lineWidth = 2;
+  for (let v = 0; v < 3; v++) {
+    const vy = -40 + v * 6.5;
+    ctx.beginPath();
+    ctx.moveTo(-16, vy);
+    ctx.lineTo(-4, vy);
+    ctx.stroke();
+  }
+
+  // Speed selector slider & active power LED indicator
+  ctx.fillStyle = 'rgba(32, 20, 14, 0.25)';
+  roundRectPath(ctx, 5, -45, 14, 22, 5);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  roundRectPath(ctx, -6, -86, 5, 64, 3);
+  ctx.fillStyle = pal.accent;
+  const sliderY = activeMixing ? -42 : -32;
+  roundRectPath(ctx, 7, sliderY, 10, 8, 3);
+  ctx.fill();
+  // Subtle LED dot (glows warm emerald when mixing)
+  ctx.fillStyle = activeMixing ? '#4ADE80' : ready ? '#FBBF24' : '#94A3B8';
+  ctx.beginPath();
+  ctx.arc(12, -26, 2.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.rotate(-whisk.tilt);
-  // Label
-  ctx.fillStyle = ready ? '#D94668' : 'rgba(43, 29, 22, 0.72)';
-  roundRectPath(ctx, -40, 74, 80, 22, 6);
+  ctx.rotate(-whisk.tilt * 0.72);
+  // Crisp compact label beneath beaters
+  ctx.fillStyle = ready ? '#D94668' : 'rgba(43, 29, 22, 0.76)';
+  roundRectPath(ctx, -44, 65, 88, 21, 6);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(ready ? 'Drag Whisk' : 'Whisk', 0, 89);
+  ctx.fillText(activeMixing ? 'Mixing…' : ready ? 'Drag Mixer' : 'Mixer', 0, 79);
 
   ctx.restore();
 }
@@ -5274,11 +5337,18 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
     ctx.fill();
   });
 
-  // 2. Dimensional 2.5D top bevel roof of commercial stainless oven (gives true physical depth!)
+  // 2. Dimensional 2.5D top bevel roof of commercial stainless oven (upgrades to warm copper/brass trim at Lv.4+)
+  const ovenLv = state.ovenLevel ?? 1;
   const roofGrad = ctx.createLinearGradient(ox, oy - 16, ox, oy + 6);
-  roofGrad.addColorStop(0, '#9DA8B4');
-  roofGrad.addColorStop(0.55, '#E4EAF0');
-  roofGrad.addColorStop(1, '#C5CED8');
+  if (ovenLv >= 4) {
+    roofGrad.addColorStop(0, '#9A633C');
+    roofGrad.addColorStop(0.55, '#E4B88E');
+    roofGrad.addColorStop(1, '#B88358');
+  } else {
+    roofGrad.addColorStop(0, '#9DA8B4');
+    roofGrad.addColorStop(0.55, '#E4EAF0');
+    roofGrad.addColorStop(1, '#C5CED8');
+  }
   ctx.fillStyle = roofGrad;
   ctx.beginPath();
   ctx.moveTo(ox + 18, oy - 14);
@@ -5287,9 +5357,19 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
   ctx.lineTo(ox + 4, oy + 6);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#7C8794';
+  ctx.strokeStyle = ovenLv >= 4 ? '#8A5632' : '#7C8794';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+
+  // Subtle Warm Lamp halogen glow along top edge when Warm Lamp & Lounge upgrade is purchased (Lv.2+)
+  if ((state.patienceLevel ?? 1) >= 2) {
+    const warmStrength = Math.min(0.24, 0.08 + ((state.patienceLevel ?? 1) - 1) * 0.05);
+    const warmGrad = ctx.createRadialGradient(ox + ow / 2, oy - 18, 12, ox + ow / 2, oy + 32, ow * 0.56);
+    warmGrad.addColorStop(0, `rgba(253, 214, 118, ${warmStrength.toFixed(3)})`);
+    warmGrad.addColorStop(1, 'rgba(253, 214, 118, 0)');
+    ctx.fillStyle = warmGrad;
+    ctx.fillRect(ox - 24, oy - 28, ow + 48, 86);
+  }
 
   // Top exhaust heat-vent louver slots
   for (let i = 0; i < 11; i++) {
@@ -5349,8 +5429,8 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
   ctx.fillRect(ox, oy + oh - 22, ow, 22);
   ctx.restore();
 
-  ctx.strokeStyle = '#6D7784';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = ovenLv >= 3 ? '#C89B4C' : '#6D7784';
+  ctx.lineWidth = ovenLv >= 3 ? 2.8 : 2.5;
   roundRectPath(ctx, ox, oy, ow, oh, 18);
   ctx.stroke();
 
@@ -5366,7 +5446,7 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
   ctx.fillStyle = panelGrad;
   roundRectPath(ctx, panelX, panelY, panelW, panelH, 12);
   ctx.fill();
-  ctx.strokeStyle = '#4B5563';
+  ctx.strokeStyle = ovenLv >= 2 ? '#C99642' : '#4B5563';
   ctx.lineWidth = 2;
   ctx.stroke();
 
@@ -8622,7 +8702,8 @@ function drawPetTreatsCounter(
   time: number,
   petOrders: PetOrder[],
   stallBounce = 0,
-  moodTime: MoodTimeId = 'sunny_morning'
+  moodTime: MoodTimeId = 'sunny_morning',
+  petCounterLevel = 1
 ): void {
   ctx.save();
   // Positioned on the open left side directly beneath the arched bakery window (x = 112..328, center = 220)
@@ -8860,14 +8941,26 @@ function drawPetTreatsCounter(
     ctx.lineTo(jx + 17, jy + 19);
     ctx.stroke();
 
-    // Natural tapered cork stopper
+    // Natural tapered cork stopper (upgrades to brushed brass finial lids at Pet Counter Lv.2+)
     const corkGrad = ctx.createLinearGradient(jx + 4.5, jy - 5, jx + 16.5, jy - 5);
-    corkGrad.addColorStop(0, '#D49E66');
-    corkGrad.addColorStop(0.5, '#C28A54');
-    corkGrad.addColorStop(1, '#8E5D30');
+    if (petCounterLevel >= 2) {
+      corkGrad.addColorStop(0, '#F7DC94');
+      corkGrad.addColorStop(0.5, '#D4A14E');
+      corkGrad.addColorStop(1, '#946722');
+    } else {
+      corkGrad.addColorStop(0, '#D49E66');
+      corkGrad.addColorStop(0.5, '#C28A54');
+      corkGrad.addColorStop(1, '#8E5D30');
+    }
     roundRectPath(ctx, jx + 4.5, jy - 4.5, 12, 5.5, 2.2);
     ctx.fillStyle = corkGrad;
     ctx.fill();
+    if (petCounterLevel >= 3) {
+      ctx.fillStyle = '#FDE68A';
+      ctx.beginPath();
+      ctx.arc(jx + 10.5, jy - 6.5, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Up to 2 lifelike fur-shaded pet customers sitting expectantly in front of the marble bar

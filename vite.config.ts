@@ -128,7 +128,7 @@ export default defineConfig(({command}) => {
             res.end(
               JSON.stringify({
                 version: effectiveVersion,
-                cacheName: 'fafa-bakery-v8-dev',
+                cacheName: 'fafa-bakery-v9-dev',
                 buildTime,
               }),
             );
@@ -184,7 +184,7 @@ export default defineConfig(({command}) => {
             }
           }
           const shortHash = hash.digest('hex').slice(0, 8);
-          const cacheVersion = `fafa-bakery-v8-${effectiveVersion}-${shortHash}`;
+          const cacheVersion = `fafa-bakery-v9-${effectiveVersion}-${shortHash}`;
 
           fs.writeFileSync(
             path.resolve(distDir, 'version.json'),

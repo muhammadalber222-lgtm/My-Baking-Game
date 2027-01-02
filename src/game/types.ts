@@ -588,6 +588,16 @@ export interface ScoreBreakdown {
   genuineDietaryNote?: string | null;
 }
 
+export type HubZoneId = 'pets' | 'counter' | 'lounge';
+
+export type UpgradeKey =
+  | 'mixerLevel'
+  | 'ovenLevel'
+  | 'patienceLevel'
+  | 'gfKitLevel'
+  | 'petCounterLevel'
+  | 'turntableLevel';
+
 export interface SaveData {
   coins: number;
   xp: number;
@@ -606,10 +616,12 @@ export interface SaveData {
   endlessBestOrders: number;
   unlockedRecipes: RecipeId[];
   upgrades: {
-    mixerLevel: number; // 1..3
-    ovenLevel: number; // 1..3
-    turntableLevel: number; // 1..2
-    patienceLevel: number; // 1..3
+    mixerLevel: number; // 1..5 (Electric Egg Beater / Hand Mixer)
+    ovenLevel: number; // 1..5 (Convection Oven & Heat Core)
+    turntableLevel: number; // 1..3 (Pro Cake Turntable)
+    patienceLevel: number; // 1..4 (Warm Lamp & Cozy Lounge)
+    gfKitLevel: number; // 1..4 (Gluten-Free Safe Kit)
+    petCounterLevel: number; // 1..4 (Pet Counter & Treat Bar)
   };
   muted: boolean;
   musicMuted: boolean;
@@ -680,6 +692,7 @@ export interface DragItem {
 
 export interface UISnapshot {
   phase: GamePhase;
+  activeHubZone: HubZoneId;
   gameMode: GameMode;
   isPaused: boolean;
   order: CustomerOrder | null;

@@ -1,5 +1,5 @@
 const APP_VERSION = 'v1.0.0-dev';
-const CACHE_NAME = 'fafa-bakery-v8';
+const CACHE_NAME = 'fafa-bakery-v9';
 const HTML_FALLBACK_CACHE = `${CACHE_NAME}-html`;
 const ACTIVE_CACHES = new Set([CACHE_NAME, HTML_FALLBACK_CACHE]);
 
@@ -82,6 +82,21 @@ self.addEventListener('install', (event) => {
       await Promise.allSettled(
         Array.from(urlsToPrecache).map((url) => cacheUrl(cache, url))
       );
+
+      // Seed the separate offline-only HTML fallback cache on install so freshly installed phones
+      // work offline immediately, while online navigations ALWAYS stay strict network-first (`no-store`).
+      try {
+        const htmlRes = await fetch(
+          new Request('/index.html', { cache: 'no-store', credentials: 'same-origin' })
+        );
+        if (htmlRes && htmlRes.ok && htmlRes.type === 'basic') {
+          const htmlCache = await caches.open(HTML_FALLBACK_CACHE);
+          await htmlCache.put('/index.html', htmlRes.clone());
+          await htmlCache.put('/', htmlRes.clone());
+        }
+      } catch {
+        // Offline during install — fallback will populate on next online navigation
+      }
     })()
   );
 });

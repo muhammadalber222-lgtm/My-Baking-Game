@@ -1808,72 +1808,85 @@ class SoundEngine {
     });
   }
 
-  public playWhisk(intensity: number): void {
+  public playWhisk(intensity: number, mixerLevel = 1): void {
     const s = this.readySfx();
     if (!s || !this.liquidPourBuffer || !this.pinkNoiseBuffer || !this.brownNoiseBuffer) return;
     const { ctx, out } = s;
     const now = ctx.currentTime;
-    // Overlapping 105ms rhythm with 185ms tails creates a smooth continuous circular whip (zero choppy puffs!)
-    if (now - this.lastWhiskTime < 0.105) return;
+    // Smooth overlapping 95ms rhythm for a cozy continuous electric hand-mixer whir + creamy batter fold
+    if (now - this.lastWhiskTime < 0.095) return;
     this.lastWhiskTime = now;
     this.whiskStrokeIndex = (this.whiskStrokeIndex + 1) % 6;
 
     const clamped = Math.min(1, Math.max(0.28, intensity));
     const side = this.whiskStrokeIndex % 2 === 0 ? -1 : 1;
-    const pan = side * 0.16;
+    const pan = side * 0.14;
+    const tierPitch = 1 + Math.min(4, Math.max(0, mixerLevel - 1)) * 0.075;
 
-    // 1. Creamy wet batter aerating slosh (real Minnaert micro-bubbles whipped in a circular arch!)
+    // 1. Soft electric hand-mixer dual-harmonic motor purr (warm low-pass filtered, never harsh!)
+    const motorBase = (128 + clamped * 44) * tierPitch;
+    const motorLp = ctx.createBiquadFilter();
+    motorLp.type = 'lowpass';
+    motorLp.frequency.setValueAtTime(520 + clamped * 260, now);
+    motorLp.Q.value = 0.85;
+    const motorGain = ctx.createGain();
+    motorGain.gain.setValueAtTime(0.001, now);
+    motorGain.gain.linearRampToValueAtTime(0.075 * clamped, now + 0.025);
+    motorGain.gain.exponentialRampToValueAtTime(0.001, now + 0.155);
+
+    const oscA = ctx.createOscillator();
+    oscA.type = 'triangle';
+    oscA.frequency.setValueAtTime(motorBase, now);
+    oscA.frequency.linearRampToValueAtTime(motorBase * 1.06, now + 0.08);
+    const oscB = ctx.createOscillator();
+    oscB.type = 'sine';
+    oscB.frequency.setValueAtTime(motorBase * 2.02, now);
+    const bGain = ctx.createGain();
+    bGain.gain.value = 0.42;
+
+    oscA.connect(motorLp);
+    oscB.connect(bGain).connect(motorLp);
+    motorLp.connect(motorGain);
+    this.connectPanned(motorGain, pan * 0.5, out);
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + 0.165);
+    oscB.stop(now + 0.165);
+
+    // 2. Creamy wet batter aerating slosh whipped by twin beaters
     const whip = ctx.createBufferSource();
     whip.buffer = this.liquidPourBuffer;
-    whip.playbackRate.setValueAtTime(0.74 + clamped * 0.34, now);
+    whip.playbackRate.setValueAtTime((0.76 + clamped * 0.32) * tierPitch, now);
     const wBp = ctx.createBiquadFilter();
     wBp.type = 'bandpass';
-    const startF = (side > 0 ? 440 : 370) + clamped * 190;
-    const peakF = startF * 1.85;
+    const startF = (side > 0 ? 430 : 360) + clamped * 180;
     wBp.frequency.setValueAtTime(startF, now);
-    wBp.frequency.exponentialRampToValueAtTime(peakF, now + 0.07);
-    wBp.frequency.exponentialRampToValueAtTime(startF * 0.9, now + 0.17);
-    wBp.Q.value = 1.45;
+    wBp.frequency.exponentialRampToValueAtTime(startF * 1.75, now + 0.065);
+    wBp.frequency.exponentialRampToValueAtTime(startF * 0.92, now + 0.16);
+    wBp.Q.value = 1.35;
     const wG = ctx.createGain();
     wG.gain.setValueAtTime(0.001, now);
-    wG.gain.linearRampToValueAtTime(0.38 * clamped, now + 0.042);
-    wG.gain.exponentialRampToValueAtTime(0.001, now + 0.185);
+    wG.gain.linearRampToValueAtTime(0.32 * clamped, now + 0.038);
+    wG.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
     whip.connect(wBp).connect(wG);
     this.connectPanned(wG, pan, out);
-    whip.start(now, Math.random() * 1.1, 0.2);
-    whip.stop(now + 0.195);
+    whip.start(now, Math.random() * 1.1, 0.18);
+    whip.stop(now + 0.18);
 
-    // 2. Smooth heavy creamy body folding around the ceramic bowl wall
+    // 3. Smooth creamy batter body folding gently around the ceramic bowl
     const body = ctx.createBufferSource();
     body.buffer = this.brownNoiseBuffer;
     const bLp = ctx.createBiquadFilter();
     bLp.type = 'lowpass';
-    bLp.frequency.setValueAtTime(290 + clamped * 170, now);
+    bLp.frequency.setValueAtTime(280 + clamped * 160, now);
     const bG = ctx.createGain();
     bG.gain.setValueAtTime(0.001, now);
-    bG.gain.linearRampToValueAtTime(0.28 * clamped, now + 0.045);
-    bG.gain.exponentialRampToValueAtTime(0.001, now + 0.175);
+    bG.gain.linearRampToValueAtTime(0.24 * clamped, now + 0.04);
+    bG.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
     body.connect(bLp).connect(bG);
-    this.connectPanned(bG, pan * 0.6, out);
-    body.start(now, Math.random() * 1.0, 0.19);
-    body.stop(now + 0.185);
-
-    // 3. Delicate realistic stainless balloon-whisk wire grazing ceramic wall (natural porcelain-steel "tink" on brisk turns)
-    if (clamped > 0.45 && (this.whiskStrokeIndex === 1 || this.whiskStrokeIndex === 4)) {
-      const t = now + 0.03 + Math.random() * 0.025;
-      [2780 + Math.random() * 220, 4460 + Math.random() * 320].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const og = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, t);
-        og.gain.setValueAtTime((0.038 - i * 0.015) * clamped, t);
-        og.gain.exponentialRampToValueAtTime(0.0004, t + 0.022 - i * 0.005);
-        osc.connect(og);
-        this.connectPanned(og, pan, out);
-        osc.start(t);
-        osc.stop(t + 0.026);
-      });
-    }
+    this.connectPanned(bG, pan * 0.55, out);
+    body.start(now, Math.random() * 1.0, 0.175);
+    body.stop(now + 0.175);
   }
 
   public playBatterPour(): void {
@@ -2440,17 +2453,18 @@ class SoundEngine {
     if (!s) return;
     const { ctx, out } = s;
     const now = ctx.currentTime;
+    // Soft brass coin clink leading into a warm ascending patisserie chime
     const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + i * 0.065);
-      gain.gain.setValueAtTime(0.22, now + i * 0.065);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.065 + 0.45);
+      osc.type = i >= 3 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.06);
+      gain.gain.setValueAtTime(0.19 - i * 0.012, now + i * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.44);
       osc.connect(gain).connect(out);
-      osc.start(now + i * 0.065);
-      osc.stop(now + i * 0.065 + 0.48);
+      osc.start(now + i * 0.06);
+      osc.stop(now + i * 0.06 + 0.46);
     });
   }
 

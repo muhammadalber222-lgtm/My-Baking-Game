@@ -120,7 +120,7 @@ interface GameHUDProps {
 const PHASE_LABELS: Record<UISnapshot['phase'], { short: string; full: string }> = {
   HUB: { short: 'Hub', full: 'Kitchen Hub' },
   ORDER: { short: 'Order', full: 'Step 1 · Order Ticket' },
-  PREP_MIX: { short: 'Prep & Mix', full: 'Step 2 · Prep & Whisk' },
+  PREP_MIX: { short: 'Prep & Mix', full: 'Step 2 · Prep & Electric Mix' },
   POUR: { short: 'Pour', full: 'Step 3 · Pour & Mold' },
   BAKE: { short: 'Oven', full: 'Step 4 · Convection Oven' },
   DECORATE: { short: 'Decorate', full: 'Step 5 · Decorate' },

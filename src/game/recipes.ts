@@ -1480,46 +1480,144 @@ export function getLevelDef(level: number): LevelDef {
 }
 
 export interface UpgradeInfo {
-  key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel';
+  key:
+    | 'mixerLevel'
+    | 'ovenLevel'
+    | 'patienceLevel'
+    | 'gfKitLevel'
+    | 'petCounterLevel'
+    | 'turntableLevel';
   name: string;
   description: string;
+  category: 'kitchen' | 'dietary' | 'service';
   maxLevel: number;
   costs: number[];
   effectLabels: string[];
+  nextDeltas: string[];
 }
 
 export const UPGRADES: UpgradeInfo[] = [
   {
     key: 'mixerLevel',
-    name: 'Faster Mixer',
-    description: 'Upgrades your hand whisk to a weighted copper balloon whisk for faster, smoother batter.',
-    maxLevel: 3,
-    costs: [55, 115],
-    effectLabels: ['Standard Whisk', 'Copper Whisk (+40% speed)', 'Master Brass Whisk (+85% speed)'],
+    name: 'Electric Egg Beater',
+    description:
+      'Upgrades your dual-beater hand mixer motor and beaters for faster batter mixing and a silkier swirl.',
+    category: 'kitchen',
+    maxLevel: 5,
+    costs: [55, 110, 185, 290],
+    effectLabels: [
+      'Home Hand Mixer (1.0× speed)',
+      'Rose-Steel Beater (+25% mix speed)',
+      'Copper Twin-Drive (+55% mix speed)',
+      'Brass Patisserie Mixer (+90% mix speed)',
+      'Master Pro Turbo (+130% speed · velvety swirl)',
+    ],
+    nextDeltas: [
+      '+25% mix speed · smoother swirl',
+      '+30% mix speed · dual-beater boost',
+      '+35% mix speed · rapid batter aerator',
+      '+40% mix speed · master brass motor',
+    ],
   },
   {
     key: 'ovenLevel',
-    name: 'Precision Oven',
-    description: 'Widens the golden perfect baking window and sounds a subtle chime right as it hits perfection.',
-    maxLevel: 3,
-    costs: [65, 130],
-    effectLabels: ['Standard Oven', 'Precision Thermostat (+25% zone + chime)', 'Artisan Deck Oven (+50% zone + chime)'],
-  },
-  {
-    key: 'turntableLevel',
-    name: 'Pro Turntable',
-    description: 'Adds smooth variable speed control to your ceramic cake stand for effortless piping rings.',
-    maxLevel: 2,
-    costs: [50],
-    effectLabels: ['Manual & Steady Spin', 'Silky Variable Speed Stand'],
+    name: 'Convection Oven',
+    description:
+      'Speeds up bake timing, widens the golden PERFECT sweet spot, and chimes right when perfection begins.',
+    category: 'kitchen',
+    maxLevel: 5,
+    costs: [65, 130, 215, 330],
+    effectLabels: [
+      'Classic Deck Oven (Base speed)',
+      'Brass Thermostat (+12% bake speed · +22% PERFECT zone · chime)',
+      'Dual-Fan Convection (+24% bake speed · +42% PERFECT zone)',
+      'Artisan Copper Hearth (+36% bake speed · +62% PERFECT zone)',
+      'Grand Patisserie Core (+48% bake speed · +80% PERFECT zone)',
+    ],
+    nextDeltas: [
+      '+12% bake speed · +22% PERFECT zone + chime',
+      '+12% bake speed · +20% wider PERFECT zone',
+      '+12% bake speed · +20% wider PERFECT zone',
+      '+12% bake speed · +18% wider PERFECT zone',
+    ],
   },
   {
     key: 'patienceLevel',
-    name: 'Cozy Café Lounge',
-    description: 'Comfy seating and warm complimentary tea keep customers patient longer and boost tips.',
+    name: 'Warm Lamp & Lounge',
+    description:
+      'Overhead halogen warming lamps and plush seating slow customer patience drain and increase guest tips.',
+    category: 'service',
+    maxLevel: 4,
+    costs: [60, 125, 210],
+    effectLabels: [
+      'Standard Café Seating',
+      'Amber Warm Lamp (-12% patience drain · +12s · +8% tips)',
+      'Tea & Pastry Lounge (-22% patience drain · +24s · +16% tips)',
+      'Grand Velvet Salon (-32% patience drain · +36s · +24% tips)',
+    ],
+    nextDeltas: [
+      '-12% patience drain · +12s timer · +8% tips',
+      '-10% patience drain · +12s timer · +8% tips',
+      '-10% patience drain · +12s timer · +8% tips',
+    ],
+  },
+  {
+    key: 'gfKitLevel',
+    name: 'Gluten-Free Safe Kit',
+    description:
+      'Dedicated celiac-safe ceramic bowls, sealed GF pans, faster clean-station resets, and bigger GF/GF+DF bonuses.',
+    category: 'dietary',
+    maxLevel: 4,
+    costs: [70, 145, 240],
+    effectLabels: [
+      'Manual Wash & Verify',
+      'Dedicated Sage GF Bowl (1-tap quick reset · +6c GF bonus)',
+      'Auto-Sanitized GF Station (auto-clean on GF orders · +14c bonus)',
+      'Certified Celiac Suite (auto-clean · +24c GF/GF+DF bonus)',
+    ],
+    nextDeltas: [
+      'Dedicated GF bowl · +6c safe GF bonus',
+      'Auto-verified clean GF pan · +8c bonus',
+      '+10c certified celiac-safe bonus coins',
+    ],
+  },
+  {
+    key: 'petCounterLevel',
+    name: 'Pet Counter & Treat Bar',
+    description:
+      'Upgrades Paw & Pet Patisserie jars and prep tools for faster pet treats, bigger pet tips, and bonus affection.',
+    category: 'service',
+    maxLevel: 4,
+    costs: [65, 135, 225],
+    effectLabels: [
+      'Standard Treat Jars (1.0× speed)',
+      'Brass Apothecary Bar (+25% pet speed · +18% pet tips)',
+      'Artisan Bone & Catnip Bar (+55% pet speed · +38% pet tips · +1 ♥)',
+      'Royal Paw Patisserie (+90% pet speed · +65% pet tips · +2 ♥)',
+    ],
+    nextDeltas: [
+      '+25% pet prep speed · +18% pet tips',
+      '+30% pet prep speed · +20% pet tips · +1 ♥',
+      '+35% pet prep speed · +27% pet tips · +1 ♥',
+    ],
+  },
+  {
+    key: 'turntableLevel',
+    name: 'Pro Cake Turntable',
+    description:
+      'Adds variable spin control and wider piping nozzle glide for effortless, even frosting coats.',
+    category: 'kitchen',
     maxLevel: 3,
-    costs: [60, 120],
-    effectLabels: ['Standard Seating', 'Tea Bar (+15s patience & +8% tips)', 'Plush Lounge (+30s patience & +16% tips)'],
+    costs: [50, 120],
+    effectLabels: [
+      'Manual & Steady Spin',
+      'Silky Variable Speed Stand',
+      'Master Bearing Stand (+18% frosting coverage glide)',
+    ],
+    nextDeltas: [
+      'Unlock smooth variable spin speeds',
+      '+18% faster frosting coat coverage',
+    ],
   },
 ];
 
@@ -1610,8 +1708,17 @@ export function generateCustomerOrder(
       ? temps[Math.floor(Math.random() * temps.length)]
       : recipe.targetTemp;
 
-  const ovenBonus = ovenLevel === 1 ? 0 : ovenLevel === 2 ? 0.032 : 0.064;
-  const halfWidth = lvl.perfectHalfWidth + ovenBonus;
+  const ovenBonus =
+    ovenLevel <= 1
+      ? 0
+      : ovenLevel === 2
+      ? 0.028
+      : ovenLevel === 3
+      ? 0.054
+      : ovenLevel === 4
+      ? 0.078
+      : 0.1;
+  const halfWidth = Math.min(0.24, lvl.perfectHalfWidth + ovenBonus);
 
   let toppings: RequiredTopping[];
   let mysteryRequestLabel: string | undefined;
@@ -1666,7 +1773,8 @@ export function generateCustomerOrder(
       ? PRESET_INSCRIPTIONS[Math.floor(Math.random() * PRESET_INSCRIPTIONS.length)]
       : undefined;
 
-  const patienceExtraSec = patienceLevel >= 3 ? 30 : patienceLevel === 2 ? 15 : 0;
+  const patienceExtraSec =
+    patienceLevel >= 4 ? 36 : patienceLevel === 3 ? 24 : patienceLevel === 2 ? 12 : 0;
   // Endless Rush orders always tick faster as orders climb; VIP Mystery orders always include a patience bar for 2x bonus!
   let baseTimer: number | null;
   if (isEndless) {
@@ -1715,7 +1823,8 @@ export function generateCustomerOrder(
 
   const venueMult = lvl.venue === 'luxury_mall' ? 1.4 : lvl.venue === 'grand_restaurant' ? 1.2 : 1.0;
   const vipMult = isVip && !isMysteryVip ? 1.35 : 1.0;
-  const patienceTipMult = patienceLevel >= 3 ? 1.16 : patienceLevel === 2 ? 1.08 : 1.0;
+  const patienceTipMult =
+    patienceLevel >= 4 ? 1.24 : patienceLevel === 3 ? 1.16 : patienceLevel === 2 ? 1.08 : 1.0;
   const rewardCoins = Math.round(
     (recipe.baseCoins + 12) * lvl.coinMultiplier * venueMult * vipMult * patienceTipMult
   );

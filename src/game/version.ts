@@ -20,6 +20,7 @@ declare global {
     __FAFA_LATEST_VERSION__?: string | null;
     __FAFA_APPLY_SW_UPDATE__?: () => Promise<void> | void;
     __FAFA_CHECK_UPDATES__?: () => Promise<UpdateCheckResult>;
+    __FAFA_FORCE_SYNC__?: () => Promise<void>;
   }
 }
 
@@ -28,4 +29,32 @@ export async function triggerManualUpdateCheck(): Promise<UpdateCheckResult> {
     return window.__FAFA_CHECK_UPDATES__();
   }
   return { updateAvailable: false, latestVersion: null };
+}
+
+export async function triggerApplyAppUpdate(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof window.__FAFA_APPLY_SW_UPDATE__ === 'function') {
+    await window.__FAFA_APPLY_SW_UPDATE__();
+    return;
+  }
+  await forceSyncLatestBuild();
+}
+
+export async function forceSyncLatestBuild(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof window.__FAFA_FORCE_SYNC__ === 'function') {
+    await window.__FAFA_FORCE_SYNC__();
+    return;
+  }
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((k) => k.startsWith('fafa-bakery-')).map((k) => caches.delete(k))
+      );
+    }
+  } catch {
+    // Keep localStorage untouched and reload cleanly
+  }
+  window.location.reload();
 }

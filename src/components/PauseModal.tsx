@@ -13,7 +13,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AudioMode, Handedness, SaveData } from '../game/types';
-import { APP_VERSION, triggerManualUpdateCheck } from '../game/version';
+import {
+  APP_VERSION,
+  forceSyncLatestBuild,
+  triggerApplyAppUpdate,
+  triggerManualUpdateCheck,
+} from '../game/version';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface PauseModalProps {
@@ -43,14 +48,29 @@ export function PauseModal({
   onOpenTutorial,
   onReturnToHub,
 }: PauseModalProps) {
-  const [updateCheckStatus, setUpdateCheckStatus] = useState<'idle' | 'checking' | 'latest' | 'found'>('idle');
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<
+    'idle' | 'checking' | 'latest' | 'found' | 'syncing'
+  >('idle');
 
   const handleCheckUpdate = async () => {
-    if (updateCheckStatus === 'checking') return;
+    if (updateCheckStatus === 'checking' || updateCheckStatus === 'syncing') return;
+    if (updateCheckStatus === 'found') {
+      setUpdateCheckStatus('syncing');
+      await triggerApplyAppUpdate();
+      return;
+    }
     setUpdateCheckStatus('checking');
     const result = await triggerManualUpdateCheck();
     setUpdateCheckStatus(result.updateAvailable ? 'found' : 'latest');
-    window.setTimeout(() => setUpdateCheckStatus('idle'), 3200);
+    if (!result.updateAvailable) {
+      window.setTimeout(() => setUpdateCheckStatus('idle'), 3400);
+    }
+  };
+
+  const handleSyncLatest = async () => {
+    if (updateCheckStatus === 'syncing') return;
+    setUpdateCheckStatus('syncing');
+    await forceSyncLatestBuild();
   };
 
   return (
@@ -192,38 +212,57 @@ export function PauseModal({
           </button>
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[#EBDCC8] flex items-center justify-between gap-2 text-[11px] text-[#7D6352]">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="mt-4 pt-3 border-t border-[#EBDCC8] space-y-2 text-[11px] text-[#7D6352]">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-mono-num font-semibold text-[#6E5646] truncate">
-              {APP_VERSION}
+              Build {APP_VERSION}
             </span>
+            <a
+              href="/privacy-policy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 shrink-0"
+            >
+              Privacy Policy
+            </a>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => void handleCheckUpdate()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F5E9D8] hover:bg-[#ECD9C0] text-[10px] font-bold text-[#5C3A28] transition cursor-pointer shrink-0"
+              className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
+                updateCheckStatus === 'found'
+                  ? 'bg-[#1F8A5B] text-white border-[#176E48]'
+                  : 'bg-[#F5E9D8] hover:bg-[#ECD9C0] border-[#DFCBB0] text-[#5C3A28]'
+              }`}
             >
               <RefreshCw
-                className={`w-2.5 h-2.5 ${updateCheckStatus === 'checking' ? 'animate-spin' : ''}`}
+                className={`w-3 h-3 shrink-0 ${
+                  updateCheckStatus === 'checking' || updateCheckStatus === 'syncing'
+                    ? 'animate-spin'
+                    : ''
+                }`}
               />
               <span>
                 {updateCheckStatus === 'checking'
                   ? 'Checking…'
+                  : updateCheckStatus === 'syncing'
+                  ? 'Updating…'
                   : updateCheckStatus === 'found'
-                  ? 'Update Ready!'
+                  ? 'Install Now'
                   : updateCheckStatus === 'latest'
                   ? 'Up to Date'
                   : 'Check Update'}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => void handleSyncLatest()}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF2E6] hover:bg-[#F1E2CE] border border-[#DFCBB0] text-[11px] font-bold text-[#6E4D39] transition cursor-pointer"
+            >
+              <span>Sync Latest</span>
+            </button>
           </div>
-          <a
-            href="/privacy-policy.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-medium text-[#7D6352] hover:text-[#2B1D16] underline underline-offset-2 shrink-0"
-          >
-            Privacy Policy
-          </a>
         </div>
       </div>
     </div>

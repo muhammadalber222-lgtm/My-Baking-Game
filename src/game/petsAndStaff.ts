@@ -184,8 +184,9 @@ export interface StaffMemberDef {
   allRounderNote: string;
   hireCostCoins: number;
   minStarsRequired: number;
-  upgradeCosts: [number, number]; // Lv1->2, Lv2->3
-  levelBenefits: [string, string, string];
+  upgradeCosts: [number, number, number]; // Lv1->2, Lv2->3, Lv3->4
+  levelBenefits: [string, string, string, string];
+  nextDeltas: [string, string, string];
   shirtColor: string;
   apronColor: string;
   hatColor: string;
@@ -203,11 +204,17 @@ export const STAFF_ROSTER: Record<StaffRoleId, StaffMemberDef> = {
     allRounderNote: 'Cross-trained in mixing, oven timing, decorating, writing & pet treats.',
     hireCostCoins: 85,
     minStarsRequired: 0,
-    upgradeCosts: [110, 170],
+    upgradeCosts: [110, 170, 260],
     levelBenefits: [
       '-15% patience drain · +8 auto-tip coins · All-Station Assist',
       '-28% patience drain · +15 auto-tip coins · Faster Assist',
       '-40% patience drain · +24 auto-tip coins · Rapid Assist',
+      '-50% patience drain · +34 auto-tip coins · Master Host Assist',
+    ],
+    nextDeltas: [
+      '-13% more patience drain · +7c auto-tip',
+      '-12% more patience drain · +9c auto-tip',
+      '-10% more patience drain · +10c auto-tip',
     ],
     shirtColor: '#2563EB',
     apronColor: '#F8FAFC',
@@ -224,11 +231,17 @@ export const STAFF_ROSTER: Record<StaffRoleId, StaffMemberDef> = {
     allRounderNote: 'Also trained to jump into mixing, baking, frosting & cake writing anytime.',
     hireCostCoins: 110,
     minStarsRequired: 3,
-    upgradeCosts: [130, 195],
+    upgradeCosts: [130, 195, 290],
     levelBenefits: [
       'Auto-preps pet treats at 1× speed · +10% pet tips',
       'Auto-preps pet treats at 1.6× speed · +25% pet tips',
       'Auto-preps pet treats at 2.3× speed · +45% pet tips',
+      'Auto-preps pet treats at 3.1× speed · +70% pet tips · +1 ♥',
+    ],
+    nextDeltas: [
+      '+0.6× auto-prep speed · +15% pet tips',
+      '+0.7× auto-prep speed · +20% pet tips',
+      '+0.8× auto-prep speed · +25% pet tips · +1 ♥',
     ],
     shirtColor: '#16A34A',
     apronColor: '#ECFDF5',
@@ -241,15 +254,21 @@ export const STAFF_ROSTER: Record<StaffRoleId, StaffMemberDef> = {
     gender: 'female',
     voicePitchOffset: -0.02,
     description:
-      'Works beside your mixing bowl & oven to speed up whisking and widen your oven sweet spot.',
+      'Works beside your electric mixer & oven to speed up mixing and widen your oven sweet spot.',
     allRounderNote: 'Handles prep, batter pouring, oven temp/door, decorating & pet orders.',
     hireCostCoins: 140,
     minStarsRequired: 6,
-    upgradeCosts: [155, 230],
+    upgradeCosts: [155, 230, 340],
     levelBenefits: [
       '+25% mix & +14% bake speed · +4% Golden zone',
       '+50% mix & +28% bake speed · +8% Golden zone',
       '+80% mix & +42% bake speed · +12% Golden zone',
+      '+115% mix & +56% bake speed · +16% Golden zone',
+    ],
+    nextDeltas: [
+      '+25% mix · +14% bake · +4% Golden zone',
+      '+30% mix · +14% bake · +4% Golden zone',
+      '+35% mix · +14% bake · +4% Golden zone',
     ],
     shirtColor: '#D94668',
     apronColor: '#FFF5F7',
@@ -266,11 +285,17 @@ export const STAFF_ROSTER: Record<StaffRoleId, StaffMemberDef> = {
     allRounderNote: 'Master all-rounder: tracks daily reports & steps into any kitchen station.',
     hireCostCoins: 200,
     minStarsRequired: 12,
-    upgradeCosts: [210, 300],
+    upgradeCosts: [210, 300, 420],
     levelBenefits: [
       '+15% shift coin efficiency · +20% Fever bonus',
       '+30% shift coin efficiency · +40% Fever bonus',
       '+45% shift coin efficiency · +65% Fever bonus',
+      '+60% shift coin efficiency · +90% Fever bonus',
+    ],
+    nextDeltas: [
+      '+15% shift coins · +20% Fever bonus',
+      '+15% shift coins · +25% Fever bonus',
+      '+15% shift coins · +25% Fever bonus',
     ],
     shirtColor: '#7C3AED',
     apronColor: '#FAF5FF',

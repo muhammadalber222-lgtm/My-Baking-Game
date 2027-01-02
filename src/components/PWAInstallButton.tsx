@@ -204,32 +204,38 @@ export function OfflineIndicator() {
     window.location.reload();
   };
 
+  if (assetLoadFailed) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="pointer-events-auto fixed top-[calc(var(--safe-top)+4.1rem)] left-[calc(var(--safe-left)+0.75rem)] z-40 inline-flex items-center gap-2 rounded-full bg-[#2B1D16]/94 border border-[#E6C9A8]/50 px-3 py-1.5 text-[11px] text-[#FFFBF5] shadow-lg backdrop-blur-xs"
+      >
+        <WifiOff className="w-3.5 h-3.5 text-[#FCE38A] shrink-0" />
+        <span className="font-semibold">Offline · Reload needed</span>
+        <button
+          type="button"
+          onClick={handleRetry}
+          className="inline-flex items-center gap-1 rounded-full bg-[#D94668] hover:bg-[#C23658] px-2.5 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+        >
+          <RefreshCw className={`w-3 h-3 ${retrying ? 'animate-spin' : ''}`} />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] sm:right-auto z-50 flex items-center justify-between gap-2.5 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/95 border border-[#E6C9A8]/45 px-3 py-2 text-xs text-[#FFFBF5] shadow-xl backdrop-blur-xs"
+      className="pointer-events-none fixed top-[calc(var(--safe-top)+3.95rem)] left-[calc(var(--safe-left)+0.65rem)] z-30 inline-flex items-center gap-1.5 rounded-full bg-[#2B1D16]/80 border border-[#E6C9A8]/35 px-2.5 py-1 text-[10px] font-semibold text-[#FFF7EC] shadow-xs backdrop-blur-xs"
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <WifiOff className="w-4 h-4 text-[#FCE38A] shrink-0" />
-        <div className="min-w-0 leading-tight">
-          <div className="font-bold text-[#FFFBF5] truncate">
-            {assetLoadFailed ? 'Offline · Missing App Files' : 'Offline Mode · Saved Locally'}
-          </div>
-          <div className="text-[11px] text-[#E6D5C3] truncate">
-            {retrying ? 'Checking connection…' : 'Progress stays saved on this device'}
-          </div>
-        </div>
-      </div>
-
-      <button
-        type="button"
-        onClick={handleRetry}
-        className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D94668] hover:bg-[#C23658] active:scale-[0.97] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all cursor-pointer whitespace-nowrap"
-      >
-        <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${retrying ? 'animate-spin' : ''}`} />
-        <span>Offline — Retry</span>
-      </button>
+      <span
+        className="w-2 h-2 rounded-full bg-[#FBBF24] shrink-0 shadow-[0_0_6px_rgba(251,191,36,0.75)]"
+        aria-hidden="true"
+      />
+      <span>Offline mode</span>
     </div>
   );
 }
@@ -370,7 +376,7 @@ export function PWAUpdateBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.75rem)] left-[calc(var(--safe-left)+0.75rem)] sm:left-auto z-50 flex items-center justify-between gap-2 max-w-[calc(100vw-1.5rem)] sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/65 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
+      className="pointer-events-auto fixed top-[calc(var(--safe-top)+4.15rem)] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-[calc(var(--safe-right)+0.75rem)] z-50 flex items-center justify-between gap-2 w-[min(390px,calc(100vw-1rem))] sm:w-auto sm:max-w-sm rounded-2xl bg-[#2B1D16]/96 border border-[#E5B95C]/70 px-3 py-2 text-xs text-[#FFFBF5] shadow-2xl backdrop-blur-sm"
     >
       <div className="flex items-center gap-2 min-w-0">
         <Sparkles className="w-4 h-4 text-[#FCD34D] shrink-0" />

@@ -72,6 +72,7 @@ import {
   FrostingId,
   GameMode,
   GamePhase,
+  HubZoneId,
   IncomingPhoneOrder,
   IngredientId,
   InscriptionInkId,
@@ -155,13 +156,19 @@ export class BakingGameEngine {
   private cssW = 1280;
   private cssH = 720;
   private isPortrait = false;
-  // Portrait HUB horizontal camera focus & smooth touch swipe panning
-  private hubFocusX = 745;
-  private hubTargetFocusX = 745;
+  // Portrait HUB horizontal camera focus & smooth touch swipe panning (Single Source of Truth)
+  private activeHubZone: HubZoneId = 'counter';
+  private hubFocusX = 640;
+  private hubTargetFocusX = 640;
   private hubPanning = false;
   private hubPanMoved = false;
+  private hubPanLockedAxis: 'none' | 'x' | 'y' = 'none';
   private hubPanStartClientX = 0;
-  private hubPanStartFocusX = 775;
+  private hubPanStartClientY = 0;
+  private hubPanStartFocusX = 640;
+  private hubPanLastClientX = 0;
+  private hubPanLastTime = 0;
+  private hubPanVelocityX = 0;
   private hubPendingTapPt: { x: number; y: number } | null = null;
 
   // Game & save state
@@ -592,7 +599,10 @@ export class BakingGameEngine {
     if (!order || order.prepProgress >= 100 || order.patienceSec <= 0) return;
     const recipe = PET_RECIPES[order.recipeId];
     if (!recipe) return;
-    const stepPct = Math.ceil(100 / Math.max(1, recipe.prepTapsNeeded));
+    const petBarLv = this.save.upgrades.petCounterLevel ?? 1;
+    const petSpeedMult =
+      petBarLv >= 4 ? 1.9 : petBarLv === 3 ? 1.55 : petBarLv === 2 ? 1.25 : 1.0;
+    const stepPct = Math.ceil((100 / Math.max(1, recipe.prepTapsNeeded)) * petSpeedMult);
     order.prepProgress = Math.min(100, order.prepProgress + stepPct);
 
     // Route Head Chef smoothly over to the left-side Pet Treats Counter (clean spacing from Maya · Pets)
@@ -619,11 +629,20 @@ export class BakingGameEngine {
     const [served] = this.petOrders.splice(idx, 1);
     const petAttLv = this.getStaffLevel('pet_attendant');
     const managerLv = this.getStaffLevel('shift_manager');
-    const petTipMult = 1 + (petAttLv === 1 ? 0.1 : petAttLv === 2 ? 0.25 : petAttLv >= 3 ? 0.45 : 0);
+    const petBarLv = this.save.upgrades.petCounterLevel ?? 1;
+    const petTipMult =
+      1 + (petAttLv === 1 ? 0.1 : petAttLv === 2 ? 0.25 : petAttLv === 3 ? 0.45 : petAttLv >= 4 ? 0.7 : 0);
+    const petBarTipMult =
+      petBarLv >= 4 ? 1.65 : petBarLv === 3 ? 1.38 : petBarLv === 2 ? 1.18 : 1.0;
     const mgrMult = 1 + managerLv * 0.15;
     const timeRatio = served.patienceSec / Math.max(1, served.maxPatienceSec);
     const speedBonus = timeRatio >= 0.4 ? 6 : 0;
-    const totalCoins = Math.round((served.rewardCoins + speedBonus) * petTipMult * mgrMult);
+    const totalCoins = Math.round(
+      (served.rewardCoins + speedBonus) * petTipMult * petBarTipMult * mgrMult
+    );
+    const extraAffection =
+      (petBarLv >= 4 ? 2 : petBarLv >= 3 ? 1 : 0) + (petAttLv >= 4 ? 1 : 0);
+    const totalAffection = served.affectionBonus + extraAffection;
 
     const updated = this.withUpdatedDailyReport(
       {
@@ -631,7 +650,7 @@ export class BakingGameEngine {
         coins: this.save.coins + totalCoins,
         totalCoinsEarned: (this.save.totalCoinsEarned ?? this.save.coins) + totalCoins,
         petOrdersServed: (this.save.petOrdersServed ?? 0) + 1,
-        petAffectionPoints: (this.save.petAffectionPoints ?? 0) + served.affectionBonus,
+        petAffectionPoints: (this.save.petAffectionPoints ?? 0) + totalAffection,
       },
       (r) => ({
         petOrdersServed: r.petOrdersServed + 1,
@@ -1612,7 +1631,9 @@ export class BakingGameEngine {
     this.prepSafeFlour = savedPrefs.safeFlour ?? 'almond';
     this.prepDairyFreeBase = savedPrefs.dairyFreeBase ?? 'oat_milk';
     this.prepChocolateOption = savedPrefs.chocolateOption ?? 'pure_cocoa';
-    this.cleanPanVerified = false;
+    const gfKitLv = this.save.upgrades.gfKitLevel ?? 1;
+    // Lv.3+ Gluten-Free Safe Kit auto-sanitizes the dedicated GF bowl & pan on GF/GF+DF prep
+    this.cleanPanVerified = Boolean(this.prepGlutenFree && gfKitLv >= 3);
     const dietaryReq = this.order.dietaryRequirement ?? 'standard';
     const dietaryTag =
       dietaryReq !== 'standard' ? ` (${getDietaryRequirementLabel(dietaryReq)})` : '';
@@ -1626,8 +1647,11 @@ export class BakingGameEngine {
   public setPrepGlutenFree(enabled: boolean): void {
     sound.playClick();
     this.prepGlutenFree = enabled;
+    const gfKitLv = this.save.upgrades.gfKitLevel ?? 1;
     if (!enabled) {
       this.cleanPanVerified = false;
+    } else if (gfKitLv >= 3) {
+      this.cleanPanVerified = true;
     }
     this.save = {
       ...this.save,
@@ -3008,11 +3032,11 @@ export class BakingGameEngine {
         this.viewOffsetY = topInset + (availH - (VIRTUAL_H - 36) * scale) * 0.5 - 18 * scale;
       }
     } else {
-      // Mobile Portrait: rich full-screen framing for HUB (with swipe/zone panning) & zoomed gameplay stations
+      // Mobile Portrait: dedicated portrait framing per zone (Pet Bar / Counter / Lounge) synced two-way with swipe & switcher
       if (this.phase === 'HUB') {
-        const scaleByWidth = cssW / 515;
-        const scaleByHeight = (cssH * 0.72) / VIRTUAL_H;
-        this.viewScale = Math.min(cssW / 475, Math.max(scaleByWidth, scaleByHeight));
+        const scaleByWidth = cssW / 445;
+        const scaleByHeight = (cssH * 0.7) / VIRTUAL_H;
+        this.viewScale = Math.min(cssW / 415, Math.max(scaleByWidth, scaleByHeight));
         const visibleW = cssW / this.viewScale;
         const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
         const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
@@ -3020,7 +3044,7 @@ export class BakingGameEngine {
         this.hubTargetFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubTargetFocusX));
         this.viewOffsetX = cssW * 0.5 - this.hubFocusX * this.viewScale;
         // Anchor virtual y=0 (café awning) cleanly beneath the top HUD bar; seamless valance/apron fills top & bottom
-        this.viewOffsetY = Math.max(52, Math.min(72, cssH * 0.082));
+        this.viewOffsetY = Math.max(54, Math.min(76, cssH * 0.086));
       } else {
         let cx = 640;
         let cy = 420;
@@ -3105,58 +3129,56 @@ export class BakingGameEngine {
     };
   }
 
-  public setHubCameraZone(zone: 'lounge' | 'counter' | 'pets'): void {
-    const targets: Record<'lounge' | 'counter' | 'pets', number> = {
-      pets: 238,
-      counter: 745,
-      lounge: 970,
+  private getHubZoneFocusX(zone: HubZoneId): number {
+    const targets: Record<HubZoneId, number> = {
+      pets: 228,
+      counter: 640,
+      lounge: 992,
     };
-    this.hubTargetFocusX = targets[zone];
+    return targets[zone];
+  }
+
+  private resolveNearestHubZone(focusX: number): HubZoneId {
+    if (focusX < 445) return 'pets';
+    if (focusX > 815) return 'lounge';
+    return 'counter';
+  }
+
+  public setHubCameraZone(zone: HubZoneId): void {
+    const changed = this.activeHubZone !== zone;
+    this.activeHubZone = zone;
+    this.hubTargetFocusX = this.getHubZoneFocusX(zone);
     if (this.isPortrait && this.phase === 'HUB') {
       const visibleW = this.cssW / Math.max(0.01, this.viewScale);
       const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
       const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
       this.hubTargetFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubTargetFocusX));
     }
+    if (changed) {
+      this.emitSnapshot(true);
+    }
   }
 
   private handleHubTap(pt: { x: number; y: number }): void {
-    // 1. Hero Showcase Cake Stand
-    if (Math.hypot(pt.x - 948, pt.y - 526) < 96) {
+    // 1. Hero Showcase Cake Stand (anchored on the right-side Oak & Marble Pastry Display Table)
+    if (Math.hypot(pt.x - 1018, pt.y - 498) < 88) {
       const combo = this.tryAcquirePropTap();
       if (combo === 0) return;
       this.propBounce.cake = 1;
       if (combo >= 2) sound.playComboChime(combo);
       else sound.playToppingPop();
       triggerHaptic('light');
-      this.spawnSparkleBurst(948, 482, 10, '#FCD34D');
+      this.spawnSparkleBurst(1018, 456, 10, '#FCD34D');
       this.spawnSceneBubble(
-        948,
-        412,
+        1018,
+        396,
         combo >= 3 ? `Sweet combo ×${combo}!` : 'Freshly frosted!',
         'happy',
         2.2
       );
       return;
     }
-    // 2. Retro Bakery Counter Telephone
-    if (Math.hypot(pt.x - 648, pt.y - 564) < 54) {
-      const combo = this.tryAcquirePropTap();
-      if (combo === 0) return;
-      this.propBounce.phone = 1;
-      if (combo >= 2) sound.playComboChime(combo);
-      else sound.playDialClick();
-      triggerHaptic('light');
-      this.spawnSparkleBurst(648, 546, 8, '#F472B6');
-      this.spawnSceneBubble(
-        648,
-        496,
-        this.incomingCall ? 'Answer Express Call!' : 'Express Phone ready!',
-        this.incomingCall ? 'urgent' : 'warm',
-        2.2
-      );
-      return;
-    }
+    // (Call Order phone UI stays strictly in the HUD/toast layer — never projected onto the floor canvas)
     // 3. Interactive Staff Sprites (Chef Fafa, Nora, Leo, Henri, Maya — checked before stall body so Maya responds to taps!)
     for (let i = this.kitchenActors.length - 1; i >= 0; i--) {
       const actor = this.kitchenActors[i];
@@ -3293,15 +3315,16 @@ export class BakingGameEngine {
     this.pointerDown = true;
 
     if (this.phase === 'HUB') {
-      if (this.isPortrait) {
-        this.hubPanning = true;
-        this.hubPanMoved = false;
-        this.hubPanStartClientX = e.clientX;
-        this.hubPanStartFocusX = this.hubFocusX;
-        this.hubPendingTapPt = pt;
-        return;
-      }
-      this.handleHubTap(pt);
+      this.hubPanning = true;
+      this.hubPanMoved = false;
+      this.hubPanLockedAxis = 'none';
+      this.hubPanStartClientX = e.clientX;
+      this.hubPanStartClientY = e.clientY;
+      this.hubPanStartFocusX = this.hubFocusX;
+      this.hubPanLastClientX = e.clientX;
+      this.hubPanLastTime = performance.now();
+      this.hubPanVelocityX = 0;
+      this.hubPendingTapPt = pt;
       return;
     }
 
@@ -3328,9 +3351,9 @@ export class BakingGameEngine {
         }
       }
 
-      // Also allow grabbing whisk directly if clicked near it even before all added (show friendly hint)
+      // Also allow grabbing electric mixer directly if clicked near it even before all added (show friendly hint)
       if (!allAdded && Math.hypot(pt.x - this.whisk.x, pt.y - this.whisk.y) < 72) {
-        this.showTempHint('Add all highlighted ingredients to the bowl before whisking!');
+        this.showTempHint('Add all highlighted ingredients to the bowl before mixing!');
         sound.playClick();
       }
     } else if (this.phase === 'POUR') {
@@ -3420,20 +3443,45 @@ export class BakingGameEngine {
 
     if (!this.pointerDown) return;
 
-    if (this.phase === 'HUB' && this.isPortrait && this.hubPanning) {
+    if (this.phase === 'HUB' && this.hubPanning) {
       const deltaClientX = e.clientX - this.hubPanStartClientX;
-      if (Math.abs(deltaClientX) > 9) {
-        this.hubPanMoved = true;
+      const deltaClientY = e.clientY - this.hubPanStartClientY;
+
+      // Disambiguate horizontal swipe vs vertical gesture cleanly to prevent accidental scroll/tap conflicts
+      if (this.hubPanLockedAxis === 'none') {
+        if (Math.abs(deltaClientX) > 10 && Math.abs(deltaClientX) > Math.abs(deltaClientY) * 1.2) {
+          this.hubPanLockedAxis = 'x';
+          this.hubPanMoved = true;
+        } else if (Math.abs(deltaClientY) > 14 && Math.abs(deltaClientY) > Math.abs(deltaClientX) * 1.2) {
+          this.hubPanLockedAxis = 'y';
+          this.hubPanMoved = true;
+        }
       }
-      if (this.hubPanMoved) {
-        const visibleW = this.cssW / Math.max(0.01, this.viewScale);
-        const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
-        const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
-        const nextFocus = this.hubPanStartFocusX - deltaClientX / Math.max(0.01, this.viewScale);
-        const clamped = Math.max(minFocus, Math.min(maxFocus, nextFocus));
-        this.hubFocusX = clamped;
-        this.hubTargetFocusX = clamped;
-        this.viewOffsetX = this.cssW * 0.5 - this.hubFocusX * this.viewScale;
+
+      if (this.hubPanLockedAxis === 'x') {
+        const now = performance.now();
+        const dtMs = Math.max(8, now - this.hubPanLastTime);
+        this.hubPanVelocityX = (e.clientX - this.hubPanLastClientX) / dtMs; // px/ms
+        this.hubPanLastClientX = e.clientX;
+        this.hubPanLastTime = now;
+
+        if (this.isPortrait) {
+          const visibleW = this.cssW / Math.max(0.01, this.viewScale);
+          const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
+          const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
+          const nextFocus =
+            this.hubPanStartFocusX - deltaClientX / Math.max(0.01, this.viewScale);
+          const clamped = Math.max(minFocus, Math.min(maxFocus, nextFocus));
+          this.hubFocusX = clamped;
+          this.hubTargetFocusX = clamped;
+          this.viewOffsetX = this.cssW * 0.5 - this.hubFocusX * this.viewScale;
+
+          const liveZone = this.resolveNearestHubZone(clamped);
+          if (liveZone !== this.activeHubZone) {
+            this.activeHubZone = liveZone;
+            this.emitSnapshot(true);
+          }
+        }
       }
       return;
     }
@@ -3470,15 +3518,28 @@ export class BakingGameEngine {
           // Circular sweeping around center rewards maximum smoothness
           const circularBoost = Math.abs(deltaA) * 32;
           const linearFallback = linearMove * 0.12;
+          const mixerLv = this.save.upgrades.mixerLevel ?? 1;
           const mixerMult =
-            this.save.upgrades.mixerLevel === 1
-              ? 1.0
-              : this.save.upgrades.mixerLevel === 2
-              ? 1.4
-              : 1.85;
+            mixerLv >= 5
+              ? 2.3
+              : mixerLv === 4
+              ? 1.9
+              : mixerLv === 3
+              ? 1.55
+              : mixerLv === 2
+              ? 1.25
+              : 1.0;
           const assistantLv = this.getStaffLevel('assistant_baker');
           const staffMixMult =
-            assistantLv === 1 ? 1.25 : assistantLv === 2 ? 1.5 : assistantLv >= 3 ? 1.8 : 1.0;
+            assistantLv >= 4
+              ? 2.15
+              : assistantLv === 3
+              ? 1.8
+              : assistantLv === 2
+              ? 1.5
+              : assistantLv === 1
+              ? 1.25
+              : 1.0;
           const levelMixMult = this.order?.mixEffortMult ?? 1.0;
           const effort =
             (circularBoost + linearFallback) * 0.14 * mixerMult * staffMixMult * levelMixMult;
@@ -3486,8 +3547,9 @@ export class BakingGameEngine {
           if (effort > 0.08 && this.smoothness < 100) {
             const wasComplete = this.smoothness >= 100;
             this.smoothness = Math.min(100, this.smoothness + effort);
-            this.batterSpinVel = Math.max(-10, Math.min(10, this.batterSpinVel + deltaA * 6));
-            sound.playWhisk(Math.min(1, linearMove / 22));
+            const swirlGain = 6 + (mixerLv - 1) * 1.1;
+            this.batterSpinVel = Math.max(-13, Math.min(13, this.batterSpinVel + deltaA * swirlGain));
+            sound.playWhisk(Math.min(1, linearMove / 22), mixerLv);
 
             // Occasional funny recoverable Whisk Splash Oops moment!
             if (
@@ -3592,9 +3654,33 @@ export class BakingGameEngine {
     if (this.phase === 'HUB' && this.hubPanning) {
       const shouldTap = !this.hubPanMoved && this.hubPendingTapPt;
       const tapPt = this.hubPendingTapPt;
+      const wasHorizontal = this.hubPanLockedAxis === 'x';
+      const totalSwipeDx = this.hubPanLastClientX - this.hubPanStartClientX;
+      const velocityX = this.hubPanVelocityX;
+
       this.hubPanning = false;
       this.hubPanMoved = false;
+      this.hubPanLockedAxis = 'none';
       this.hubPendingTapPt = null;
+
+      if (wasHorizontal) {
+        // Two-way velocity + threshold snap across the 3 zones: ['pets', 'counter', 'lounge']
+        const order: HubZoneId[] = ['pets', 'counter', 'lounge'];
+        const startZone = this.resolveNearestHubZone(this.hubPanStartFocusX);
+        const startIdx = order.indexOf(startZone);
+        let snappedZone: HubZoneId = this.resolveNearestHubZone(this.hubFocusX);
+
+        if (totalSwipeDx > 48 || velocityX > 0.35) {
+          // Swiped right -> reveal left zone (Lounge -> Counter -> Pet Bar)
+          snappedZone = order[Math.max(0, startIdx - 1)];
+        } else if (totalSwipeDx < -48 || velocityX < -0.35) {
+          // Swiped left -> reveal right zone (Pet Bar -> Counter -> Lounge)
+          snappedZone = order[Math.min(order.length - 1, startIdx + 1)];
+        }
+        this.setHubCameraZone(snappedZone);
+        return;
+      }
+
       if (shouldTap && tapPt) {
         this.handleHubTap(tapPt);
       }
@@ -3867,13 +3953,15 @@ export class BakingGameEngine {
         : this.pipeBrushSize === 'wide'
         ? 22
         : 13;
+    const turntableLv = this.save.upgrades.turntableLevel ?? 1;
+    const glideMult = turntableLv >= 3 ? 1.18 : 1.0;
     this.frostingDots.push({
       lx,
       ly,
       color: f.color,
       highlight: f.highlight,
       shadow: f.shadow,
-      radius: baseRadius,
+      radius: Math.round(baseRadius * glideMult),
       frostingId: f.id,
     });
     this.currentStrokeCount++;
@@ -4126,7 +4214,18 @@ export class BakingGameEngine {
     // Separate Pet Treats Counter: spawn cute pet customers & drain patience gently
     const salesmanLv = this.getStaffLevel('salesman');
     const salesmanPatienceMult =
-      salesmanLv === 1 ? 0.85 : salesmanLv === 2 ? 0.72 : salesmanLv >= 3 ? 0.6 : 1.0;
+      salesmanLv >= 4
+        ? 0.5
+        : salesmanLv === 3
+        ? 0.6
+        : salesmanLv === 2
+        ? 0.72
+        : salesmanLv === 1
+        ? 0.85
+        : 1.0;
+    const warmLampLv = this.save.upgrades.patienceLevel ?? 1;
+    const warmLampPatienceMult =
+      warmLampLv >= 4 ? 0.68 : warmLampLv === 3 ? 0.78 : warmLampLv === 2 ? 0.88 : 1.0;
 
     if (!this.grabMiniGamePending) {
       let petQueueChanged = false;
@@ -4145,7 +4244,8 @@ export class BakingGameEngine {
         for (let i = this.petOrders.length - 1; i >= 0; i--) {
           const p = this.petOrders[i];
           if (loungePatienceMult > 0) {
-            p.patienceSec -= dt * 0.65 * salesmanPatienceMult * loungePatienceMult;
+            p.patienceSec -=
+              dt * 0.65 * salesmanPatienceMult * warmLampPatienceMult * loungePatienceMult;
           }
           if (p.patienceSec <= 0) {
             this.petOrders.splice(i, 1);
@@ -4156,10 +4256,14 @@ export class BakingGameEngine {
 
       // Hired Pet Counter Attendant auto-preps & serves waiting pet orders behind the left-side Paw & Pet Patisserie!
       const petAttLv = this.getStaffLevel('pet_attendant');
+      const petBarLv = this.save.upgrades.petCounterLevel ?? 1;
+      const petBarAutoMult =
+        petBarLv >= 4 ? 1.55 : petBarLv === 3 ? 1.36 : petBarLv === 2 ? 1.18 : 1.0;
       const petAttActor = this.kitchenActors.find((a) => a.id === 'pet_attendant');
       if (petAttLv > 0 && this.petOrders.length > 0) {
         const frontPet = this.petOrders[0];
-        const autoRate = petAttLv === 1 ? 15 : petAttLv === 2 ? 25 : 38;
+        const autoRate =
+          (petAttLv >= 4 ? 52 : petAttLv === 3 ? 38 : petAttLv === 2 ? 25 : 15) * petBarAutoMult;
         frontPet.prepProgress = Math.min(100, frontPet.prepProgress + autoRate * dt);
         if (petAttActor) {
           petAttActor.targetX = 222;
@@ -4302,7 +4406,7 @@ export class BakingGameEngine {
       const rushSpeedMult = this.shiftEvent === 'rush_hour' ? 1.24 : 1.0;
       this.rushTimeLeftSec = Math.max(
         0,
-        this.rushTimeLeftSec - dt * rushSpeedMult * salesmanPatienceMult
+        this.rushTimeLeftSec - dt * rushSpeedMult * salesmanPatienceMult * warmLampPatienceMult
       );
       if (this.rushTimeLeftSec === 0 && this.gameMode === 'endless') {
         this.handleEndlessTimeout();
@@ -4467,9 +4571,14 @@ export class BakingGameEngine {
         const perfectCenter = 0.68;
         const levelSpeedMult = this.order?.bakeSpeedMult ?? 1.0;
         const warmLampMult = this.shiftEvent === 'warm_lamp' ? 0.72 : 1.0;
-        // Assistant Baker speeds up pre-heating/baking up to the perfect zone (never rushes burning!)
+        // Convection Oven & Assistant Baker speed up baking up to the perfect zone (never rushes burning!)
+        const ovenLv = this.save.upgrades.ovenLevel ?? 1;
         const assistantLv = this.getStaffLevel('assistant_baker');
         const perfMinCheck = this.order?.perfectMin ?? 0.56;
+        const ovenSpeedMult =
+          this.bakeProgress < perfMinCheck
+            ? 1 + (ovenLv - 1) * 0.12
+            : 1.0;
         const assistantBakeMult =
           this.bakeProgress < perfMinCheck && assistantLv > 0
             ? 1 + assistantLv * 0.14
@@ -4479,6 +4588,7 @@ export class BakingGameEngine {
           tempFactor *
           levelSpeedMult *
           warmLampMult *
+          ovenSpeedMult *
           assistantBakeMult;
         const prevProgress = this.bakeProgress;
         this.bakeProgress = Math.min(1.3, this.bakeProgress + ratePerSec * dt);
@@ -4799,6 +4909,9 @@ export class BakingGameEngine {
       recipe: this.getCurrentRecipe(),
       mixerLevel: this.save.upgrades.mixerLevel,
       ovenLevel: this.save.upgrades.ovenLevel,
+      patienceLevel: this.save.upgrades.patienceLevel ?? 1,
+      gfKitLevel: this.save.upgrades.gfKitLevel ?? 1,
+      petCounterLevel: this.save.upgrades.petCounterLevel ?? 1,
       ingredients: this.ingredients,
       ingredientsAdded: this.ingredientsAdded,
       whisk: this.whisk,
@@ -5062,7 +5175,18 @@ export class BakingGameEngine {
     const oopsRecoveryCoins = this.oopsRecoveryCoins;
     const secretBonusCoins = matchedSecret ? matchedSecret.bonusCoins : 0;
     const inscriptionBonusCoins = inscriptionMatched ? 15 : 0;
-    const dietaryBonusCoins = stars >= 3 ? dietaryEval.bonusCoins : 0;
+    const gfKitLv = this.save.upgrades.gfKitLevel ?? 1;
+    const gfKitBonusCoins =
+      stars >= 3 && dietaryEval.matched && dietaryRequested !== 'standard'
+        ? gfKitLv >= 4
+          ? 24
+          : gfKitLv === 3
+          ? 14
+          : gfKitLv === 2
+          ? 6
+          : 0
+        : 0;
+    const dietaryBonusCoins = (stars >= 3 ? dietaryEval.bonusCoins : 0) + gfKitBonusCoins;
     const photoMatchBonusCoins =
       order.hasReferencePhoto &&
       frostingColorMatch &&
@@ -5073,12 +5197,28 @@ export class BakingGameEngine {
         : 0;
     const salesmanLv = this.getStaffLevel('salesman');
     const salesmanAutoTip =
-      salesmanLv === 1 ? 8 : salesmanLv === 2 ? 15 : salesmanLv >= 3 ? 24 : 0;
+      salesmanLv >= 4
+        ? 34
+        : salesmanLv === 3
+        ? 24
+        : salesmanLv === 2
+        ? 15
+        : salesmanLv === 1
+        ? 8
+        : 0;
     const rushHourBonusCoins =
       this.shiftEvent === 'rush_hour' && stars >= 3 ? Math.round(baseEarned * 0.55) : 0;
     const managerLv = this.getStaffLevel('shift_manager');
     const managerMult =
-      managerLv === 1 ? 1.15 : managerLv === 2 ? 1.3 : managerLv >= 3 ? 1.45 : 1.0;
+      managerLv >= 4
+        ? 1.6
+        : managerLv === 3
+        ? 1.45
+        : managerLv === 2
+        ? 1.3
+        : managerLv === 1
+        ? 1.15
+        : 1.0;
 
     const subtotalCoins = Math.round(
       (baseEarned +
@@ -5364,7 +5504,7 @@ export class BakingGameEngine {
           return 'Drag each glowing ingredient over the ceramic bowl to add it.';
         }
         if (this.smoothness < 100) {
-          return 'Grab the Whisk and drag in circular motions inside the bowl to mix!';
+          return 'Grab the Electric Mixer and swirl inside the bowl until silky smooth!';
         }
         return `Batter is silky smooth! Tap Pour Into ${recipe.moldLabel} to continue.`;
       }
@@ -5409,6 +5549,7 @@ export class BakingGameEngine {
 
     this.onSnapshot({
       phase: this.phase,
+      activeHubZone: this.activeHubZone,
       gameMode: this.gameMode,
       isPaused: this.isPaused,
       order: this.order,

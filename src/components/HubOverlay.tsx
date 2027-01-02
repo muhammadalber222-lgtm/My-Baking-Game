@@ -26,6 +26,7 @@ import {
   PawPrint,
   PhoneCall,
   Play,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
@@ -65,11 +66,13 @@ import { BAKERY_THEMES, MUSIC_TRACKS } from '../game/themes';
 import {
   DietaryPreferences,
   DifficultyTier,
+  HubZoneId,
   IncomingPhoneOrder,
   MoodTimeId,
   RecipeId,
   SaveData,
   SnoozedPhoneOrderSummary,
+  UpgradeKey,
   VenueId,
 } from '../game/types';
 import {
@@ -93,7 +96,12 @@ import {
   isVenueUnlocked,
 } from '../game/worlds';
 import { STAFF_ROLE_ORDER } from '../game/petsAndStaff';
-import { APP_VERSION, triggerManualUpdateCheck } from '../game/version';
+import {
+  APP_VERSION,
+  forceSyncLatestBuild,
+  triggerApplyAppUpdate,
+  triggerManualUpdateCheck,
+} from '../game/version';
 import { FafaMascot } from './FafaMascot';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RecipeIcon } from './RecipeIcon';
@@ -118,10 +126,7 @@ interface HubOverlayProps {
   onStartOrder: (useSelectedRecipe: boolean, overrideStageLevel?: number) => void;
   onStartEndless: () => void;
   onTriggerPhoneCall: () => void;
-  onBuyUpgrade: (
-    key: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel',
-    cost: number
-  ) => void;
+  onBuyUpgrade: (key: UpgradeKey, cost: number) => void;
   onBuyOrEquipCosmetic: (item: CosmeticItemDef) => void;
   onSelectMoodTime: (mood: MoodTimeId) => void;
   onUnlockRecipe: (id: RecipeId, cost: number) => void;
@@ -140,7 +145,8 @@ interface HubOverlayProps {
   onOpenReviewsWall: () => void;
   onOpenStats: () => void;
   onOpenGiftCard: () => void;
-  onSelectHubZone?: (zone: 'lounge' | 'counter' | 'pets') => void;
+  activeHubZone: HubZoneId;
+  onSelectHubZone?: (zone: HubZoneId) => void;
   coinPopKey?: number;
 }
 
@@ -153,11 +159,7 @@ const DIFFICULTY_TEXT_CLASS: Record<DifficultyTier, string> = {
   Grandmaster: 'text-[#6D28D9]',
 };
 
-function UpgradeEquipmentIcon({
-  upgradeKey,
-}: {
-  upgradeKey: 'mixerLevel' | 'ovenLevel' | 'turntableLevel' | 'patienceLevel';
-}) {
+function UpgradeEquipmentIcon({ upgradeKey }: { upgradeKey: UpgradeKey }) {
   if (upgradeKey === 'mixerLevel') {
     return (
       <div className="w-11 h-11 rounded-xl bg-[#FCE8EE] border border-[#F3C6D4] flex items-center justify-center shrink-0">
@@ -179,9 +181,23 @@ function UpgradeEquipmentIcon({
       </div>
     );
   }
+  if (upgradeKey === 'gfKitLevel') {
+    return (
+      <div className="w-11 h-11 rounded-xl bg-[#E8F4ED] border border-[#B8DEC6] flex items-center justify-center shrink-0">
+        <ShieldCheck className="w-5 h-5 text-[#1F7A54]" />
+      </div>
+    );
+  }
+  if (upgradeKey === 'petCounterLevel') {
+    return (
+      <div className="w-11 h-11 rounded-xl bg-[#E6F3EF] border border-[#B2D8CC] flex items-center justify-center shrink-0">
+        <PawPrint className="w-5 h-5 text-[#0F766E]" />
+      </div>
+    );
+  }
   return (
-    <div className="w-11 h-11 rounded-xl bg-[#EBF7F1] border border-[#BEE3D0] flex items-center justify-center shrink-0">
-      <Disc className="w-5 h-5 text-[#1F8A5B]" />
+    <div className="w-11 h-11 rounded-xl bg-[#F3EBF9] border border-[#D8C1EC] flex items-center justify-center shrink-0">
+      <Disc className="w-5 h-5 text-[#7C3AED]" />
     </div>
   );
 }
@@ -226,6 +242,7 @@ export function HubOverlay({
   onOpenReviewsWall,
   onOpenStats,
   onOpenGiftCard,
+  activeHubZone,
   onSelectHubZone,
 }: HubOverlayProps) {
   const [modal, setModal] = useState<'none' | 'levels' | 'recipes' | 'shop' | 'daily'>('none');
@@ -234,8 +251,9 @@ export function HubOverlay({
   const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
-  const [activeHubZone, setActiveHubZone] = useState<'lounge' | 'counter' | 'pets'>('counter');
-  const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'latest' | 'found'>('idle');
+  const [updateCheckState, setUpdateCheckState] = useState<
+    'idle' | 'checking' | 'latest' | 'found' | 'syncing'
+  >('idle');
   const dietaryPrefs = save.dietaryPrefs ?? { glutenFree: false, dairyFree: false };
   const classicRecipeOrder = RECIPE_ORDER.filter((id) => !isGlutenFreeSpecialtyRecipe(id));
   const gfUnlockedCount = GF_SPECIALTY_RECIPE_IDS.filter((id) =>
@@ -247,11 +265,24 @@ export function HubOverlay({
   };
 
   const handleCheckForUpdate = async () => {
-    if (updateCheckState === 'checking') return;
+    if (updateCheckState === 'checking' || updateCheckState === 'syncing') return;
+    if (updateCheckState === 'found') {
+      setUpdateCheckState('syncing');
+      await triggerApplyAppUpdate();
+      return;
+    }
     setUpdateCheckState('checking');
     const res = await triggerManualUpdateCheck();
     setUpdateCheckState(res.updateAvailable ? 'found' : 'latest');
-    window.setTimeout(() => setUpdateCheckState('idle'), 3200);
+    if (!res.updateAvailable) {
+      window.setTimeout(() => setUpdateCheckState('idle'), 3500);
+    }
+  };
+
+  const handleForceSyncLatest = async () => {
+    if (updateCheckState === 'syncing') return;
+    setUpdateCheckState('syncing');
+    await forceSyncLatestBuild();
   };
 
   const todayKey = getTodayDateKey();
@@ -573,6 +604,56 @@ export function HubOverlay({
                       </span>
                     </button>
                   </div>
+
+                  {/* Always-visible Phone App Update & Safe Cache Sync */}
+                  <div className="pt-2 mt-1 border-t border-[#EBDCC8] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#7D6352]">
+                      <span className="font-mono-num font-semibold truncate">
+                        App {APP_VERSION}
+                      </span>
+                      <span className="text-[10px] text-[#1F8A5B] font-semibold shrink-0">
+                        Saves stay safe
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCheckForUpdate()}
+                        className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                          updateCheckState === 'found'
+                            ? 'bg-[#1F8A5B] text-white border-[#176E48] shadow-xs'
+                            : 'bg-[#FAF2E6] text-[#2B1D16] border-[#DFCBB0] hover:bg-[#F3E5D3]'
+                        }`}
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            updateCheckState === 'checking' || updateCheckState === 'syncing'
+                              ? 'animate-spin'
+                              : ''
+                          }`}
+                        />
+                        <span className="truncate">
+                          {updateCheckState === 'checking'
+                            ? 'Checking…'
+                            : updateCheckState === 'syncing'
+                            ? 'Updating…'
+                            : updateCheckState === 'found'
+                            ? 'Install Update'
+                            : updateCheckState === 'latest'
+                            ? 'Up to Date'
+                            : 'Check Update'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleForceSyncLatest()}
+                        className="min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#FFF5E8] border border-[#DFCBB0] hover:bg-[#F3E5D3] text-xs font-bold text-[#5C3A28] transition cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                        <span className="truncate">Sync Latest</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </>
             )}
@@ -582,13 +663,13 @@ export function HubOverlay({
 
       {/* Compact Quick-Play Dock when Left Drawer is collapsed — phone-native full-width thumb dock + zone switcher */}
       {!drawerOpen && (
-        <div className="pointer-events-auto relative z-10 mt-auto pb-[max(0.25rem,var(--safe-bottom))] self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 w-full sm:w-auto max-w-[420px] sm:max-w-full">
-          {/* Mobile Portrait Camera Switcher: lets phone players smoothly glide between Lounge, Main Counter & Pet Stall */}
+        <div className="pointer-events-auto relative z-20 mt-auto pb-[max(0.25rem,var(--safe-bottom))] self-center lg:self-start flex flex-col items-center lg:items-start gap-1.5 w-full sm:w-auto max-w-[420px] sm:max-w-full">
+          {/* Two-Way Synced Portrait Camera Switcher: bound to engine's activeHubZone (swipe OR tap stays 100% synced) */}
           {onSelectHubZone && (
             <div
               role="tablist"
               aria-label="Bakery Camera Views"
-              className="md:hidden inline-flex items-center gap-1 p-1 rounded-full bg-[#24140C]/78 backdrop-blur-md border border-[#E5C69A]/40 shadow-md"
+              className="lg:hidden inline-flex items-center gap-1 p-1 rounded-full bg-[#24140C]/82 backdrop-blur-md border border-[#E5C69A]/45 shadow-md z-20"
             >
               {(
                 [
@@ -604,16 +685,19 @@ export function HubOverlay({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => {
-                      setActiveHubZone(z.id);
-                      onSelectHubZone(z.id);
-                    }}
-                    className={`min-h-[36px] px-3 py-1 rounded-full text-[11px] font-bold tracking-tight flex items-center gap-1.5 transition-all cursor-pointer ${
+                    onClick={() => onSelectHubZone(z.id)}
+                    className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-bold tracking-tight flex items-center gap-1.5 transition-all cursor-pointer ${
                       isActive
-                        ? 'bg-[#FFFBF4] text-[#2B1D16] shadow-xs'
+                        ? 'bg-[#FFFBF4] text-[#2B1D16] shadow-sm scale-[1.02]'
                         : 'text-[#F5E6D3]/95 hover:text-white'
                     }`}
                   >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 transition-opacity ${
+                        isActive ? 'bg-[#D94668] opacity-100' : 'opacity-0'
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>{z.label}</span>
                     {z.dot && (
                       <span
@@ -1244,21 +1328,46 @@ export function HubOverlay({
               Privacy
             </a>
           </div>
-          <div className="flex items-center justify-between gap-2 text-[10px] text-[#7D6352]">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[#7D6352] pt-0.5">
             <span className="font-mono-num truncate">Build {APP_VERSION}</span>
-            <button
-              type="button"
-              onClick={() => void handleCheckForUpdate()}
-              className="px-2 py-0.5 rounded-md bg-[#F5E9D8] hover:bg-[#ECD9C0] border border-[#E2CCB0] text-[10px] font-bold text-[#5C3A28] transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {updateCheckState === 'checking'
-                ? 'Checking…'
-                : updateCheckState === 'found'
-                ? 'Update Ready!'
-                : updateCheckState === 'latest'
-                ? 'Up to Date'
-                : 'Check Updates'}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCheckForUpdate()}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                  updateCheckState === 'found'
+                    ? 'bg-[#1F8A5B] text-white border-[#176E48]'
+                    : 'bg-[#F5E9D8] hover:bg-[#ECD9C0] border-[#E2CCB0] text-[#5C3A28]'
+                }`}
+              >
+                <RefreshCw
+                  className={`w-3 h-3 shrink-0 ${
+                    updateCheckState === 'checking' || updateCheckState === 'syncing'
+                      ? 'animate-spin'
+                      : ''
+                  }`}
+                />
+                <span>
+                  {updateCheckState === 'checking'
+                    ? 'Checking…'
+                    : updateCheckState === 'syncing'
+                    ? 'Updating…'
+                    : updateCheckState === 'found'
+                    ? 'Install Update'
+                    : updateCheckState === 'latest'
+                    ? 'Up to Date'
+                    : 'Check Update'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleForceSyncLatest()}
+                title="Refresh app files without deleting your saved progress"
+                className="min-h-[34px] px-2 py-1 rounded-lg bg-[#FFF5E8] hover:bg-[#F3E5D3] border border-[#E2CCB0] text-[11px] font-bold text-[#7A543E] transition cursor-pointer whitespace-nowrap"
+              >
+                Sync Latest
+              </button>
+            </div>
           </div>
         </div>
         </div>
@@ -2158,26 +2267,41 @@ export function HubOverlay({
             {shopTab === 'equipment' && (
               <div className="mt-4 space-y-3">
                 {UPGRADES.map((upg) => {
-                  const currentLv = save.upgrades[upg.key];
+                  const currentLv = save.upgrades[upg.key] ?? 1;
                   const isMax = currentLv >= upg.maxLevel;
-                  const baseCost = isMax ? 0 : upg.costs[currentLv - 1];
+                  const baseCost = isMax ? 0 : upg.costs[currentLv - 1] ?? 0;
                   const cost = isMax ? 0 : getDiscountedCost(baseCost, save.festivalId);
-                  const canAfford = save.coins >= cost;
+                  const hasDiscount = !isMax && cost < baseCost;
+                  const canAfford = !isMax && save.coins >= cost;
+                  const coinsNeeded = Math.max(0, cost - save.coins);
+                  const nextDelta = !isMax ? upg.nextDeltas[currentLv - 1] : null;
                   const nextEffect = !isMax ? upg.effectLabels[currentLv] : null;
 
                   return (
                     <div
                       key={upg.key}
-                      className="p-4 bg-[#FAF3E8] border border-[#E5D3BC] rounded-2xl space-y-3"
+                      className={`p-3.5 sm:p-4 rounded-2xl border space-y-3 transition-colors ${
+                        isMax
+                          ? 'bg-[#F2FAF5] border-[#BFE2CD]'
+                          : canAfford
+                          ? 'bg-[#FAF3E8] border-[#DEC4A2]'
+                          : 'bg-[#F8F3EC] border-[#E8DCCB]'
+                      }`}
                     >
-                      <div className="flex items-start gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
                         <UpgradeEquipmentIcon upgradeKey={upg.key} />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-sm sm:text-base font-bold text-[#2B1D16] truncate">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <h3 className="text-sm sm:text-base font-bold text-[#2B1D16] leading-snug break-words min-w-0">
                               {upg.name}
                             </h3>
-                            <span className="font-mono-num text-xs font-bold text-[#9A5A3A] shrink-0">
+                            <span
+                              className={`font-mono-num text-xs font-extrabold px-2 py-0.5 rounded-lg shrink-0 ${
+                                isMax
+                                  ? 'bg-[#E1F3E8] text-[#176E48]'
+                                  : 'bg-[#F1E2CE] text-[#7A4424]'
+                              }`}
+                            >
                               Lv.{currentLv}/{upg.maxLevel}
                             </span>
                           </div>
@@ -2202,16 +2326,23 @@ export function HubOverlay({
                         ))}
                       </div>
 
-                      {/* Current vs Next Benefit + Upgrade Button */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-                        <div className="space-y-0.5 text-xs">
-                          <div className="text-[#5C4436]">
+                      {/* Current vs Next Delta Benefit + Atomic Upgrade Button */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5 min-w-0">
+                        <div className="space-y-1 text-xs min-w-0">
+                          <div className="text-[#5C4436] leading-snug">
                             <span className="font-semibold text-[#2B1D16]">Active:</span>{' '}
                             {upg.effectLabels[currentLv - 1]}
                           </div>
-                          {nextEffect && (
-                            <div className="text-[#1F8A5B] font-medium">
-                              Next Lv.{currentLv + 1}: {nextEffect}
+                          {nextDelta && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[#176E48] font-semibold leading-snug">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#E4F4EB] border border-[#BFE2CD] text-[11px] font-extrabold text-[#155E3E]">
+                                Next Lv.{currentLv + 1}: {nextDelta}
+                              </span>
+                              {nextEffect && (
+                                <span className="text-[11px] text-[#5C6E63] font-medium">
+                                  ({nextEffect})
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2220,23 +2351,33 @@ export function HubOverlay({
                           type="button"
                           disabled={isMax || !canAfford}
                           onClick={() => onBuyUpgrade(upg.key, cost)}
-                          className={`min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 ${
+                          className={`min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
                             isMax
                               ? 'bg-[#E8F5EE] text-[#1F8A5B] border border-[#B7DFC8] cursor-default'
                               : canAfford
                               ? 'bg-[#D94668] text-white hover:bg-[#C23658] active:scale-[0.98] shadow-xs cursor-pointer'
-                              : 'bg-[#E8DBCA] text-[#8C7565] cursor-not-allowed'
+                              : 'bg-[#E8DBCA] text-[#7D6656] border border-[#D9C7B0] cursor-not-allowed'
                           }`}
                         >
                           {isMax ? (
                             <>
-                              <Check className="w-4 h-4" />
+                              <Check className="w-4 h-4 shrink-0" />
                               <span>Maxed Out</span>
+                            </>
+                          ) : canAfford ? (
+                            <>
+                              <Coins className="w-3.5 h-3.5 shrink-0" />
+                              <span>Upgrade · {cost}c</span>
+                              {hasDiscount && (
+                                <span className="text-[10px] line-through opacity-75 ml-0.5">
+                                  {baseCost}
+                                </span>
+                              )}
                             </>
                           ) : (
                             <>
-                              <Coins className="w-3.5 h-3.5" />
-                              <span>Upgrade · {cost}</span>
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                              <span>Need {coinsNeeded}c ({cost}c)</span>
                             </>
                           )}
                         </button>
