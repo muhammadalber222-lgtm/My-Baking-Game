@@ -3032,73 +3032,81 @@ export class BakingGameEngine {
         this.viewOffsetY = topInset + (availH - (VIRTUAL_H - 36) * scale) * 0.5 - 18 * scale;
       }
     } else {
-      // Mobile Portrait: dedicated portrait framing per zone (Pet Bar / Counter / Lounge) synced two-way with swipe & switcher
+      // Mobile Portrait (360px–430px): dedicated portrait framing per zone (Pet Bar / Counter / Lounge)
+      // synced two-way with swipe gestures & bottom segmented switcher, plus hero cooking station zoom
       if (this.phase === 'HUB') {
-        const scaleByWidth = cssW / 445;
-        const scaleByHeight = (cssH * 0.7) / VIRTUAL_H;
-        this.viewScale = Math.min(cssW / 415, Math.max(scaleByWidth, scaleByHeight));
+        const scaleByWidth = cssW / 415;
+        const scaleByHeight = (cssH * 0.72) / VIRTUAL_H;
+        this.viewScale = Math.min(cssW / 385, Math.max(scaleByWidth, scaleByHeight));
         const visibleW = cssW / this.viewScale;
         const minFocus = Math.min(VIRTUAL_W * 0.5, visibleW * 0.5);
         const maxFocus = Math.max(VIRTUAL_W * 0.5, VIRTUAL_W - visibleW * 0.5);
         this.hubFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubFocusX));
         this.hubTargetFocusX = Math.max(minFocus, Math.min(maxFocus, this.hubTargetFocusX));
         this.viewOffsetX = cssW * 0.5 - this.hubFocusX * this.viewScale;
-        // Anchor virtual y=0 (café awning) cleanly beneath the top HUD bar; seamless valance/apron fills top & bottom
-        this.viewOffsetY = Math.max(54, Math.min(76, cssH * 0.086));
+        // Anchor virtual y=0 (café awning) cleanly beneath the slim top HUD bar; seamless floor fills below
+        this.viewOffsetY = Math.max(52, Math.min(72, cssH * 0.082));
       } else {
         let cx = 640;
         let cy = 420;
-        let spanW = 540;
-        let spanH = 520;
+        let spanW = 490;
+        let spanH = 490;
         let screenCenterY = cssH * 0.45;
+        let usableRatio = 0.74;
 
         switch (this.phase) {
           case 'ORDER':
             cx = 325;
             cy = 345;
-            spanW = 460;
-            spanH = 440;
-            screenCenterY = cssH * 0.26;
+            spanW = 445;
+            spanH = 430;
+            screenCenterY = cssH * 0.255;
+            usableRatio = 0.45;
             break;
           case 'PREP_MIX':
             cx = 640;
-            cy = 442;
-            spanW = 540;
-            spanH = 520;
-            screenCenterY = cssH * 0.48;
+            cy = 436;
+            spanW = 488;
+            spanH = 492;
+            screenCenterY = cssH * 0.455;
+            usableRatio = 0.75;
             break;
           case 'POUR':
-            cx = 665;
-            cy = 420;
-            spanW = 540;
-            spanH = 480;
-            screenCenterY = cssH * 0.48;
+            cx = 650;
+            cy = 418;
+            spanW = 482;
+            spanH = 458;
+            screenCenterY = cssH * 0.455;
+            usableRatio = 0.75;
             break;
           case 'BAKE':
             cx = 650;
-            cy = 408;
-            spanW = 540;
-            spanH = 590;
-            screenCenterY = cssH * 0.45;
+            cy = 410;
+            spanW = 492;
+            spanH = 540;
+            screenCenterY = cssH * 0.42;
+            usableRatio = 0.70;
             break;
           case 'DECORATE':
             cx = TURNTABLE_CENTER.x;
             cy = TURNTABLE_CENTER.y;
-            spanW = 470;
-            spanH = 470;
-            screenCenterY = cssH * 0.46;
+            spanW = 418;
+            spanH = 428;
+            screenCenterY = cssH * 0.43;
+            usableRatio = 0.71;
             break;
           case 'SERVE':
             cx = 345;
             cy = 435;
-            spanW = 475;
-            spanH = 490;
-            screenCenterY = cssH * 0.27;
+            spanW = 460;
+            spanH = 475;
+            screenCenterY = cssH * 0.265;
+            usableRatio = 0.45;
             break;
         }
 
-        const usableH = cssH * (this.phase === 'ORDER' || this.phase === 'SERVE' ? 0.44 : 0.72);
-        this.viewScale = Math.min((cssW * 0.94) / spanW, usableH / spanH);
+        const usableH = cssH * usableRatio;
+        this.viewScale = Math.min((cssW * 0.95) / spanW, usableH / spanH);
         this.viewOffsetX = cssW * 0.5 - cx * this.viewScale;
         this.viewOffsetY = screenCenterY - cy * this.viewScale;
       }
@@ -3131,16 +3139,16 @@ export class BakingGameEngine {
 
   private getHubZoneFocusX(zone: HubZoneId): number {
     const targets: Record<HubZoneId, number> = {
-      pets: 228,
+      pets: 220,
       counter: 640,
-      lounge: 992,
+      lounge: 1042,
     };
     return targets[zone];
   }
 
   private resolveNearestHubZone(focusX: number): HubZoneId {
-    if (focusX < 445) return 'pets';
-    if (focusX > 815) return 'lounge';
+    if (focusX < 430) return 'pets';
+    if (focusX > 840) return 'lounge';
     return 'counter';
   }
 

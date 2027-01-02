@@ -2240,8 +2240,8 @@ function drawCustomerWaitingLounge(
   ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
   ctx.fillRect(0, chairRailY, VIRTUAL_W, 1.8);
 
-  // Small classy brass "WAITING LOUNGE" plaque neatly clamped inside visible viewport bounds
-  const plaqueW = 176;
+  // Small classy brass "LOUNGE" plaque neatly clamped inside visible viewport bounds
+  const plaqueW = 92;
   const idealPlaqueCx = banquetteLeft + banquetteW / 2;
   const minPlaqueCx = Math.max(banquetteLeft + plaqueW / 2 + 8, visibleMinX + plaqueW / 2 + 12);
   const maxPlaqueCx = Math.min(
@@ -2261,7 +2261,7 @@ function drawCustomerWaitingLounge(
   ctx.fillStyle = '#FEF3C7';
   ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('WAITING LOUNGE · LINE #1–#6', plaqueCx, chairRailY - 0.5);
+  ctx.fillText('LOUNGE', plaqueCx, chairRailY - 0.5);
 
   // 2. Continuous Tailored Upholstered Banquette Backrest Frame (recessed café sofa!)
   const woodColor = venueId === 'luxury_mall' ? '#C49A45' : theme.seatWood;
@@ -6114,48 +6114,42 @@ function drawBakeScene(ctx: CanvasRenderingContext2D, state: RenderState): void 
     ctx.restore();
   }
 
-  // Clickable door action cue
+  // Clickable door action cue (compact 1-2 word visual-first tags)
   if (state.panInOven && !state.ovenDoorClosed && !state.bakeFinished) {
     const pulse = 0.86 + Math.sin(state.time * 6.5) * 0.14;
     ctx.save();
     ctx.globalAlpha = pulse;
     ctx.fillStyle = '#D94668';
-    roundRectPath(ctx, cx + cw / 2 - 122, cy + ch + 50, 244, 32, 9);
+    roundRectPath(ctx, cx + cw / 2 - 72, cy + ch + 50, 144, 32, 9);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '800 13px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(
-      state.ovenTemp > 0
-        ? 'Door Open · Close Door to Start!'
-        : 'Tap Handle to Close Oven Door',
-      cx + cw / 2,
-      cy + ch + 71
-    );
+    ctx.fillText('Close Door', cx + cw / 2, cy + ch + 71);
     ctx.restore();
   } else if (state.bakingActive && state.bakeProgress >= perfMin && state.bakeProgress <= perfMax) {
     const pulse = 0.82 + Math.sin(state.time * 9) * 0.18;
     ctx.save();
     ctx.globalAlpha = pulse;
     ctx.fillStyle = '#1F8A5B';
-    roundRectPath(ctx, cx + cw / 2 - 110, cy + ch + 20, 220, 34, 9);
+    roundRectPath(ctx, cx + cw / 2 - 68, cy + ch + 20, 136, 34, 9);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PERFECT! Pull Out Now!', cx + cw / 2, cy + ch + 42);
+    ctx.fillText('PERFECT!', cx + cw / 2, cy + ch + 42);
     ctx.restore();
   } else if (state.bakingActive && state.bakeProgress > perfMax && state.bakeProgress <= 1.03) {
     const pulse = 0.78 + Math.abs(Math.sin(state.time * 12)) * 0.22;
     ctx.save();
     ctx.globalAlpha = pulse;
     ctx.fillStyle = '#DC2626';
-    roundRectPath(ctx, cx + cw / 2 - 124, cy + ch + 20, 248, 34, 9);
+    roundRectPath(ctx, cx + cw / 2 - 72, cy + ch + 20, 144, 34, 9);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 13.5px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('ALMOST BURNING! Pull Out Fast!', cx + cw / 2, cy + ch + 42);
+    ctx.fillText('PULL NOW!', cx + cw / 2, cy + ch + 42);
     ctx.restore();
   }
 
@@ -10094,28 +10088,15 @@ function drawStationStatusIndicators(
   const pulse = 0.5 + 0.5 * Math.sin(state.time * 5.2);
 
   // 1. Main Pastry Counter / Head Chef Station — cleanly ABOVE Chef Fafa's tall Michelin toque (y = 276)
+  // (Incoming call notifications stay strictly in the HUD/toast layer, never projected onto the floor canvas)
   const chef = state.kitchenActors.find((a) => a.id === 'head_chef');
   const chefX = chef ? chef.x : 760;
-  if (state.incomingCallRinging) {
-    drawStatusPill(
-      ctx,
-      648,
-      516,
-      'CALL RINGING',
-      '#DC2626',
-      'rgba(255, 245, 245, 0.96)',
-      '#DC2626',
-      '#991B1B',
-      pulse,
-      visibleMinX,
-      visibleMaxX
-    );
-  } else if (chef && chef.station === 'pet_counter') {
+  if (chef && chef.station === 'pet_counter') {
     drawStatusPill(
       ctx,
       chefX,
       276,
-      'BUSY · PETS',
+      'PET BAR',
       '#D97706',
       'rgba(255, 251, 240, 0.95)',
       '#DFB468',
@@ -10149,8 +10130,8 @@ function drawStationStatusIndicators(
       220,
       285,
       petPrepping
-        ? 'BUSY · PREPPING'
-        : `${petCount} PET${petCount > 1 ? 'S' : ''} WAITING`,
+        ? 'PREPPING'
+        : `${petCount} PET${petCount > 1 ? 'S' : ''}`,
       petPrepping ? '#C87D20' : '#2C614E',
       petPrepping ? 'rgba(255, 248, 232, 0.96)' : 'rgba(252, 248, 240, 0.96)',
       petPrepping ? '#D9A14A' : '#8BA896',
@@ -10164,7 +10145,7 @@ function drawStationStatusIndicators(
       ctx,
       220,
       285,
-      'PETS READY',
+      'READY',
       '#2C614E',
       'rgba(255, 251, 245, 0.95)',
       '#C6B092',

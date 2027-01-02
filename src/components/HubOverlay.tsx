@@ -14,6 +14,7 @@ import {
   Flame,
   Gift,
   Heart,
+  Info,
   Lock,
   MapPin,
   Menu,
@@ -251,6 +252,7 @@ export function HubOverlay({
   const [levelMapTab, setLevelMapTab] = useState<VenueId>(save.venueId);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
+  const [showGfInfo, setShowGfInfo] = useState(false);
   const [updateCheckState, setUpdateCheckState] = useState<
     'idle' | 'checking' | 'latest' | 'found' | 'syncing'
   >('idle');
@@ -318,8 +320,8 @@ export function HubOverlay({
   const selectedMapVenue = VENUES[levelMapTab];
   const selectedMapUnlocked = isVenueUnlocked(levelMapTab, save.highestStageUnlocked);
   const levelObjectiveText = activeLevelDef.rushTimerSec
-    ? `Goal: Bake ${selectedRecipe.name} in ${activeLevelDef.rushTimerSec}s · Aim 3★`
-    : `Goal: Bake ${selectedRecipe.name} · ${activeLevelDef.modifiers[0] ?? 'Golden Crust'} · Aim 3★`;
+    ? `${selectedRecipe.name} · ${activeLevelDef.rushTimerSec}s · 3★`
+    : `${selectedRecipe.name} · 3★`;
 
   return (
     <>
@@ -1827,15 +1829,10 @@ export function HubOverlay({
                       dairyFree: dietaryPrefs.dairyFree,
                     });
                     return (
-                      <div className="rounded-xl bg-[#F6EFE3] border border-[#D8C2A4] p-3.5 space-y-3">
+                      <div className="rounded-xl bg-[#F6EFE3] border border-[#D8C2A4] p-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-[#254B41]">
-                              Celiac-Safe &amp; Lactose-Free Kitchen
-                            </div>
-                            <p className="text-xs text-[#5E4A3C] mt-0.5">
-                              Safe flours · dairy-free bases · certified cocoa &amp; clean pan check
-                            </p>
+                          <div className="text-sm font-bold text-[#254B41]">
+                            GF &amp; GF+DF Kitchen
                           </div>
                           <div className="text-[11px] font-mono-num text-[#6E5646] whitespace-nowrap">
                             GF: {save.gfOrdersServed ?? 0} · GF+DF: {save.gfDfOrdersServed ?? 0} · Cocoa: {save.safeCocoaOrdersServed ?? 0}
@@ -1843,18 +1840,15 @@ export function HubOverlay({
                         </div>
 
                         {/* Subtle GF Only | GF + DF Toggle */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E4D4BE]">
-                          <div className="text-xs text-[#4A372B]">
-                            <span className="font-semibold">Dairy-Free / GF + DF</span>
-                            <span className="text-[#7D6352]"> · Lactose-free milk, cream &amp; butter</span>
-                          </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4D4BE]">
+                          <span className="text-xs font-bold text-[#254B41]">Mode</span>
                           <div className="flex items-center gap-1 p-0.5 bg-[#EADDC9] rounded-lg shrink-0">
                             <button
                               type="button"
                               onClick={() =>
                                 onUpdateDietaryPrefs({ glutenFree: true, dairyFree: false })
                               }
-                              className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                              className={`min-h-[40px] px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                                 !dietaryPrefs.dairyFree
                                   ? 'bg-[#254B41] text-[#FFFBF5] shadow-xs'
                                   : 'text-[#4A372B] hover:text-[#2B1D16]'
@@ -1867,7 +1861,7 @@ export function HubOverlay({
                               onClick={() =>
                                 onUpdateDietaryPrefs({ glutenFree: true, dairyFree: true })
                               }
-                              className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                              className={`min-h-[40px] px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                                 dietaryPrefs.dairyFree
                                   ? 'bg-[#254B41] text-[#FFFBF5] shadow-xs'
                                   : 'text-[#4A372B] hover:text-[#2B1D16]'
@@ -1881,7 +1875,7 @@ export function HubOverlay({
                         {/* Safe Flours (5 celiac-safe options) */}
                         <div className="pt-2 border-t border-[#E4D4BE] space-y-1.5">
                           <div className="text-[11px] font-bold text-[#254B41]">
-                            Safe GF Flour: <span className="font-semibold text-[#5E4A3C]">{SAFE_FLOURS[activeFlour].name}</span>
+                            Flour: <span className="font-semibold text-[#5E4A3C]">{SAFE_FLOURS[activeFlour].shortLabel}</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {SAFE_FLOUR_ORDER.map((fid) => {
@@ -1893,7 +1887,7 @@ export function HubOverlay({
                                   onClick={() =>
                                     onUpdateDietaryPrefs({ glutenFree: true, safeFlour: fid })
                                   }
-                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                  className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                                     active
                                       ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
                                       : 'bg-[#FFFBF5] text-[#4A372B] border-[#DFCBB0] hover:bg-[#F3E5D3]'
@@ -1909,7 +1903,7 @@ export function HubOverlay({
                         {/* Dairy-Free Bases (4 lactose-free options) */}
                         <div className="pt-2 border-t border-[#E4D4BE] space-y-1.5">
                           <div className="text-[11px] font-bold text-[#254B41]">
-                            Dairy-Free Base: <span className="font-semibold text-[#5E4A3C]">{DAIRY_FREE_BASES[activeDfBase].name}</span>
+                            Dairy-Free: <span className="font-semibold text-[#5E4A3C]">{DAIRY_FREE_BASES[activeDfBase].shortLabel}</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {DAIRY_FREE_BASE_ORDER.map((bid) => {
@@ -1925,7 +1919,7 @@ export function HubOverlay({
                                       dairyFreeBase: bid,
                                     })
                                   }
-                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                  className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                                     active && dietaryPrefs.dairyFree
                                       ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
                                       : 'bg-[#FFFBF5] text-[#4A372B] border-[#DFCBB0] hover:bg-[#F3E5D3]'
@@ -1941,20 +1935,50 @@ export function HubOverlay({
                         {/* Chocolate & Cocoa Safety Rules */}
                         <div className="pt-2 border-t border-[#E4D4BE] space-y-1.5">
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold text-[#254B41]">
-                              Chocolate Choice (Celiac &amp; Lactose Rules)
-                            </span>
-                            {chocHint.severity !== 'safe' && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-bold text-[#254B41]">Cocoa</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                                  chocHint.severity === 'risk'
+                                    ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                    : chocHint.severity === 'dairy'
+                                    ? 'bg-[#FEF3C7] text-[#92400E]'
+                                    : 'bg-[#E8F2EC] text-[#1E4738]'
+                                }`}
+                              >
+                                {chocHint.severity === 'risk'
+                                  ? 'Risk'
+                                  : chocHint.severity === 'dairy'
+                                  ? 'Dairy'
+                                  : 'Safe'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {chocHint.severity !== 'safe' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateDietaryPrefs({ chocolateOption: 'pure_cocoa' })
+                                  }
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#254B41] text-[#FFFBF5] text-[10px] font-bold cursor-pointer hover:bg-[#1C3B33]"
+                                >
+                                  Safe Cocoa
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onUpdateDietaryPrefs({ chocolateOption: 'pure_cocoa' })
-                                }
-                                className="px-2 py-0.5 rounded-md bg-[#254B41] text-[#FFFBF5] text-[10px] font-bold cursor-pointer hover:bg-[#1C3B33]"
+                                onClick={() => setShowGfInfo((prev) => !prev)}
+                                aria-label="Cocoa safety rules"
+                                aria-expanded={showGfInfo}
+                                className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                                  showGfInfo
+                                    ? 'bg-[#254B41] text-[#FFFBF5] border-[#1B3A32]'
+                                    : 'bg-[#FFFBF5] text-[#4A372B] border-[#DFCBB0] hover:bg-[#F3E5D3]'
+                                }`}
                               >
-                                Swap to Safe Cocoa
+                                <Info className="w-4 h-4" />
                               </button>
-                            )}
+                            </div>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {CHOCOLATE_OPTION_ORDER.map((cid) => {
@@ -1967,7 +1991,7 @@ export function HubOverlay({
                                   key={cid}
                                   type="button"
                                   onClick={() => onUpdateDietaryPrefs({ chocolateOption: cid })}
-                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
+                                  className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
                                     active
                                       ? isRisk
                                         ? 'bg-[#9A3412] text-[#FFFBF5] border-[#7C2D12]'
@@ -1995,17 +2019,19 @@ export function HubOverlay({
                               );
                             })}
                           </div>
-                          <div
-                            className={`text-[11px] leading-snug rounded-lg px-2.5 py-1.5 border ${
-                              chocHint.severity === 'risk'
-                                ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
-                                : chocHint.severity === 'dairy'
-                                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
-                                : 'bg-[#EEF5EC] border-[#C5DEC9] text-[#1E4738]'
-                            }`}
-                          >
-                            {chocHint.message}
-                          </div>
+                          {showGfInfo && (
+                            <div
+                              className={`text-[11px] leading-snug rounded-lg px-2.5 py-1.5 border ${
+                                chocHint.severity === 'risk'
+                                  ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
+                                  : chocHint.severity === 'dairy'
+                                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                                  : 'bg-[#EEF5EC] border-[#C5DEC9] text-[#1E4738]'
+                              }`}
+                            >
+                              {chocHint.message}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );

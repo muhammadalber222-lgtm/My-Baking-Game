@@ -4,6 +4,7 @@ import {
   ChefHat,
   Coins,
   Heart,
+  Info,
   Lock,
   PawPrint,
   Sparkles,
@@ -163,6 +164,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<'queue' | 'menu'>('queue');
+  const [showSafetyInfo, setShowSafetyInfo] = useState(false);
   const petAttendant = save.staff?.pet_attendant;
   const attendantActive = Boolean(petAttendant?.hired && petAttendant?.active);
 
@@ -177,61 +179,80 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
     >
       <div className="w-full max-w-lg max-h-[min(88dvh,calc(100dvh-2rem))] rounded-3xl bg-[#FFFBF5] border-2 border-[#C9B08A] shadow-2xl flex flex-col overflow-hidden">
         {/* Header — Warm Botanical Sage & Brushed Brass Palette */}
-        <div className="px-4 py-3.5 bg-gradient-to-r from-[#1E3F37] via-[#275247] to-[#2F6154] text-[#FFFDF7] border-b border-[#C99642]/50 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3 bg-gradient-to-r from-[#1E3F37] via-[#275247] to-[#2F6154] text-[#FFFDF7] border-b border-[#C99642]/50 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-[#FFFDF7]/15 border border-[#E5C17B]/45 flex items-center justify-center shrink-0">
               <PawPrint className="w-5 h-5 text-[#F6DA98]" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-black leading-tight truncate">
-                Paw &amp; Pet Patisserie
+                Paw &amp; Pet Bar
               </h2>
-              <p className="text-[11px] font-bold text-[#E6DFC8] truncate">
-                Grain-Free · Cocoa &amp; Xylitol-Free · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
+              <p className="text-[11px] font-bold text-[#E6DFC8] truncate font-mono-num">
+                Grain-Free · {save.petOrdersServed} served · {save.petAffectionPoints} ♥
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Pet Treats Counter"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 border border-[#E5C17B]/35 flex items-center justify-center text-white shrink-0 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSafetyInfo((v) => !v)}
+              aria-expanded={showSafetyInfo}
+              aria-label="Pet treat safety info"
+              className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center text-white cursor-pointer transition-colors ${
+                showSafetyInfo
+                  ? 'bg-[#E5C17B]/35 border-[#E5C17B]'
+                  : 'bg-white/15 hover:bg-white/25 border-[#E5C17B]/35'
+              }`}
+            >
+              <Info className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Pet Treats Counter"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 border border-[#E5C17B]/35 flex items-center justify-center text-white shrink-0 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Chef Routing & Staff Status Strip — warm cream & sage layout with zero crowding at 360px */}
-        <div className="px-3.5 sm:px-4 py-2.5 bg-[#F6EFE3] border-b border-[#E2D1B8] grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 shrink-0">
+        {showSafetyInfo && (
+          <div className="px-4 py-2 bg-[#E8F2EC] border-b border-[#C5DEC9] text-[11px] font-semibold text-[#1E4738] shrink-0">
+            100% grain-free, cocoa-free &amp; xylitol-free pet treats prepared on dedicated pet-safe trays.
+          </div>
+        )}
+
+        {/* Chef Routing & Staff Status Strip */}
+        <div className="px-3.5 sm:px-4 py-2 bg-[#F6EFE3] border-b border-[#E2D1B8] grid grid-cols-2 gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleChefAutoHelp}
-            className={`min-h-[44px] min-w-0 px-3 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[44px] min-w-0 px-2.5 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               save.chefAutoHelpPets
                 ? 'bg-[#254B41] text-[#FFFDF7] border-[#1B3931]'
                 : 'bg-[#FFFDF9] text-[#254B41] border-[#CDB697] hover:bg-[#F3E8D8]'
             }`}
           >
             <ChefHat className="w-4 h-4 shrink-0" />
-            <span className="truncate">{save.chefAutoHelpPets ? 'Chef Auto-Help: ON' : 'Manual Focus Mode'}</span>
+            <span className="truncate">{save.chefAutoHelpPets ? 'Auto: On' : 'Manual'}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenStaffModal}
-            className="min-h-[44px] min-w-0 px-3 rounded-xl bg-[#FFFDF9] border border-[#CDB697] text-[#2B1D16] text-xs font-black flex items-center justify-center gap-1.5 hover:bg-[#F3E8D8] cursor-pointer"
+            className="min-h-[44px] min-w-0 px-2.5 rounded-xl bg-[#FFFDF9] border border-[#CDB697] text-[#2B1D16] text-xs font-black flex items-center justify-center gap-1.5 hover:bg-[#F3E8D8] cursor-pointer"
           >
             <Users className="w-4 h-4 text-[#254B41] shrink-0" />
             <span className="truncate">
-              {attendantActive
-                ? `Maya Lv.${petAttendant.level} Helping`
-                : 'Hire Pet Attendant'}
+              {attendantActive ? `Maya Lv.${petAttendant.level}` : 'Hire Maya'}
             </span>
           </button>
         </div>
 
         {/* Sub-tabs */}
-        <div className="px-3.5 sm:px-4 pt-3 flex gap-2 shrink-0">
+        <div className="px-3.5 sm:px-4 pt-2.5 flex gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setTab('queue')}
@@ -242,7 +263,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
             }`}
           >
             <PawPrint className="w-4 h-4 shrink-0" />
-            <span className="truncate">Waiting Pets ({petOrders.length})</span>
+            <span className="truncate">Pets ({petOrders.length})</span>
           </button>
           <button
             type="button"
@@ -255,7 +276,7 @@ export const PetCounterModal: React.FC<PetCounterModalProps> = ({
           >
             <Sparkles className="w-4 h-4 shrink-0" />
             <span className="truncate">
-              Pet Recipes ({save.unlockedPetRecipes.length}/{PET_RECIPE_ORDER.length})
+              Treats ({save.unlockedPetRecipes.length}/{PET_RECIPE_ORDER.length})
             </span>
           </button>
         </div>

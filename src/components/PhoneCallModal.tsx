@@ -133,15 +133,15 @@ export const PhoneCallModal: React.FC<Props> = ({
   const snoozeUsed = call.snoozeCount ?? 0;
   const isRingUrgent = ringLeft <= 4;
 
-  // 3) Compact, Non-Blocking, Dismissible Incoming Call Dock (z-30, bakery floor stays visible & playable)
+  // 3) Compact, Non-Blocking, Dismissible Incoming Call Pill/Dock (z-30, bakery floor stays visible & playable)
   return (
     <div
       role="region"
       aria-label={`Incoming Express Call from ${call.customer.name}`}
-      className="pointer-events-none fixed top-[max(4.1rem,calc(var(--safe-top)+3.6rem))] left-2.5 right-2.5 sm:left-auto sm:right-4 sm:w-[368px] z-30 flex justify-center sm:justify-end"
+      className="pointer-events-none fixed top-[max(3.85rem,calc(var(--safe-top)+3.45rem))] left-2 right-2 sm:left-auto sm:right-4 sm:w-[368px] z-30 flex justify-center sm:justify-end"
     >
       <div
-        className={`pointer-events-auto ticket-slide-in w-full rounded-2xl bg-[#FFFDF9]/98 border-2 shadow-xl overflow-hidden flex flex-col transition-colors ${
+        className={`pointer-events-auto ticket-slide-in w-full max-w-[392px] rounded-2xl bg-[#FFFDF9]/97 border-2 shadow-xl overflow-hidden flex flex-col transition-colors ${
           isRingUrgent
             ? 'border-[#DC2626] ring-2 ring-[#EF4444]/35'
             : 'border-[#E6A948]'
@@ -149,28 +149,31 @@ export const PhoneCallModal: React.FC<Props> = ({
       >
         {/* Compact Animated Call Strip */}
         <div
-          className={`px-3 py-2 text-white shrink-0 transition-colors ${
+          className={`px-2.5 sm:px-3 py-1.5 sm:py-2 text-white shrink-0 transition-colors ${
             isRingUrgent
               ? 'bg-gradient-to-r from-[#B91C1C] via-[#DC2626] to-[#EA580C]'
               : 'bg-gradient-to-r from-[#C81E3A] via-[#D94668] to-[#EA580C]'
           }`}
         >
           <div className="flex items-center gap-2">
-            <div className="relative w-9 h-9 shrink-0 flex items-center justify-center">
+            <div className="relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 flex items-center justify-center">
               <span
                 className="call-ring-ripple absolute inset-0 rounded-xl border-2 border-white/60 pointer-events-none"
                 aria-hidden="true"
               />
-              <div className="call-ring-wiggle relative w-9 h-9 rounded-xl bg-white/20 border border-white/35 flex items-center justify-center">
+              <div className="call-ring-wiggle relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/20 border border-white/35 flex items-center justify-center">
                 <PhoneCall className="w-4 h-4 text-white" />
               </div>
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-black/20 px-1.5 py-0.5 rounded-full truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs sm:text-sm font-extrabold leading-tight truncate">
+                  {call.customer.name}
+                </span>
+                <span className="hidden min-[380px]:inline-flex items-center gap-1 text-[10px] font-extrabold bg-black/20 px-1.5 py-0.5 rounded-full shrink-0">
                   <Truck className="w-2.5 h-2.5 shrink-0" />
-                  {attemptNum > 1 ? 'Hold Callback' : 'Express Call'}
+                  {attemptNum > 1 ? 'Callback' : 'Call'}
                 </span>
                 <span
                   className={`inline-flex items-center gap-0.5 text-[11px] font-mono-num font-extrabold px-1.5 py-0.5 rounded-full shrink-0 ${
@@ -181,8 +184,12 @@ export const PhoneCallModal: React.FC<Props> = ({
                   {ringLeft}s
                 </span>
               </div>
-              <div className="text-sm font-extrabold leading-tight truncate mt-0.5">
-                {call.customer.name} is calling!
+              <div className="flex items-center gap-1.5 text-[11px] text-white/92 truncate mt-0.5">
+                <span className="font-bold truncate">{recipe.name}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num font-extrabold text-amber-200 shrink-0">
+                  +{call.rewardCoins + call.bonusCoins}c
+                </span>
               </div>
             </div>
 
@@ -191,7 +198,7 @@ export const PhoneCallModal: React.FC<Props> = ({
               onClick={() => setExpanded((v) => !v)}
               aria-label={expanded ? 'Hide call details' : 'Show call details'}
               title={expanded ? 'Compact view' : 'View call details & photo'}
-              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white shrink-0 cursor-pointer"
+              className="min-w-[38px] min-h-[38px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white shrink-0 cursor-pointer"
             >
               {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
@@ -200,7 +207,7 @@ export const PhoneCallModal: React.FC<Props> = ({
               onClick={() => runOnce(onDecline)}
               aria-label="Dismiss incoming call"
               title="Dismiss call"
-              className="min-w-[36px] min-h-[36px] rounded-xl bg-black/20 hover:bg-black/35 border border-white/20 flex items-center justify-center text-white shrink-0 cursor-pointer"
+              className="min-w-[38px] min-h-[38px] rounded-xl bg-black/20 hover:bg-black/35 border border-white/20 flex items-center justify-center text-white shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -217,50 +224,39 @@ export const PhoneCallModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Compact Summary + Fairness Badge + Primary Actions */}
-        <div className="px-3 py-2.5 space-y-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#FAF2E8] border border-[#EAD4BA] flex items-center justify-center shrink-0">
-              <RecipeIcon recipeId={call.recipeId} className="w-8 h-8" />
+        {/* Compact Summary + Fairness Cushion + Primary Actions */}
+        <div className="px-2.5 sm:px-3 py-2 space-y-1.5 sm:space-y-2">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <div className="hidden sm:flex w-8 h-8 rounded-lg bg-[#FAF2E8] border border-[#EAD4BA] items-center justify-center shrink-0">
+                <RecipeIcon recipeId={call.recipeId} className="w-6 h-6" />
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6E472B] truncate">
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                  style={{ backgroundColor: frosting.color }}
+                />
+                <span className="truncate">{frosting.name}</span>
+              </span>
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-xs sm:text-sm font-extrabold text-[#3B2317] truncate">
-                  {recipe.name}
+            <div className="flex items-center gap-1 shrink-0">
+              {call.dietaryRequirement && call.dietaryRequirement !== 'standard' && (
+                <span className="inline-flex items-center text-[10px] font-extrabold text-[#1E4738] bg-[#E8F2EC] border border-[#9FC1B0] px-1.5 py-0.5 rounded-md">
+                  {getDietaryShortCode(call.dietaryRequirement)}
                 </span>
-                <span className="inline-flex items-center gap-0.5 text-xs font-mono-num font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-lg shrink-0">
-                  <Coins className="w-3 h-3 text-amber-500" />+
-                  {call.rewardCoins + call.bonusCoins}
+              )}
+              {(isSafeCocoaRecipe(recipe) ||
+                (call.dietaryRequirement &&
+                  call.dietaryRequirement !== 'standard' &&
+                  orderInvolvesChocolate(recipe, call.frostingId, call.toppings))) && (
+                <span className="inline-flex items-center text-[10px] font-extrabold text-[#4E2A1A] bg-[#F5E8DA] border border-[#D4B494] px-1.5 py-0.5 rounded-md">
+                  Safe-Cocoa
                 </span>
-              </div>
-              <div className="flex items-center justify-between gap-1.5 mt-0.5 flex-wrap">
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A5038] truncate">
-                  <span
-                    className="inline-block w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: frosting.color }}
-                  />
-                  <span className="truncate">{frosting.name}</span>
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  {call.dietaryRequirement && call.dietaryRequirement !== 'standard' && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-[#1E4738] bg-[#E8F2EC] border border-[#9FC1B0] px-1.5 py-0.5 rounded-full">
-                      {getDietaryShortCode(call.dietaryRequirement)}
-                    </span>
-                  )}
-                  {(isSafeCocoaRecipe(recipe) ||
-                    (call.dietaryRequirement &&
-                      call.dietaryRequirement !== 'standard' &&
-                      orderInvolvesChocolate(recipe, call.frostingId, call.toppings))) && (
-                    <span className="inline-flex items-center text-[10px] font-extrabold text-[#4E2A1A] bg-[#F5E8DA] border border-[#D4B494] px-1.5 py-0.5 rounded-full">
-                      Safe-Cocoa
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-1.5 py-0.5 rounded-full">
-                    <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
-                    Lounge 75% slower
-                  </span>
-                </div>
-              </div>
+              )}
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-1.5 py-0.5 rounded-md whitespace-nowrap">
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                <span>Lounge 75% slower</span>
+              </span>
             </div>
           </div>
 

@@ -38,38 +38,38 @@ export const DialogueBanner: React.FC<Props> = ({ dialogue, onReplay }) => {
     : 'bg-[#D94668] text-white';
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-[72px] sm:top-[76px] z-20 flex justify-center px-3">
+    <div className="pointer-events-none fixed inset-x-0 top-[64px] sm:top-[74px] z-20 flex justify-center px-2.5 sm:px-3">
       <button
         type="button"
         onClick={onReplay}
-        title="Tap to hear voice line again"
-        className={`pointer-events-auto flex items-center gap-2.5 max-w-lg w-full sm:w-auto px-3 py-1.5 rounded-2xl border-2 shadow-lg backdrop-blur-md text-left transition active:scale-[0.98] cursor-pointer ${borderCls}`}
+        title="Tap to replay voice"
+        className={`pointer-events-auto flex items-center gap-2 max-w-[360px] sm:max-w-md w-full sm:w-auto px-2.5 sm:px-3 py-1.5 rounded-2xl border shadow-md backdrop-blur-md text-left transition active:scale-[0.98] cursor-pointer ${borderCls}`}
       >
         <div
-          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${badgeCls}`}
+          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 shadow-xs ${badgeCls}`}
         >
           {isChef ? (
-            <ChefHat className="w-4 h-4" />
+            <ChefHat className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           ) : isStaff ? (
-            <Users className="w-4 h-4" />
+            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           ) : isPhone ? (
-            <PhoneCall className="w-4 h-4" />
+            <PhoneCall className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           ) : (
-            <User className="w-4 h-4" />
+            <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-85 truncate">
+            <span className="text-[10px] font-extrabold tracking-wide opacity-80 truncate">
               {dialogue.speaker}
             </span>
             {isUrgent && (
-              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800">
-                HURRY
+              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 shrink-0">
+                Hurry
               </span>
             )}
           </div>
-          <p className="text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2">
+          <p className="text-xs font-semibold leading-snug line-clamp-1 sm:line-clamp-2">
             &ldquo;{cleanQuoteRedundancy(dialogue.speaker, dialogue.text)}&rdquo;
           </p>
         </div>
