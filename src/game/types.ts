@@ -146,6 +146,10 @@ export interface KitchenActorState {
   facing: 1 | -1;
   walking: boolean;
   carryingPetTreat: boolean;
+  carryingPastryColor?: string;
+  serviceTask?: 'idle' | 'prepping' | 'delivering';
+  serviceProgress?: number; // 0..100 while preparing a lounge table order
+  servingSeatIndex?: number | null;
   station: 'bakery' | 'oven' | 'pet_counter' | 'front_counter';
   shirtColor: string;
   apronColor: string;
@@ -355,6 +359,9 @@ export interface WaitingCustomer {
   isRegular?: boolean;
   regularVisits?: number;
   prefersDietary?: DietaryRequirement;
+  servedPastryColor?: string;
+  servedTimer?: number;
+  claimedByStaff?: StaffRoleId | null;
 }
 
 export interface DialogueMessage {

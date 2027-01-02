@@ -32,7 +32,7 @@ function getTutorialStep(snapshot: UISnapshot): StepInfo | null {
         return {
           stepNumber: 2,
           title: 'Mix the Batter Smooth',
-          body: 'Grab the electric mixer and swirl in circles inside the bowl until the bar turns green, then tap Pour.',
+          body: 'Drag the electric mixer into the bowl — it mixes automatically until smooth, then tap Pour.',
         };
       }
       return {

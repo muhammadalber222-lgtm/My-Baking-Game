@@ -2408,6 +2408,9 @@ function drawCustomerWaitingLounge(
     const seatHopY =
       boothBounce > 0 && boothSeatIdx === i ? -Math.sin(boothBounce * Math.PI) * 6 : 0;
 
+    const isServedSeat = Boolean(occupant && occupant.servedTimer && occupant.servedTimer > 0);
+    const guestMood = isServedSeat ? 'happy' : isUrgentSeat ? 'mid' : 'neutral';
+
     if (occupant) {
       ctx.save();
       ctx.beginPath();
@@ -2425,7 +2428,7 @@ function drawCustomerWaitingLounge(
           0,
           0,
           time + occupant.seed * 6,
-          isUrgentSeat ? 'mid' : 'neutral'
+          guestMood
         );
         ctx.restore();
 
@@ -2438,7 +2441,7 @@ function drawCustomerWaitingLounge(
           0,
           0,
           time + occupant.seed * 6 + 0.7,
-          isUrgentSeat ? 'mid' : 'neutral'
+          guestMood
         );
         ctx.restore();
       } else {
@@ -2452,7 +2455,7 @@ function drawCustomerWaitingLounge(
           0,
           0,
           time + occupant.seed * 6,
-          isUrgentSeat ? 'mid' : 'neutral'
+          guestMood
         );
         ctx.restore();
       }
@@ -2519,43 +2522,76 @@ function drawCustomerWaitingLounge(
     roundRectPath(ctx, sx - 25.5, tableY - 7.5, 9, 6.5, 2.8);
     ctx.fill();
 
-    // C. Crisp Line-Order / VIP / Urgent Tabletop Number Stand
-    const badgeW = isVipSeat ? 54 : isNext ? 48 : 26;
-    const badgeX = sx - 2;
-    const badgeY = tableY - 13;
-    if (isVipSeat || isNext || isUrgentSeat) {
-      const glowPulse = 0.24 + Math.sin(time * 3.6 + i) * 0.12;
-      ctx.fillStyle = isVipSeat
-        ? `rgba(250, 204, 21, ${glowPulse + 0.1})`
-        : isUrgentSeat
-        ? `rgba(244, 63, 94, ${glowPulse + 0.08})`
-        : `rgba(252, 211, 77, ${glowPulse})`;
-      roundRectPath(ctx, badgeX - 3, badgeY - 3, badgeW + 6, 21, 6);
+    // Freshly served mini pastry plate on the customer's bistro table when staff delivers their order!
+    if (isServedSeat && occupant?.servedPastryColor) {
+      const px = sx + 15;
+      const py = tableY - 2;
+      // Grounded plate shadow
+      ctx.fillStyle = 'rgba(34, 18, 10, 0.2)';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 2.5, 13, 3.8, 0, 0, Math.PI * 2);
       ctx.fill();
-    }
-    ctx.fillStyle = isVipSeat
-      ? '#92400E'
-      : isUrgentSeat
-      ? '#E11D48'
-      : isNext
-      ? '#D94668'
-      : '#FFF8EC';
-    ctx.strokeStyle = isVipSeat
-      ? '#FCD34D'
-      : isUrgentSeat
-      ? '#881337'
-      : isNext
-      ? '#9F1239'
-      : theme.seatWood;
-    ctx.lineWidth = 1.5;
-    roundRectPath(ctx, badgeX, badgeY, badgeW, 15, 4);
-    ctx.fill();
-    ctx.stroke();
+      // Porcelain saucer
+      ctx.fillStyle = '#FFFDF9';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 1, 12.5, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#D4B799';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      // Sponge base
+      ctx.fillStyle = '#E6B980';
+      roundRectPath(ctx, px - 7.5, py - 7, 15, 7.5, 2.5);
+      ctx.fill();
+      // Frosted top dome
+      ctx.fillStyle = occupant.servedPastryColor;
+      ctx.beginPath();
+      ctx.ellipse(px, py - 6.8, 8.2, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny red berry crown
+      ctx.fillStyle = '#E11D48';
+      ctx.beginPath();
+      ctx.arc(px, py - 10.2, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // C. Crisp Line-Order / VIP / Urgent Tabletop Number Stand
+      const badgeW = isVipSeat ? 54 : isNext ? 48 : 26;
+      const badgeX = sx - 2;
+      const badgeY = tableY - 13;
+      if (isVipSeat || isNext || isUrgentSeat) {
+        const glowPulse = 0.24 + Math.sin(time * 3.6 + i) * 0.12;
+        ctx.fillStyle = isVipSeat
+          ? `rgba(250, 204, 21, ${glowPulse + 0.1})`
+          : isUrgentSeat
+          ? `rgba(244, 63, 94, ${glowPulse + 0.08})`
+          : `rgba(252, 211, 77, ${glowPulse})`;
+        roundRectPath(ctx, badgeX - 3, badgeY - 3, badgeW + 6, 21, 6);
+        ctx.fill();
+      }
+      ctx.fillStyle = isVipSeat
+        ? '#92400E'
+        : isUrgentSeat
+        ? '#E11D48'
+        : isNext
+        ? '#D94668'
+        : '#FFF8EC';
+      ctx.strokeStyle = isVipSeat
+        ? '#FCD34D'
+        : isUrgentSeat
+        ? '#881337'
+        : isNext
+        ? '#9F1239'
+        : theme.seatWood;
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, badgeX, badgeY, badgeW, 15, 4);
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.fillStyle = isVipSeat ? '#FEF3C7' : isNext || isUrgentSeat ? '#FFFFFF' : '#5C3B28';
-    ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 10.5);
+      ctx.fillStyle = isVipSeat ? '#FEF3C7' : isNext || isUrgentSeat ? '#FFFFFF' : '#5C3B28';
+      ctx.font = '800 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(queueLabel, badgeX + badgeW / 2, badgeY + 10.5);
+    }
 
     // D. Deduplicated, viewport-clamped Urgent Alert Pill tucked cleanly inside the booth crest
     // (strictly below the WAITING LOUNGE header rail and strictly above tabletop #1-#6 badges)
@@ -4757,7 +4793,7 @@ function drawWhiskSprite(
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(activeMixing ? 'Mixing…' : ready ? 'Drag Mixer' : 'Mixer', 0, 79);
+  ctx.fillText(activeMixing ? 'Auto Mix' : ready ? 'Drop in Bowl' : 'Mixer', 0, 79);
 
   ctx.restore();
 }
@@ -9881,6 +9917,69 @@ function drawKitchenActors(
       ctx.beginPath();
       ctx.ellipse(trayX, trayY - 2.5, 8, 4.5, 0, 0, Math.PI * 2);
       ctx.fill();
+    } else if (a.carryingPastryColor) {
+      // 3B. Gleaming Silver Patisserie Tray carrying a freshly baked lounge cake/pastry to seated guests!
+      const side = a.facing >= 0 ? 1 : -1;
+      const trayX = a.x + side * 24;
+      const trayY = counterHorizonY - 7 + Math.sin(time * 9 + i) * 1.4;
+
+      ctx.fillStyle = 'rgba(30, 16, 10, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(trayX, trayY + 9, 20, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const silverGrad = ctx.createLinearGradient(trayX - 20, trayY, trayX + 20, trayY);
+      silverGrad.addColorStop(0, '#9CA3AF');
+      silverGrad.addColorStop(0.45, '#F9FAFB');
+      silverGrad.addColorStop(0.75, '#D1D5DB');
+      silverGrad.addColorStop(1, '#6B7280');
+      ctx.fillStyle = silverGrad;
+      ctx.beginPath();
+      ctx.ellipse(trayX, trayY + 2, 21, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6B7280';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Lace doily + mini frosted cake
+      ctx.fillStyle = '#FFFDF7';
+      ctx.beginPath();
+      ctx.ellipse(trayX, trayY + 1, 13, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#E5B47A';
+      roundRectPath(ctx, trayX - 8, trayY - 7.5, 16, 8, 2.5);
+      ctx.fill();
+      ctx.fillStyle = a.carryingPastryColor;
+      ctx.beginPath();
+      ctx.ellipse(trayX, trayY - 7.5, 9, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFDF9';
+      ctx.beginPath();
+      ctx.ellipse(trayX - 2, trayY - 9.2, 3.2, 1.4, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#E11D48';
+      ctx.beginPath();
+      ctx.arc(trayX, trayY - 11.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (a.serviceTask === 'prepping' && (a.serviceProgress ?? 0) > 0) {
+      // Subtle circular prep meter beside staff hand while readying a seated guest's order
+      const pct = Math.max(0, Math.min(1, (a.serviceProgress ?? 0) / 100));
+      const ringX = a.x + 26;
+      const ringY = counterHorizonY - 16;
+      ctx.fillStyle = 'rgba(255, 251, 245, 0.92)';
+      ctx.beginPath();
+      ctx.arc(ringX, ringY, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(180, 145, 115, 0.45)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(ringX, ringY, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#1F8A5B';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(ringX, ringY, 7.5, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      ctx.stroke();
     }
 
     ctx.restore();

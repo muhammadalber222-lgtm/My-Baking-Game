@@ -273,6 +273,21 @@ export class BakingGameEngine {
   private batterAngle = 0;
   private batterSpinVel = 0;
   private prevWhiskAngle: number | null = null;
+  private whiskDockedInBowl = false;
+  private whiskAutoMixSoundTimer = 0;
+  private staffLoungeTasks: Partial<
+    Record<
+      StaffRoleId,
+      {
+        stage: 'cooldown' | 'prepping' | 'delivering';
+        seatIndex: number | null;
+        recipeId: RecipeId;
+        pastryColor: string;
+        progress: number;
+        cooldownSec: number;
+      }
+    >
+  > = {};
   private eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
   private pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
   private customHint = '';
@@ -1602,6 +1617,8 @@ export class BakingGameEngine {
     this.batterAngle = 0;
     this.batterSpinVel = 0;
     this.prevWhiskAngle = null;
+    this.whiskDockedInBowl = false;
+    this.whiskAutoMixSoundTimer = 0;
     this.eggCrackEffect = { active: false, progress: 0, x: 0, y: 0 };
     this.pourStreamEffect = { active: false, color: '#FFFFFF', x: 0, y: 0, timer: 0 };
     this.customHint = '';
@@ -1765,6 +1782,7 @@ export class BakingGameEngine {
     this.updateViewportCamera();
     this.pourProgress = 0;
     this.isPouringBatter = false;
+    this.whiskDockedInBowl = false;
     this.activeDrag = null;
     const bowlStart = this.isPortrait ? { x: 565, y: 300 } : { x: 340, y: 380 };
     this.pourBowl = {
@@ -2838,7 +2856,398 @@ export class BakingGameEngine {
       w.seatIndex = i;
       w.queueNumber = i + 1;
     });
+    // Keep any in-flight staff lounge deliveries aligned when seat #0 steps up to order
+    for (const task of Object.values(this.staffLoungeTasks)) {
+      if (!task || task.seatIndex === null) continue;
+      if (task.seatIndex === 0) {
+        task.seatIndex = null;
+        if (task.stage !== 'cooldown') {
+          task.stage = 'cooldown';
+          task.cooldownSec = 0.8;
+          task.progress = 0;
+        }
+      } else {
+        task.seatIndex -= 1;
+      }
+    }
     return nextUp;
+  }
+
+  private replaceSeatedCustomerAt(seatIndex: number): void {
+    if (seatIndex < 0 || seatIndex >= this.waitingCustomers.length) return;
+    const prev = this.waitingCustomers[seatIndex];
+    const excludeNames = this.getActiveCustomerNames();
+    if (prev?.customer?.name) excludeNames.add(prev.customer.name);
+    const pool = this.save.unlockedRecipes;
+    const hasVipAlready = this.waitingCustomers.some((w, idx) => idx !== seatIndex && w.isVip);
+    const newcomerIsVip = !hasVipAlready && Math.random() < 0.3;
+    const template = CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
+    const newcomer = assignUniqueCustomerIdentity(template, {
+      isVip: newcomerIsVip,
+      excludeNames,
+    });
+    this.waitingCustomers[seatIndex] = {
+      customer: newcomer,
+      seatIndex,
+      queueNumber: seatIndex + 1,
+      cravingRecipeId: pool[Math.floor(Math.random() * pool.length)] ?? 'vanilla_cupcake',
+      seed: Math.random(),
+      waitSec: 0,
+      isVip: newcomerIsVip,
+      claimedByStaff: null,
+    };
+  }
+
+  private isWhiskInsideBowl(x = this.whisk.x, y = this.whisk.y): boolean {
+    return Math.hypot(x - BOWL_CENTER.x, y - (BOWL_CENTER.y - 24)) < 178;
+  }
+
+  private getMixerSpeedMultiplier(): number {
+    const mixerLv = this.save.upgrades.mixerLevel ?? 1;
+    const mixerMult =
+      mixerLv >= 5
+        ? 2.35
+        : mixerLv === 4
+        ? 1.92
+        : mixerLv === 3
+        ? 1.58
+        : mixerLv === 2
+        ? 1.28
+        : 1.0;
+    const assistantLv = this.getStaffLevel('assistant_baker');
+    const staffMixMult =
+      assistantLv >= 4
+        ? 2.15
+        : assistantLv === 3
+        ? 1.8
+        : assistantLv === 2
+        ? 1.5
+        : assistantLv === 1
+        ? 1.25
+        : 1.0;
+    const levelMixMult = this.order?.mixEffortMult ?? 1.0;
+    return mixerMult * staffMixMult * levelMixMult;
+  }
+
+  private isWhiskPowering(): boolean {
+    if (this.phase !== 'PREP_MIX' || this.smoothness >= 100) return false;
+    const recipe = this.getCurrentRecipe();
+    const allAdded = recipe.ingredients.every((id) => this.ingredientsAdded.includes(id));
+    if (!allAdded) return false;
+    return (
+      this.whiskDockedInBowl ||
+      (this.activeDrag === this.whisk && this.isWhiskInsideBowl(this.whisk.x, this.whisk.y))
+    );
+  }
+
+  private applyMixEffort(
+    effort: number,
+    swirlDelta: number,
+    playAudio: boolean,
+    audioIntensity: number,
+    splashX: number,
+    splashY: number
+  ): void {
+    if (effort <= 0 || this.smoothness >= 100) return;
+    const mixerLv = this.save.upgrades.mixerLevel ?? 1;
+    const wasComplete = this.smoothness >= 100;
+    this.smoothness = Math.min(100, this.smoothness + effort);
+    if (swirlDelta !== 0) {
+      const swirlGain = 6 + (mixerLv - 1) * 1.1;
+      this.batterSpinVel = Math.max(-13, Math.min(13, this.batterSpinVel + swirlDelta * swirlGain));
+    }
+    if (playAudio) {
+      sound.playWhisk(Math.max(0.45, Math.min(1, audioIntensity)), mixerLv);
+    }
+
+    // Occasional funny recoverable Whisk Splash Oops moment!
+    if (
+      !this.oopsTriggeredThisOrder &&
+      !this.activeOops &&
+      this.smoothness > 34 &&
+      this.smoothness < 82 &&
+      Math.random() < (playAudio ? 0.01 : 0.004)
+    ) {
+      this.oopsTriggeredThisOrder = true;
+      this.activeOops = {
+        id: 'whisk_splash',
+        title: 'Oops! Whisk Splash!',
+        subtitle: 'A giggle-worthy blob of batter hopped onto the counter!',
+        buttonLabel: 'Quick Wipe (+8c)',
+      };
+      sound.playOopsSplash();
+      this.spawnSplash(BOWL_CENTER.x, BOWL_CENTER.y - 30, '#FFF6D8', 18);
+      this.forceEmit = true;
+    }
+
+    // Tactile batter splash droplets + subtle whisk sparkles (capped for 60fps mobile)
+    if (Math.random() < (playAudio ? 0.55 : 0.25) && this.particles.length < 130) {
+      const recipe = this.getCurrentRecipe();
+      this.particles.push({
+        x: splashX + (Math.random() - 0.5) * 26,
+        y: splashY + 14,
+        vx: (Math.random() - 0.5) * 140,
+        vy: -70 - Math.random() * 90,
+        size: 3.5 + Math.random() * 3.5,
+        color: recipe.batterColorMixed,
+        alpha: 0.9,
+        life: 0,
+        maxLife: 0.35 + Math.random() * 0.2,
+        gravity: 420,
+        shape: 'circle',
+        rot: 0,
+        vrot: 0,
+      });
+      if (this.smoothness > 30 && Math.random() < 0.35) {
+        this.particles.push({
+          x: BOWL_CENTER.x + (Math.random() - 0.5) * 90,
+          y: BOWL_CENTER.y - 24 + (Math.random() - 0.5) * 28,
+          vx: (Math.random() - 0.5) * 45,
+          vy: -40 - Math.random() * 45,
+          size: 4 + Math.random() * 3,
+          color: '#FDE68A',
+          alpha: 0.9,
+          life: 0,
+          maxLife: 0.45,
+          gravity: -15,
+          shape: 'sparkle',
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 5,
+        });
+      }
+    }
+
+    if (!wasComplete && this.smoothness >= 100) {
+      this.whiskDockedInBowl = false;
+      sound.playOvenPerfectChime();
+      this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 10, 20, '#FCD34D');
+      this.forceEmit = true;
+    }
+  }
+
+  private completeStaffLoungeOrder(
+    role: StaffRoleId,
+    actor: KitchenActorState,
+    seatIndex: number,
+    recipeId: RecipeId,
+    pastryColor: string
+  ): void {
+    const occupant = this.waitingCustomers[seatIndex];
+    if (!occupant || (occupant.servedTimer && occupant.servedTimer > 0)) return;
+
+    const recipe = RECIPES[recipeId] ?? RECIPES.vanilla_cupcake;
+    const roleLv = Math.max(1, this.getStaffLevel(role));
+    const managerLv = this.getStaffLevel('shift_manager');
+    const vipMult = occupant.isVip ? 1.5 : 1.0;
+    const staffTipMult = 1 + (roleLv - 1) * 0.22;
+    const managerMult = 1 + managerLv * 0.1;
+    const baseReward = 10 + Math.round(recipe.baseCoins * 0.24);
+    const totalCoins = Math.max(10, Math.round(baseReward * vipMult * staffTipMult * managerMult));
+
+    occupant.servedPastryColor = pastryColor;
+    occupant.servedTimer = 3.2;
+    occupant.waitSec = 0;
+    occupant.claimedByStaff = null;
+
+    const updated = this.withUpdatedDailyReport(
+      {
+        ...this.save,
+        coins: this.save.coins + totalCoins,
+        totalCoinsEarned: (this.save.totalCoinsEarned ?? this.save.coins) + totalCoins,
+      },
+      (r) => ({
+        ordersServed: r.ordersServed + 1,
+        coinsEarned: r.coinsEarned + totalCoins,
+      })
+    );
+    this.save = updated;
+    this.onSaveChange(updated);
+
+    const seatCenterX = 532 + seatIndex * 132;
+    this.propBounce.booth = 1;
+    this.propBounce.boothSeatIdx = seatIndex;
+    this.actorBounce[role] = 1;
+    this.spawnSparkleBurst(seatCenterX, 344, 10, occupant.isVip ? '#FACC15' : '#86EFAC');
+    this.particles.push({
+      x: seatCenterX,
+      y: 332,
+      vx: 0,
+      vy: -48,
+      size: 11,
+      color: occupant.isVip ? '#F59E0B' : '#F43F5E',
+      alpha: 1,
+      life: 0,
+      maxLife: 1.0,
+      gravity: -10,
+      shape: 'heart',
+      rot: 0,
+      vrot: 0,
+    });
+
+    if (this.phase === 'HUB') {
+      sound.playCoin();
+      this.spawnSceneBubble(
+        seatCenterX,
+        246,
+        occupant.isVip ? `VIP +${totalCoins}c ★` : `Yum! +${totalCoins}c`,
+        'happy',
+        2.3
+      );
+    }
+
+    this.staffTipNotice = `${actor.name} served ${occupant.customer.name} · +${totalCoins}c`;
+    this.staffTipTimer = 2.6;
+    this.emitSnapshot(true);
+  }
+
+  private updateStaffLoungeService(dt: number, patrolSlot: number): void {
+    const loungeRoles: StaffRoleId[] = ['salesman', 'assistant_baker', 'shift_manager'];
+    const prepStations: Record<
+      'salesman' | 'assistant_baker' | 'shift_manager',
+      { x: number; station: KitchenActorState['station']; initDelay: number }
+    > = {
+      salesman: { x: 468, station: 'front_counter', initDelay: 0.9 },
+      assistant_baker: { x: 948, station: 'oven', initDelay: 2.1 },
+      shift_manager: { x: 632, station: 'bakery', initDelay: 3.3 },
+    };
+
+    for (const role of loungeRoles) {
+      const actor = this.kitchenActors.find((a) => a.id === role);
+      const lv = this.getStaffLevel(role);
+      if (!actor || lv <= 0) {
+        const old = this.staffLoungeTasks[role];
+        if (old && old.seatIndex !== null && this.waitingCustomers[old.seatIndex]?.claimedByStaff === role) {
+          this.waitingCustomers[old.seatIndex].claimedByStaff = null;
+        }
+        delete this.staffLoungeTasks[role];
+        continue;
+      }
+
+      const prepCfg = prepStations[role as 'salesman' | 'assistant_baker' | 'shift_manager'];
+      let task = this.staffLoungeTasks[role];
+      if (!task) {
+        task = {
+          stage: 'cooldown',
+          seatIndex: null,
+          recipeId: 'vanilla_cupcake',
+          pastryColor: '#F6C2D4',
+          progress: 0,
+          cooldownSec: prepCfg.initDelay,
+        };
+        this.staffLoungeTasks[role] = task;
+      }
+
+      if (task.stage === 'cooldown') {
+        actor.serviceTask = 'idle';
+        actor.serviceProgress = 0;
+        actor.carryingPastryColor = undefined;
+        actor.servingSeatIndex = null;
+
+        // Gentle home-station stance while between orders
+        if (role === 'salesman') {
+          actor.targetX = patrolSlot === 0 ? 454 : patrolSlot === 1 ? 484 : 468;
+          actor.station = 'front_counter';
+        } else if (role === 'assistant_baker') {
+          actor.targetX = patrolSlot === 1 ? 960 : 936;
+          actor.station = patrolSlot === 1 ? 'oven' : 'bakery';
+        } else {
+          const frontCounterActive = this.phase === 'ORDER' || this.phase === 'SERVE';
+          actor.targetX = frontCounterActive ? 560 : patrolSlot === 0 ? 596 : 624;
+          actor.station = patrolSlot === 0 ? 'front_counter' : 'bakery';
+        }
+
+        task.cooldownSec -= dt;
+        if (task.cooldownSec <= 0 && this.waitingCustomers.length > 0) {
+          // Pick an unclaimed seated customer (prioritize urgent guests, then chairs #2..#6 so Seat #1 stays ready for player!)
+          const candidates = this.waitingCustomers
+            .map((w, idx) => ({ w, idx }))
+            .filter(({ w }) => !(w.servedTimer && w.servedTimer > 0) && !w.claimedByStaff);
+
+          if (candidates.length > 0) {
+            candidates.sort((a, b) => {
+              const aUrgent = a.w.waitSec >= 34 ? 1 : 0;
+              const bUrgent = b.w.waitSec >= 34 ? 1 : 0;
+              if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+              // Keep Seat #0 (Next Up) for the player unless urgent or it's the last free seat
+              const aFront = a.idx === 0 ? 1 : 0;
+              const bFront = b.idx === 0 ? 1 : 0;
+              if (aFront !== bFront) return aFront - bFront;
+              return b.w.waitSec - a.w.waitSec;
+            });
+            const picked = candidates[0];
+            picked.w.claimedByStaff = role;
+            const recipe = RECIPES[picked.w.cravingRecipeId] ?? RECIPES.vanilla_cupcake;
+            const frostColor = FROSTINGS[recipe.defaultFrosting]?.color ?? recipe.batterColorMixed;
+            task.seatIndex = picked.idx;
+            task.recipeId = recipe.id;
+            task.pastryColor = frostColor;
+            task.progress = 0;
+            task.stage = 'prepping';
+          } else {
+            task.cooldownSec = 1.2;
+          }
+        }
+      } else if (task.stage === 'prepping') {
+        const seatIdx = task.seatIndex;
+        const occupant = seatIdx !== null ? this.waitingCustomers[seatIdx] : undefined;
+        if (!occupant || (occupant.servedTimer && occupant.servedTimer > 0)) {
+          task.stage = 'cooldown';
+          task.seatIndex = null;
+          task.progress = 0;
+          task.cooldownSec = 0.9;
+          continue;
+        }
+        actor.targetX = prepCfg.x;
+        actor.targetY = 446;
+        actor.station = prepCfg.station;
+        actor.serviceTask = 'prepping';
+        actor.servingSeatIndex = seatIdx;
+        actor.carryingPastryColor = undefined;
+
+        if (Math.abs(actor.x - prepCfg.x) < 30) {
+          const prepRate = lv >= 4 ? 38 : lv === 3 ? 30 : lv === 2 ? 22 : 16;
+          task.progress = Math.min(100, task.progress + prepRate * dt);
+          actor.serviceProgress = Math.round(task.progress);
+          if (task.progress >= 100) {
+            task.stage = 'delivering';
+            actor.serviceTask = 'delivering';
+            actor.carryingPastryColor = task.pastryColor;
+          }
+        }
+      } else if (task.stage === 'delivering') {
+        const seatIdx = task.seatIndex;
+        const occupant = seatIdx !== null ? this.waitingCustomers[seatIdx] : undefined;
+        if (seatIdx === null || !occupant || (occupant.servedTimer && occupant.servedTimer > 0)) {
+          task.stage = 'cooldown';
+          task.seatIndex = null;
+          task.progress = 0;
+          task.cooldownSec = 0.8;
+          actor.carryingPastryColor = undefined;
+          actor.serviceTask = 'idle';
+          continue;
+        }
+        const seatCenterX = 532 + seatIdx * 132;
+        actor.targetX = Math.max(430, Math.min(1195, seatCenterX));
+        actor.targetY = 446;
+        actor.station = 'front_counter';
+        actor.serviceTask = 'delivering';
+        actor.serviceProgress = 100;
+        actor.carryingPastryColor = task.pastryColor;
+        actor.servingSeatIndex = seatIdx;
+
+        if (Math.abs(actor.x - actor.targetX) < 18) {
+          this.completeStaffLoungeOrder(role, actor, seatIdx, task.recipeId, task.pastryColor);
+          actor.carryingPastryColor = undefined;
+          actor.serviceTask = 'idle';
+          actor.serviceProgress = 0;
+          actor.servingSeatIndex = null;
+          task.stage = 'cooldown';
+          task.seatIndex = null;
+          task.progress = 0;
+          task.cooldownSec = lv >= 4 ? 2.6 : lv === 3 ? 3.4 : lv === 2 ? 4.2 : 5.0;
+        }
+      }
+    }
   }
 
   private computeIngredientSlots(ids: IngredientId[]): Record<string, { x: number; y: number }> {
@@ -2922,6 +3331,8 @@ export class BakingGameEngine {
         added: false,
       };
     });
+    this.whiskDockedInBowl = false;
+    this.whiskAutoMixSoundTimer = 0;
     this.whisk = {
       kind: 'whisk',
       id: 'whisk',
@@ -3511,8 +3922,9 @@ export class BakingGameEngine {
         this.activeDrag.y = pt.y;
         this.activeDrag.tilt = Math.max(-0.45, Math.min(0.45, -dx * 0.02));
 
-        const dist = Math.hypot(pt.x - BOWL_CENTER.x, pt.y - BOWL_CENTER.y);
-        if (dist < 185) {
+        // Automatic electric mixing runs continuously in update(dt) while inside bowl;
+        // swirling manually adds an extra responsive boost on top!
+        if (this.isWhiskInsideBowl(pt.x, pt.y)) {
           const angle = Math.atan2(pt.y - BOWL_CENTER.y, pt.x - BOWL_CENTER.x);
           let deltaA = 0;
           if (this.prevWhiskAngle !== null) {
@@ -3523,104 +3935,19 @@ export class BakingGameEngine {
           this.prevWhiskAngle = angle;
 
           const linearMove = Math.hypot(dx, dy);
-          // Circular sweeping around center rewards maximum smoothness
-          const circularBoost = Math.abs(deltaA) * 32;
-          const linearFallback = linearMove * 0.12;
-          const mixerLv = this.save.upgrades.mixerLevel ?? 1;
-          const mixerMult =
-            mixerLv >= 5
-              ? 2.3
-              : mixerLv === 4
-              ? 1.9
-              : mixerLv === 3
-              ? 1.55
-              : mixerLv === 2
-              ? 1.25
-              : 1.0;
-          const assistantLv = this.getStaffLevel('assistant_baker');
-          const staffMixMult =
-            assistantLv >= 4
-              ? 2.15
-              : assistantLv === 3
-              ? 1.8
-              : assistantLv === 2
-              ? 1.5
-              : assistantLv === 1
-              ? 1.25
-              : 1.0;
-          const levelMixMult = this.order?.mixEffortMult ?? 1.0;
-          const effort =
-            (circularBoost + linearFallback) * 0.14 * mixerMult * staffMixMult * levelMixMult;
-
-          if (effort > 0.08 && this.smoothness < 100) {
-            const wasComplete = this.smoothness >= 100;
-            this.smoothness = Math.min(100, this.smoothness + effort);
-            const swirlGain = 6 + (mixerLv - 1) * 1.1;
-            this.batterSpinVel = Math.max(-13, Math.min(13, this.batterSpinVel + deltaA * swirlGain));
-            sound.playWhisk(Math.min(1, linearMove / 22), mixerLv);
-
-            // Occasional funny recoverable Whisk Splash Oops moment!
-            if (
-              !this.oopsTriggeredThisOrder &&
-              !this.activeOops &&
-              this.smoothness > 34 &&
-              this.smoothness < 82 &&
-              Math.random() < 0.012
-            ) {
-              this.oopsTriggeredThisOrder = true;
-              this.activeOops = {
-                id: 'whisk_splash',
-                title: 'Oops! Whisk Splash!',
-                subtitle: 'A giggle-worthy blob of batter hopped onto the counter!',
-                buttonLabel: 'Quick Wipe (+8c)',
-              };
-              sound.playOopsSplash();
-              this.spawnSplash(BOWL_CENTER.x, BOWL_CENTER.y - 30, '#FFF6D8', 18);
-              this.forceEmit = true;
-            }
-
-            // Tactile batter splash droplets + subtle whisk sparkles (capped for 60fps mobile)
-            if (Math.random() < 0.45 && this.particles.length < 130) {
-              const recipe = this.getCurrentRecipe();
-              this.particles.push({
-                x: pt.x + (Math.random() - 0.5) * 26,
-                y: pt.y + 18,
-                vx: (Math.random() - 0.5) * 140,
-                vy: -70 - Math.random() * 90,
-                size: 3.5 + Math.random() * 3.5,
-                color: recipe.batterColorMixed,
-                alpha: 0.9,
-                life: 0,
-                maxLife: 0.35 + Math.random() * 0.2,
-                gravity: 420,
-                shape: 'circle',
-                rot: 0,
-                vrot: 0,
-              });
-              if (this.smoothness > 30 && Math.random() < 0.32) {
-                this.particles.push({
-                  x: BOWL_CENTER.x + (Math.random() - 0.5) * 90,
-                  y: BOWL_CENTER.y - 24 + (Math.random() - 0.5) * 28,
-                  vx: (Math.random() - 0.5) * 45,
-                  vy: -40 - Math.random() * 45,
-                  size: 4 + Math.random() * 3,
-                  color: '#FDE68A',
-                  alpha: 0.9,
-                  life: 0,
-                  maxLife: 0.45,
-                  gravity: -15,
-                  shape: 'sparkle',
-                  rot: Math.random() * Math.PI,
-                  vrot: (Math.random() - 0.5) * 5,
-                });
-              }
-            }
-
-            if (!wasComplete && this.smoothness >= 100) {
-              sound.playOvenPerfectChime();
-              this.spawnSparkleBurst(BOWL_CENTER.x, BOWL_CENTER.y - 10, 20, '#FCD34D');
-              this.forceEmit = true;
-            }
+          const circularBoost = Math.abs(deltaA) * 20;
+          const linearFallback = linearMove * 0.08;
+          const speedMult = this.getMixerSpeedMultiplier();
+          const bonusEffort = (circularBoost + linearFallback) * 0.09 * speedMult;
+          if (bonusEffort > 0.06 && this.smoothness < 100) {
+            this.applyMixEffort(
+              bonusEffort,
+              deltaA,
+              false,
+              Math.min(1, linearMove / 22),
+              pt.x,
+              pt.y + 18
+            );
           }
         }
       }
@@ -3704,6 +4031,15 @@ export class BakingGameEngine {
         );
         if (dist < 170) {
           this.tryAddIngredient(id, this.activeDrag.x, this.activeDrag.y);
+        }
+      } else if (this.activeDrag.kind === 'whisk') {
+        const recipe = this.getCurrentRecipe();
+        const allAdded = recipe.ingredients.every((id) => this.ingredientsAdded.includes(id));
+        if (allAdded && this.smoothness < 100 && this.isWhiskInsideBowl(this.whisk.x, this.whisk.y)) {
+          // Stay docked in the bowl & auto-mix like a real electric egg beater!
+          this.whiskDockedInBowl = true;
+        } else {
+          this.whiskDockedInBowl = false;
         }
       }
       this.activeDrag = null;
@@ -4030,12 +4366,20 @@ export class BakingGameEngine {
 
     const loungePatienceMult = this.getLoungePatienceRate();
 
-    // Increment waiting lounge timers with call-fairness slow-down / grace buffer
+    // Tick down happy served-table timers & increment waiting lounge timers
     let hadUrgentChange = false;
     let spawnedUrgentBubble = false;
-    if (this.phase !== 'SERVE' && loungePatienceMult > 0) {
-      for (let i = 0; i < this.waitingCustomers.length; i++) {
-        const w = this.waitingCustomers[i];
+    for (let i = 0; i < this.waitingCustomers.length; i++) {
+      const w = this.waitingCustomers[i];
+      if (w.servedTimer && w.servedTimer > 0) {
+        w.servedTimer = Math.max(0, w.servedTimer - dt);
+        if (w.servedTimer <= 0) {
+          this.replaceSeatedCustomerAt(i);
+          hadUrgentChange = true;
+        }
+        continue;
+      }
+      if (this.phase !== 'SERVE' && loungePatienceMult > 0) {
         const wasUrgent = w.waitSec >= 42;
         w.waitSec += dt * loungePatienceMult;
         if (!wasUrgent && w.waitSec >= 42) {
@@ -4346,30 +4690,9 @@ export class BakingGameEngine {
         this.emitSnapshot(true);
       }
 
-      // Lively patrolling animation inside dedicated horizontal station lanes (zero body or badge collisions!)
+      // Hired bakery staff autonomously prepare & carry orders to seated Lounge customers on chairs!
       const patrolSlot = Math.floor(this.time / 5.5) % 3;
-      const salesmanActor = this.kitchenActors.find((a) => a.id === 'salesman');
-      if (salesmanActor) {
-        salesmanActor.targetX = patrolSlot === 0 ? 454 : patrolSlot === 1 ? 484 : 468;
-        salesmanActor.station = 'front_counter';
-      }
-      const bakerActor = this.kitchenActors.find((a) => a.id === 'assistant_baker');
-      if (bakerActor) {
-        bakerActor.targetX = patrolSlot === 1 ? 960 : 936;
-        bakerActor.station = patrolSlot === 1 ? 'oven' : 'bakery';
-      }
-      const managerActor = this.kitchenActors.find((a) => a.id === 'shift_manager');
-      if (managerActor) {
-        const frontCounterActive = this.phase === 'ORDER' || this.phase === 'SERVE';
-        managerActor.targetX = frontCounterActive
-          ? 560
-          : patrolSlot === 0
-          ? 596
-          : patrolSlot === 1
-          ? 624
-          : 610;
-        managerActor.station = patrolSlot === 0 ? 'front_counter' : 'bakery';
-      }
+      this.updateStaffLoungeService(dt, patrolSlot);
     }
 
     // Smooth animated walking for Head Chef & all hired Staff between stations!
@@ -4485,10 +4808,50 @@ export class BakingGameEngine {
           item.tilt *= 0.85;
         }
       }
+      const prepRecipe = this.getCurrentRecipe();
+      const allPrepAdded = prepRecipe.ingredients.every((id) => this.ingredientsAdded.includes(id));
+      if (this.whiskDockedInBowl && (!allPrepAdded || this.smoothness >= 100)) {
+        this.whiskDockedInBowl = false;
+      }
+
       if (this.activeDrag !== this.whisk) {
-        this.whisk.x += (this.whisk.homeX - this.whisk.x) * Math.min(1, dt * 10);
-        this.whisk.y += (this.whisk.homeY - this.whisk.y) * Math.min(1, dt * 10);
-        this.whisk.tilt += (0.25 - this.whisk.tilt) * Math.min(1, dt * 10);
+        if (this.whiskDockedInBowl) {
+          // Smooth electric hand-mixer figure-eight orbit inside the bowl while auto-mixing!
+          const orbitX = BOWL_CENTER.x + Math.cos(this.time * 2.8) * 34;
+          const orbitY = BOWL_CENTER.y - 46 + Math.sin(this.time * 5.6) * 9;
+          this.whisk.x += (orbitX - this.whisk.x) * Math.min(1, dt * 8.5);
+          this.whisk.y += (orbitY - this.whisk.y) * Math.min(1, dt * 8.5);
+          const targetTilt = Math.cos(this.time * 2.8) * 0.14;
+          this.whisk.tilt += (targetTilt - this.whisk.tilt) * Math.min(1, dt * 10);
+        } else {
+          this.whisk.x += (this.whisk.homeX - this.whisk.x) * Math.min(1, dt * 10);
+          this.whisk.y += (this.whisk.homeY - this.whisk.y) * Math.min(1, dt * 10);
+          this.whisk.tilt += (0.25 - this.whisk.tilt) * Math.min(1, dt * 10);
+        }
+      }
+
+      // Automatic electric egg-beater motor mixing whenever beaters are inside the bowl!
+      if (this.isWhiskPowering()) {
+        const mixerLv = this.save.upgrades.mixerLevel ?? 1;
+        const speedMult = this.getMixerSpeedMultiplier();
+        const autoEffort = 25 * speedMult * dt;
+        this.whiskAutoMixSoundTimer -= dt;
+        const shouldPlayAudio = this.whiskAutoMixSoundTimer <= 0;
+        if (shouldPlayAudio) {
+          this.whiskAutoMixSoundTimer = 0.095;
+        }
+        const targetSpin = 7.5 + (mixerLv - 1) * 1.15;
+        this.batterSpinVel += (targetSpin - this.batterSpinVel) * Math.min(1, dt * 7);
+        this.applyMixEffort(
+          autoEffort,
+          0,
+          shouldPlayAudio,
+          0.78,
+          this.whisk.x,
+          this.whisk.y + 28
+        );
+      } else {
+        this.whiskAutoMixSoundTimer = 0;
       }
 
       // Batter vortex spin decay
@@ -4923,7 +5286,7 @@ export class BakingGameEngine {
       ingredients: this.ingredients,
       ingredientsAdded: this.ingredientsAdded,
       whisk: this.whisk,
-      whiskActive: this.activeDrag === this.whisk,
+      whiskActive: this.isWhiskPowering(),
       smoothness: this.smoothness,
       batterAngle: this.batterAngle,
       eggCrackEffect: this.eggCrackEffect,
@@ -5604,7 +5967,7 @@ export class BakingGameEngine {
       activeOops: this.activeOops,
       ingredientsAdded: [...this.ingredientsAdded],
       allIngredientsAdded,
-      whiskActive: this.activeDrag === this.whisk,
+      whiskActive: this.isWhiskPowering(),
       smoothness: Math.round(this.smoothness),
       prepGlutenFree: this.prepGlutenFree,
       prepDairyFree: this.prepDairyFree,
